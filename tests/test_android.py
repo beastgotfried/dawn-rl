@@ -1,0 +1,59 @@
+from pathlib import Path
+import subprocess
+
+from dawn_rl.android import (
+    AgentDeviceTransport,
+    DryRunTransport,
+    FrameDifferenceDetector,
+    SlingCalibration,
+    execute_shot,
+)
+
+
+def test_agent_device_transport_builds_safe_commands(tmp_path: Path) -> None:
+    calls: list[list[str]] = []
+
+    def fake_runner(command: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        calls.append(command)
+        if command[1] == "screenshot":
+            Path(command[2]).write_bytes(b"png")
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    transport = AgentDeviceTransport(binary="agent-device", runner=fake_runner)
+    screenshot = transport.capture_screenshot(tmp_path / "frame.png")
+    transport.drag((500, 1000), (430, 1070), 250)
+    transport.tap((800, 600))
+
+    assert screenshot.read_bytes() == b"png"
+    assert calls == [
+        ["agent-device", "screenshot", str(screenshot)],
+        ["agent-device", "gesture", "pan", "500", "1000", "-70", "70", "250"],
+        ["agent-device", "press", "800", "600"],
+    ]
+
+
+def test_calibration_maps_upward_launch_to_left_down_pullback() -> None:
+    calibration = SlingCalibration(500, 1000, 200, 1080, 2400)
+    endpoint = calibration.pullback_for_shot(45, 0.5)
+    assert endpoint == (429, 1071)
+
+
+def test_execute_shot_records_a_dry_run_drag(tmp_path: Path) -> None:
+    transport = DryRunTransport()
+    calibration = SlingCalibration(500, 1000, 200, 1080, 2400)
+    endpoint = execute_shot(transport, calibration, angle_degrees=0, power=1.0)
+    assert endpoint == (300, 1000)
+    assert transport.events[-1] == (
+        "drag",
+        {"start": (500, 1000), "end": (300, 1000), "duration_ms": 250},
+    )
+    frame = transport.capture_screenshot(tmp_path / "frame.png")
+    assert frame.exists()
+    assert frame.read_bytes().startswith(b"\x89PNG")
+
+
+def test_frame_difference_detector(tmp_path: Path) -> None:
+    transport = DryRunTransport()
+    first = transport.capture_screenshot(tmp_path / "first.png")
+    second = transport.capture_screenshot(tmp_path / "second.png")
+    assert FrameDifferenceDetector().is_settled(first, second)

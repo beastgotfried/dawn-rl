@@ -227,4 +227,3 @@ def execute_shot(
     start = (int(round(calibration.sling_x)), int(round(calibration.sling_y)))
     transport.drag(start, endpoint, duration_ms)
     return endpoint
-

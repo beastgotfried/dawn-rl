@@ -35,7 +35,7 @@ class HCRLevel:
     """Deterministic parameters for one simulated HCR1 stage."""
 
     level_id: str
-    target_distance: float = 100.0
+    target_distance: float = 8.0
     max_steps: int = 600
     fuel_capacity: float = 1.0
     terrain_phase: float = 0.0
@@ -46,8 +46,12 @@ class HCRLevel:
             raise ValueError("level_id must not be empty")
         if not math.isfinite(self.target_distance) or self.target_distance <= 0:
             raise ValueError("target_distance must be positive and finite")
-        if self.max_steps <= 0:
-            raise ValueError("max_steps must be positive")
+        if (
+            isinstance(self.max_steps, bool)
+            or not isinstance(self.max_steps, (int, np.integer))
+            or self.max_steps <= 0
+        ):
+            raise ValueError("max_steps must be a positive integer")
         if not math.isfinite(self.fuel_capacity) or self.fuel_capacity <= 0:
             raise ValueError("fuel_capacity must be positive and finite")
         if not math.isfinite(self.terrain_phase):
@@ -60,10 +64,10 @@ def default_hcr_levels() -> tuple[HCRLevel, ...]:
     """Return small stages used by tests and local smoke training."""
 
     return (
-        HCRLevel("countryside", target_distance=100.0, terrain_phase=0.0),
+        HCRLevel("countryside", target_distance=8.0, terrain_phase=0.0),
         HCRLevel(
             "desert",
-            target_distance=120.0,
+            target_distance=10.0,
             terrain_phase=1.3,
             terrain_amplitude=0.16,
         ),
@@ -71,13 +75,12 @@ def default_hcr_levels() -> tuple[HCRLevel, ...]:
 
 
 class HillClimbEnv(gym.Env[dict[str, np.ndarray], int]):
-    """A deterministic, shot-free HCR driving environment.
+    """A deterministic mock driving environment, not an Android backend.
 
-    ``action_repeat`` represents the number of emulator frames for which the
-    selected button is held.  The Android adapter uses the same value when it
-    translates an action into a touch-down/touch-up interval.  A policy can
-    therefore start with three discrete actions and later be upgraded to a
-    continuous throttle without changing the telemetry schema.
+    ``action_repeat`` counts synthetic integration ticks per policy step. It
+    has no measured correspondence to Android frames or wall-clock time;
+    device hold durations require separate calibration. State and rewards
+    here exercise the interface only and cannot establish game performance.
     """
 
     metadata = {"render_modes": []}
@@ -90,13 +93,20 @@ class HillClimbEnv(gym.Env[dict[str, np.ndarray], int]):
         frame_shape: tuple[int, int, int] = (84, 84, 3),
     ) -> None:
         super().__init__()
-        self.levels = tuple(levels or default_hcr_levels())
+        self.levels = tuple(default_hcr_levels() if levels is None else levels)
         if not self.levels:
             raise ValueError("at least one level is required")
-        if action_repeat <= 0:
-            raise ValueError("action_repeat must be positive")
-        if len(frame_shape) != 3 or any(int(size) <= 0 for size in frame_shape):
-            raise ValueError("frame_shape must contain three positive dimensions")
+        if (
+            isinstance(action_repeat, bool)
+            or not isinstance(action_repeat, (int, np.integer))
+            or action_repeat <= 0
+        ):
+            raise ValueError("action_repeat must be a positive integer")
+        if len(frame_shape) != 3 or any(
+            isinstance(size, bool) or not isinstance(size, (int, np.integer)) or size <= 0
+            for size in frame_shape
+        ):
+            raise ValueError("frame_shape must contain three positive integer dimensions")
         self.action_repeat = int(action_repeat)
         self.frame_shape = tuple(int(size) for size in frame_shape)
 
@@ -129,6 +139,8 @@ class HillClimbEnv(gym.Env[dict[str, np.ndarray], int]):
         self.coins = 0
         self.wheel_contact = True
         self.crashed = False
+        self._episode_done = False
+        self.furthest_progress = 0.0
         self.previous_action = HCRAction.COAST
 
     def _select_level(self, options: dict[str, Any] | None) -> HCRLevel:
@@ -159,25 +171,31 @@ class HillClimbEnv(gym.Env[dict[str, np.ndarray], int]):
             HCRAction.ACCELERATE: 1.0,
             HCRAction.BRAKE_REVERSE: -0.70,
         }[action]
+        if self.fuel <= 0.0:
+            throttle = 0.0
 
         # A bounded toy model: throttle changes speed, terrain opposes motion,
         # and pitch follows terrain and acceleration.  It is deliberately
         # smooth so a learned policy receives a useful dense signal.
         self.speed += 0.075 * throttle - 0.018 * self.speed - 0.055 * slope
         self.speed = float(np.clip(self.speed, -0.70, 1.0))
-        old_progress = self.progress
-        self.progress = max(0.0, self.progress + max(self.speed, 0.0) * 0.035)
-        self.pitch_velocity = 0.86 * self.pitch_velocity + 0.22 * slope + 0.05 * throttle
-        self.pitch = float(np.clip(0.93 * self.pitch + self.pitch_velocity, -1.0, 1.0))
+        self.progress = max(0.0, self.progress + self.speed * 0.035)
+        # A damped spring follows terrain without accumulating unbounded tilt
+        # while standing still. These coefficients are synthetic, not fitted
+        # to HCR1; mild default stages are reachable smoke-test fixtures.
+        self.pitch_velocity = (
+            0.86 * self.pitch_velocity + 0.018 * (slope - self.pitch) + 0.008 * throttle
+        )
+        self.pitch = float(np.clip(self.pitch + self.pitch_velocity, -1.0, 1.0))
         self.wheel_contact = abs(self.pitch) < 0.78
 
-        if throttle > 0:
-            self.fuel = max(0.0, self.fuel - 0.0018)
-        if int(self.progress // 10) > int(old_progress // 10):
-            self.coins += 1
+        if throttle != 0:
+            self.fuel = max(0.0, self.fuel - 0.0018 * abs(throttle))
+        self.furthest_progress = max(self.furthest_progress, self.progress)
+        # Revisiting a milestone after reversing cannot mint more coins.
+        self.coins = int(self.furthest_progress // 1.0)
 
-        # Repeated full throttle eventually flips the car; this creates a
-        # meaningful terminal event for crash-penalty tests and training.
+        # Extreme pitch at speed is the mock crash condition.
         if abs(self.pitch) >= 0.98 and abs(self.speed) > 0.45:
             self.crashed = True
 
@@ -219,6 +237,8 @@ class HillClimbEnv(gym.Env[dict[str, np.ndarray], int]):
         self.coins = 0
         self.wheel_contact = True
         self.crashed = False
+        self._episode_done = False
+        self.furthest_progress = 0.0
         self.previous_action = HCRAction.COAST
         return self._observation(), {"level_id": self.level.level_id}
 
@@ -227,35 +247,40 @@ class HillClimbEnv(gym.Env[dict[str, np.ndarray], int]):
     ) -> tuple[dict[str, np.ndarray], float, bool, bool, dict[str, Any]]:
         if self.level is None:
             raise RuntimeError("reset() must be called before step()")
-        if self.crashed:
-            raise RuntimeError("cannot step a crashed episode; call reset()")
+        if self._episode_done:
+            raise RuntimeError("cannot step a finished episode; call reset()")
+        if isinstance(action, (bool, np.bool_)) or not isinstance(action, (int, np.integer)):
+            raise ValueError(f"HCR action must be an integer: {action!r}")
         action_value = int(action)
-        if action_value not in range(len(HCRAction)):
+        if not self.action_space.contains(action_value):
             raise ValueError(f"invalid HCR action: {action_value}")
         selected = HCRAction(action_value)
 
         old_progress = self.progress
+        ticks_executed = 0
         for _ in range(self.action_repeat):
             self._advance_tick(selected)
-            if self.crashed:
+            ticks_executed += 1
+            if self.crashed or self.progress >= self.level.target_distance or self.fuel <= 0.0:
                 break
         self.step_count += 1
         self.previous_action = selected
 
         progress_delta = self.progress - old_progress
-        reward = 12.0 * progress_delta + 0.015 * max(self.speed, 0.0)
-        if selected is HCRAction.COAST:
-            reward -= 0.002
-        if self.fuel <= 0.0:
-            reward -= 0.05
-
+        # Signed displacement avoids rewarding repeated forward/backward
+        # travel over the same patch, or positive speed without new progress.
+        reward = 12.0 * progress_delta
         reached_goal = self.progress >= self.level.target_distance
-        terminated = bool(reached_goal or self.crashed)
+        fuel_empty = self.fuel <= 0.0
+        terminated = bool(reached_goal or self.crashed or fuel_empty)
         truncated = bool(self.step_count >= self.level.max_steps and not terminated)
+        self._episode_done = terminated or truncated
         if reached_goal:
             reward += 10.0
         elif self.crashed:
             reward -= 5.0
+        elif fuel_empty:
+            reward -= 1.0
         elif truncated:
             reward -= 1.0
 
@@ -263,6 +288,8 @@ class HillClimbEnv(gym.Env[dict[str, np.ndarray], int]):
             "level_id": self.level.level_id,
             "action": selected.name.lower(),
             "action_repeat": self.action_repeat,
+            "ticks_executed": ticks_executed,
+            "fuel_empty": fuel_empty,
             "progress": self.progress,
             "progress_delta": progress_delta,
             "speed": self.speed,
@@ -276,7 +303,7 @@ class HillClimbEnv(gym.Env[dict[str, np.ndarray], int]):
 
 
 class MockHillClimbEnv(HillClimbEnv):
-    """Named mock environment for tests and pre-Android training."""
+    """Named mock environment for interface and training-loop smoke tests."""
 
 
 __all__ = [

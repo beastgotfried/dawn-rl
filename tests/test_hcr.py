@@ -68,3 +68,94 @@ def test_gymnasium_checker_accepts_mock_contract():
     # ``check_env`` emits warnings for the intentionally blank render method,
     # but should not find a contract violation.
     check_env(MockHillClimbEnv(action_repeat=1), skip_render_check=True)
+
+
+@pytest.mark.parametrize("action", [1.0, 1.2, float("nan"), float("inf"), True, "1", [1]])
+def test_noninteger_actions_do_not_advance_the_episode(action):
+    env = MockHillClimbEnv()
+    env.reset(seed=0)
+    with pytest.raises(ValueError):
+        env.step(action)
+    assert env.step_count == 0
+    assert env.progress == 0.0
+
+
+@pytest.mark.parametrize("repeat", [0, -1, 1.5, float("nan"), True])
+def test_action_repeat_requires_a_positive_integer(repeat):
+    with pytest.raises(ValueError):
+        MockHillClimbEnv(action_repeat=repeat)
+
+
+def test_empty_level_list_is_not_replaced_by_defaults():
+    with pytest.raises(ValueError, match="at least one"):
+        MockHillClimbEnv(levels=[])
+
+
+@pytest.mark.parametrize("level_id", ["countryside", "desert"])
+def test_default_smoke_stages_are_reachable_within_fuel_and_time_limits(level_id):
+    env = MockHillClimbEnv()
+    env.reset(seed=0, options={"level_id": level_id})
+    for _ in range(env.level.max_steps):
+        observation, _, terminated, truncated, info = env.step(HCRAction.ACCELERATE)
+        assert env.observation_space.contains(observation)
+        if terminated or truncated:
+            break
+    assert info["reached_goal"]
+    assert info["fuel"] > 0.0
+    assert not truncated
+    with pytest.raises(RuntimeError, match="finished episode"):
+        env.step(HCRAction.ACCELERATE)
+    env.reset(seed=0)
+    env.step(HCRAction.COAST)
+
+
+def test_timeout_is_final_until_reset():
+    env = MockHillClimbEnv(levels=[HCRLevel("timeout", max_steps=1)])
+    env.reset()
+    _, _, terminated, truncated, _ = env.step(HCRAction.COAST)
+    assert truncated and not terminated
+    with pytest.raises(RuntimeError, match="finished episode"):
+        env.step(HCRAction.COAST)
+
+
+def test_fuel_exhaustion_stops_action_repeat_and_terminates():
+    env = MockHillClimbEnv(levels=[HCRLevel("empty", fuel_capacity=0.001)], action_repeat=4)
+    env.reset()
+    _, _, terminated, truncated, info = env.step(HCRAction.ACCELERATE)
+    assert terminated and not truncated
+    assert info["fuel_empty"]
+    assert info["fuel"] == 0.0
+    assert info["ticks_executed"] == 1
+    with pytest.raises(RuntimeError, match="finished episode"):
+        env.step(HCRAction.ACCELERATE)
+
+
+def test_reverse_reduces_progress_and_cannot_collect_a_coin_twice():
+    env = MockHillClimbEnv(levels=[HCRLevel("flat", terrain_amplitude=0.0)])
+    env.reset()
+    while env.progress < 1.1:
+        env.step(HCRAction.ACCELERATE)
+    coins_before = env.coins
+    while env.speed >= 0.0 or env.progress >= 0.9:
+        _, reward, _, _, info = env.step(HCRAction.BRAKE_REVERSE)
+    assert info["progress_delta"] < 0.0
+    assert reward < 0.0
+    assert env.coins == coins_before
+    while env.progress < 1.1:
+        env.step(HCRAction.ACCELERATE)
+    assert env.coins == coins_before
+
+
+def test_extreme_mock_terrain_can_crash_and_stops_the_episode():
+    env = MockHillClimbEnv(
+        levels=[HCRLevel("extreme", terrain_amplitude=2.0, terrain_phase=1.0)]
+    )
+    env.reset()
+    for _ in range(50):
+        _, reward, terminated, truncated, info = env.step(HCRAction.ACCELERATE)
+        if terminated or truncated:
+            break
+    assert terminated and info["crashed"]
+    assert reward < 0.0
+    with pytest.raises(RuntimeError, match="finished episode"):
+        env.step(HCRAction.COAST)

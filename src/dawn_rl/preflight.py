@@ -15,9 +15,13 @@ from typing import Any
 
 from gymnasium.utils.env_checker import check_env
 
-from .android import DryRunTransport, FrameDifferenceDetector, SlingCalibration, execute_shot
+from .android import (
+    DriveButtonCalibration, DryRunTransport, FrameDifferenceDetector,
+    SlingCalibration, execute_drive_action, execute_shot,
+)
 from .env import MockAngryBirdsEnv
 from .hcr import HCRAction, MockHillClimbEnv
+from .hcr_parsewave import PiParsewaveHCRClient
 from .parsewave import PiParsewaveClient
 
 
@@ -84,13 +88,31 @@ def check_android_seam(output_dir: str | Path) -> dict[str, Any]:
     }
 
 
-def check_parsewave(image_path: str | Path, model: str = "parsewave/gpt-6-astra") -> dict[str, Any]:
+def check_hcr_controls() -> dict[str, Any]:
+    """Validate drive action routing without opening a device."""
+
+    transport = DryRunTransport()
+    calibration = DriveButtonCalibration((100, 800), (1900, 800), 2000, 1000)
+    for action in HCRAction:
+        execute_drive_action(transport, calibration, action, duration_ms=160)
+    return {"mode": "dry_run", "events": transport.events}
+
+
+def check_parsewave(
+    image_path: str | Path,
+    model: str = "parsewave/gpt-6-astra",
+    game: str = "hcr1",
+) -> dict[str, Any]:
     """Send one screenshot through the configured Parsewave route."""
 
     started = time.perf_counter()
-    proposal = PiParsewaveClient(model=model).propose(image_path)
+    if game not in {"hcr1", "angry-birds"}:
+        raise ValueError(f"unsupported game: {game}")
+    client = PiParsewaveHCRClient(model=model) if game == "hcr1" else PiParsewaveClient(model=model)
+    proposal = client.propose(image_path)
     return {
         "model": model,
+        "game": game,
         "latency_seconds": round(time.perf_counter() - started, 3),
         "proposal": proposal.to_dict(),
     }
@@ -98,6 +120,12 @@ def check_parsewave(image_path: str | Path, model: str = "parsewave/gpt-6-astra"
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--game",
+        choices=("hcr1", "angry-birds"),
+        default="hcr1",
+        help="Proposal schema for the optional live model call (default: hcr1).",
+    )
     parser.add_argument(
         "--output-dir",
         type=Path,
@@ -127,12 +155,13 @@ def main(argv: list[str] | None = None) -> int:
     results: dict[str, Any] = {
         "mock_environment": check_mock_environment(),
         "hcr_environment": check_hcr_environment(),
+        "hcr_controls": check_hcr_controls(),
         "android_seam": check_android_seam(args.output_dir),
     }
     if args.live_parsewave:
         if args.frame is None:
             raise SystemExit("--frame is required with --live-parsewave")
-        results["parsewave"] = check_parsewave(args.frame, args.model)
+        results["parsewave"] = check_parsewave(args.frame, args.model, args.game)
     print(json.dumps(results, indent=2, sort_keys=True))
     return 0
 

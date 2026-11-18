@@ -13,6 +13,7 @@ from .android import (
     execute_shot,
 )
 from .parsewave import AstraShotProposal, PiParsewaveClient, StaticAstraClient
+from .hcr_parsewave import HCRDriveProposal, PiParsewaveHCRClient
 from .trajectory import ShotRecord, TrajectoryStore
 
 __all__ = [
@@ -23,6 +24,7 @@ __all__ = [
     "DryRunTransport",
     "FrameDifferenceDetector",
     "HCRAction",
+    "HCRDriveProposal",
     "HCRLevel",
     "HillClimbEnv",
     "MockAngryBirdsEnv",
@@ -30,6 +32,7 @@ __all__ = [
     "MockTarget",
     "MockHillClimbEnv",
     "PiParsewaveClient",
+    "PiParsewaveHCRClient",
     "ShotRecord",
     "StaticAstraClient",
     "TrajectoryStore",

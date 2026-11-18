@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pytest
+
 from dawn_rl.preflight import check_android_seam, check_hcr_environment, check_mock_environment
 
 
@@ -27,3 +29,27 @@ def test_hcr_preflight_runs_one_driving_step():
     assert result["observation_valid"] is True
     assert result["next_observation_valid"] is True
     assert result["progress_delta"] > 0.0
+
+
+@pytest.mark.parametrize("game,client_name", [
+    ("hcr1", "PiParsewaveHCRClient"),
+    ("angry-birds", "PiParsewaveClient"),
+])
+def test_live_preflight_selects_game_schema(monkeypatch, game, client_name):
+    from dawn_rl import preflight
+
+    class Client:
+        def __init__(self, model):
+            assert model == "model-fixture"
+
+        def propose(self, frame):
+            assert frame == "frame-fixture.png"
+            return self
+
+        def to_dict(self):
+            return {"schema": game}
+
+    monkeypatch.setattr(preflight, client_name, Client)
+    result = preflight.check_parsewave("frame-fixture.png", "model-fixture", game)
+    assert result["proposal"] == {"schema": game}
+    assert result["game"] == game

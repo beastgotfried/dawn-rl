@@ -12,9 +12,39 @@ import base64
 import math
 import os
 import subprocess
+import time
 from dataclasses import dataclass, field
+from numbers import Real
 from pathlib import Path
 from typing import Callable, Protocol
+
+
+def _whole_number(value: object, name: str, *, minimum: int = 0) -> int:
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, Real)
+        or not math.isfinite(value)
+        or value != int(value)
+        or value < minimum
+    ):
+        raise ValueError(f"{name} must be a finite whole number >= {minimum}")
+    return int(value)
+
+
+def _drive_duration(duration_ms: object) -> int:
+    duration = _whole_number(duration_ms, "duration_ms", minimum=1)
+    if duration > 10000:
+        raise ValueError("duration_ms must be at most 10000")
+    return duration
+
+
+def _drive_point(point: object, name: str = "point") -> tuple[int, int]:
+    if not isinstance(point, (tuple, list)) or len(point) != 2:
+        raise ValueError(f"{name} must contain x and y")
+    return (
+        _whole_number(point[0], f"{name}.x"),
+        _whole_number(point[1], f"{name}.y"),
+    )
 
 
 @dataclass(frozen=True)
@@ -89,6 +119,10 @@ class DeviceTransport(Protocol):
         """Hold a control for ``duration_ms`` and then release it."""
         ...
 
+    def wait(self, duration_ms: int) -> None:
+        """Allow the game to advance with no control held."""
+        ...
+
 
 @dataclass
 class AgentDeviceTransport:
@@ -105,6 +139,7 @@ class AgentDeviceTransport:
     )
     timeout_seconds: float = 30.0
     runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run
+    sleeper: Callable[[float], None] = time.sleep
 
     def _run(self, args: list[str]) -> str:
         command = [str(self.binary), *args]
@@ -151,18 +186,19 @@ class AgentDeviceTransport:
         self._run(["press", str(int(point[0])), str(int(point[1]))])
 
     def hold(self, point: tuple[int, int], duration_ms: int) -> None:
-        if duration_ms <= 0:
-            raise ValueError("duration_ms must be positive")
+        duration_ms = _drive_duration(duration_ms)
+        point = _drive_point(point)
         self._run(
             [
-                "gesture",
-                "tap",
+                "longpress",
                 str(int(point[0])),
                 str(int(point[1])),
-                "--hold-ms",
                 str(int(duration_ms)),
             ]
         )
+
+    def wait(self, duration_ms: int) -> None:
+        self.sleeper(_drive_duration(duration_ms) / 1000.0)
 
 
 @dataclass
@@ -197,9 +233,12 @@ class DryRunTransport:
         self.events.append(("tap", point))
 
     def hold(self, point: tuple[int, int], duration_ms: int) -> None:
-        if duration_ms <= 0:
-            raise ValueError("duration_ms must be positive")
+        duration_ms = _drive_duration(duration_ms)
+        point = _drive_point(point)
         self.events.append(("hold", {"point": point, "duration_ms": duration_ms}))
+
+    def wait(self, duration_ms: int) -> None:
+        self.events.append(("wait", {"duration_ms": _drive_duration(duration_ms)}))
 
 
 class SettledOutcomeDetector(Protocol):
@@ -268,16 +307,14 @@ class DriveButtonCalibration:
     screen_height: int
 
     def __post_init__(self) -> None:
-        if self.screen_width <= 0 or self.screen_height <= 0:
-            raise ValueError("screen dimensions must be positive")
+        width = _whole_number(self.screen_width, "screen_width", minimum=1)
+        height = _whole_number(self.screen_height, "screen_height", minimum=1)
         for name, point in (
             ("brake_reverse", self.brake_reverse),
             ("accelerate", self.accelerate),
         ):
-            if len(point) != 2:
-                raise ValueError(f"{name} must contain x and y")
-            x, y = (int(point[0]), int(point[1]))
-            if not 0 <= x < self.screen_width or not 0 <= y < self.screen_height:
+            x, y = _drive_point(point, name)
+            if not 0 <= x < width or not 0 <= y < height:
                 raise ValueError(f"{name} must be inside the screen")
 
     def point_for(self, action: object) -> tuple[int, int] | None:
@@ -307,14 +344,16 @@ def execute_drive_action(
 ) -> tuple[int, int] | None:
     """Hold the HCR control selected by ``action`` for one environment step.
 
-    ``coast`` intentionally does not send a touch event, allowing the vehicle
-    to continue under game physics. Every button action is bounded and checked
-    before it reaches the device transport.
+    ``coast`` waits for the same duration without a touch event. Every action
+    duration is a whole number of milliseconds in [1, 10000]. Device command
+    and screenshot overhead remain additional wall-clock time in the live
+    game; these intervals do not imply frame-exact emulator stepping.
     """
 
-    if duration_ms <= 0:
-        raise ValueError("duration_ms must be positive")
+    duration_ms = _drive_duration(duration_ms)
     point = calibration.point_for(action)
     if point is not None:
-        transport.hold(point, int(duration_ms))
+        transport.hold(point, duration_ms)
+    else:
+        transport.wait(duration_ms)
     return point

@@ -48,7 +48,7 @@ def test_agent_device_transport_builds_hold_command() -> None:
     transport.hold((2100, 900), 160)
 
     assert calls == [
-        ["agent-device", "gesture", "tap", "2100", "900", "--hold-ms", "160"]
+        ["agent-device", "longpress", "2100", "900", "160"]
     ]
 
 
@@ -89,10 +89,49 @@ def test_execute_drive_action_maps_buttons_and_allows_coast() -> None:
     assert execute_drive_action(
         transport, calibration, "brake_reverse", duration_ms=160
     ) == (320, 900)
-    assert transport.events[-2:] == [
+    assert transport.events == [
         ("hold", {"point": (2080, 900), "duration_ms": 160}),
+        ("wait", {"duration_ms": 160}),
         ("hold", {"point": (320, 900), "duration_ms": 160}),
     ]
+
+
+def test_live_coast_waits_without_dispatching_a_touch() -> None:
+    waits: list[float] = []
+
+    def unexpected_command(*args: object, **kwargs: object) -> None:
+        pytest.fail("coast must not dispatch a device command")
+
+    transport = AgentDeviceTransport(runner=unexpected_command, sleeper=waits.append)
+    calibration = DriveButtonCalibration((100, 900), (2200, 900), 2400, 1080)
+    execute_drive_action(transport, calibration, HCRAction.COAST, duration_ms=120)
+    assert waits == [0.120]
+
+
+@pytest.mark.parametrize("duration", [0, -1, 0.9, 150.5, float("nan"), float("inf"), True, "120", 10001])
+def test_bad_drive_durations_cannot_reach_device(duration: object) -> None:
+    transport = DryRunTransport()
+    calibration = DriveButtonCalibration((100, 900), (2200, 900), 2400, 1080)
+    for action in HCRAction:
+        with pytest.raises(ValueError):
+            execute_drive_action(transport, calibration, action, duration_ms=duration)
+    with pytest.raises(ValueError):
+        transport.hold((100, 900), duration)
+    assert transport.events == []
+
+
+@pytest.mark.parametrize("coordinate", [-0.1, 12.5, float("nan"), float("inf"), True, "123"])
+def test_bad_drive_coordinates_are_rejected(coordinate: object) -> None:
+    with pytest.raises(ValueError):
+        DriveButtonCalibration((coordinate, 900), (2200, 900), 2400, 1080)
+    with pytest.raises(ValueError):
+        DryRunTransport().hold((coordinate, 900), 120)
+
+
+@pytest.mark.parametrize("dimension", [0, 2400.5, float("nan"), float("inf"), True])
+def test_bad_drive_screen_dimensions_are_rejected(dimension: object) -> None:
+    with pytest.raises(ValueError):
+        DriveButtonCalibration((100, 900), (2200, 900), dimension, 1080)
 
 
 def test_drive_calibration_rejects_off_screen_points_and_bad_actions() -> None:

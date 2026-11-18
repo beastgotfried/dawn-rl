@@ -85,6 +85,10 @@ class DeviceTransport(Protocol):
     def tap(self, point: tuple[int, int]) -> None:
         ...
 
+    def hold(self, point: tuple[int, int], duration_ms: int) -> None:
+        """Hold a control for ``duration_ms`` and then release it."""
+        ...
+
 
 @dataclass
 class AgentDeviceTransport:
@@ -146,6 +150,20 @@ class AgentDeviceTransport:
     def tap(self, point: tuple[int, int]) -> None:
         self._run(["press", str(int(point[0])), str(int(point[1]))])
 
+    def hold(self, point: tuple[int, int], duration_ms: int) -> None:
+        if duration_ms <= 0:
+            raise ValueError("duration_ms must be positive")
+        self._run(
+            [
+                "gesture",
+                "tap",
+                str(int(point[0])),
+                str(int(point[1])),
+                "--hold-ms",
+                str(int(duration_ms)),
+            ]
+        )
+
 
 @dataclass
 class DryRunTransport:
@@ -177,6 +195,11 @@ class DryRunTransport:
 
     def tap(self, point: tuple[int, int]) -> None:
         self.events.append(("tap", point))
+
+    def hold(self, point: tuple[int, int], duration_ms: int) -> None:
+        if duration_ms <= 0:
+            raise ValueError("duration_ms must be positive")
+        self.events.append(("hold", {"point": point, "duration_ms": duration_ms}))
 
 
 class SettledOutcomeDetector(Protocol):
@@ -227,3 +250,71 @@ def execute_shot(
     start = (int(round(calibration.sling_x)), int(round(calibration.sling_y)))
     transport.drag(start, endpoint, duration_ms)
     return endpoint
+
+
+@dataclass(frozen=True)
+class DriveButtonCalibration:
+    """Fixed landscape coordinates for a two-button driving game.
+
+    Hill Climb Racing exposes a left brake/reverse control and a right
+    accelerator control. The coordinates are deliberately kept outside the
+    policy so a calibration can be replaced when the emulator resolution or
+    UI scale changes.
+    """
+
+    brake_reverse: tuple[int, int]
+    accelerate: tuple[int, int]
+    screen_width: int
+    screen_height: int
+
+    def __post_init__(self) -> None:
+        if self.screen_width <= 0 or self.screen_height <= 0:
+            raise ValueError("screen dimensions must be positive")
+        for name, point in (
+            ("brake_reverse", self.brake_reverse),
+            ("accelerate", self.accelerate),
+        ):
+            if len(point) != 2:
+                raise ValueError(f"{name} must contain x and y")
+            x, y = (int(point[0]), int(point[1]))
+            if not 0 <= x < self.screen_width or not 0 <= y < self.screen_height:
+                raise ValueError(f"{name} must be inside the screen")
+
+    def point_for(self, action: object) -> tuple[int, int] | None:
+        """Return the calibrated point for an action, or ``None`` for coast."""
+
+        # Prefer an enum's symbolic name. ``HCRAction`` is an ``IntEnum``, so
+        # looking only at ``.value`` would turn ACCELERATE into the ambiguous
+        # string ``"1"``.
+        symbolic_name = getattr(action, "name", None)
+        value = symbolic_name if symbolic_name is not None else getattr(action, "value", action)
+        normalized = str(value).strip().lower()
+        if normalized in {"coast", "none", "idle", "0"}:
+            return None
+        if normalized in {"brake", "reverse", "brake_reverse", "left", "2"}:
+            return tuple(map(int, self.brake_reverse))
+        if normalized in {"accelerate", "accel", "throttle", "right", "1"}:
+            return tuple(map(int, self.accelerate))
+        raise ValueError(f"unknown drive action: {action!r}")
+
+
+def execute_drive_action(
+    transport: DeviceTransport,
+    calibration: DriveButtonCalibration,
+    action: object,
+    *,
+    duration_ms: int = 120,
+) -> tuple[int, int] | None:
+    """Hold the HCR control selected by ``action`` for one environment step.
+
+    ``coast`` intentionally does not send a touch event, allowing the vehicle
+    to continue under game physics. Every button action is bounded and checked
+    before it reaches the device transport.
+    """
+
+    if duration_ms <= 0:
+        raise ValueError("duration_ms must be positive")
+    point = calibration.point_for(action)
+    if point is not None:
+        transport.hold(point, int(duration_ms))
+    return point

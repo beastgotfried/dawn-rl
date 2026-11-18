@@ -22,8 +22,9 @@ python -m build --wheel --outdir /tmp/dawn-rl-dist
 python -m dawn_rl.preflight --output-dir artifacts/preflight
 ```
 
-The preflight command checks the Gymnasium contract, runs one mock shot, maps a
-shot to calibrated Android coordinates, and checks settled-frame detection.
+The preflight command checks both Gymnasium contracts, runs one mock Angry
+Birds shot and one HCR drive step, maps a shot to calibrated Android
+coordinates, and checks settled-frame detection.
 
 ## Run the local RL experiment
 

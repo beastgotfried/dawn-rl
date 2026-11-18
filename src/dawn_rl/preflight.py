@@ -17,6 +17,7 @@ from gymnasium.utils.env_checker import check_env
 
 from .android import DryRunTransport, FrameDifferenceDetector, SlingCalibration, execute_shot
 from .env import MockAngryBirdsEnv
+from .hcr import HCRAction, MockHillClimbEnv
 from .parsewave import PiParsewaveClient
 
 
@@ -35,6 +36,25 @@ def check_mock_environment() -> dict[str, Any]:
         "next_observation_valid": env.observation_space.contains(next_observation),
         "reward": reward,
         "hit": info["hit"],
+        "terminated": terminated,
+        "truncated": truncated,
+    }
+
+
+def check_hcr_environment() -> dict[str, Any]:
+    """Validate the deterministic HCR1 driving contract and one control step."""
+
+    env = MockHillClimbEnv(action_repeat=1)
+    check_env(env, skip_render_check=True)
+    observation, reset_info = env.reset(seed=7, options={"level_id": "countryside"})
+    next_observation, reward, terminated, truncated, info = env.step(HCRAction.ACCELERATE)
+    env.close()
+    return {
+        "level_id": reset_info["level_id"],
+        "observation_valid": env.observation_space.contains(observation),
+        "next_observation_valid": env.observation_space.contains(next_observation),
+        "progress_delta": info["progress_delta"],
+        "reward": reward,
         "terminated": terminated,
         "truncated": truncated,
     }
@@ -106,6 +126,7 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     results: dict[str, Any] = {
         "mock_environment": check_mock_environment(),
+        "hcr_environment": check_hcr_environment(),
         "android_seam": check_android_seam(args.output_dir),
     }
     if args.live_parsewave:

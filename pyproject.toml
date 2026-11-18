@@ -14,7 +14,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-test = ["pytest>=8"]
+test = ["pytest>=8", "build>=1"]
 
 [project.scripts]
 dawn-rl-preflight = "dawn_rl.preflight:main"

@@ -1,0 +1,30 @@
+{
+  "package": "com.fingersoft.hillclimb",
+  "version_name": "1.73.3",
+  "version_code": 1022,
+  "installer": "com.aurora.store",
+  "android": "14",
+  "abi": "arm64-v8a",
+  "files": [
+    {
+      "name": "base.apk",
+      "bytes": 124869625,
+      "sha256": "cb2866a94d845fac519b0f68bddb7c914f1f7853af803e5bdacb42fbad73612b"
+    },
+    {
+      "name": "split_config.arm64_v8a.apk",
+      "bytes": 4154084,
+      "sha256": "b6939e20ca79f0fd92d3d45475a1ce20ada990e80867a7d4fd82127678ababc0"
+    },
+    {
+      "name": "split_config.en.apk",
+      "bytes": 61650,
+      "sha256": "04aa29c12c12e8bc794fd1d0c7d5e622a672f3801797b8e34b79bdbcc28d1f34"
+    },
+    {
+      "name": "split_config.xxhdpi.apk",
+      "bytes": 171807,
+      "sha256": "9f831482e4588a3e2668bf69911a22a896679d7abda4c0c4ab4c8f757f88abfa"
+    }
+  ]
+}

@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "dawn-rl"
 version = "0.1.0"
-description = "Astra-guided, shot-level reinforcement learning for visual physics games"
+description = "Astra-guided reinforcement learning for visual physics games"
 requires-python = ">=3.11"
 dependencies = [
   "gymnasium>=0.29,<2",

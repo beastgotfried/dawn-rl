@@ -20,12 +20,39 @@ Inference access does not train or update Astra's weights.
   frame/action recorder, and an HCR-specific Parsewave proposal client.
 - Astra successfully read a real gameplay frame and returned a validated
   accelerator proposal and `distance_m: 28`.
+- A trainable IMPALA-style CNN and small MLP actor–critic are implemented:
+  four RGB frames in, three action logits and one value estimate out. The
+  network is randomly initialized and has not learned to drive.
 
 Training has not started. The mock uses synthetic physics and zero image frames;
 its rewards cannot demonstrate real-game performance. The live recorder provides
 screenshots and measured timing, not a finished automatic reward/reset pipeline.
 See [the setup record](docs/hcr1-setup.md) for verified controls, local artifacts,
 and the remaining gates before unattended training.
+
+## IMPALA-CNN + MLP policy
+
+Install the optional PyTorch dependencies in the project virtual environment:
+
+```bash
+python -m venv .venv
+.venv/bin/python -m pip install -e '.[test,rl]'
+.venv/bin/python -m dawn_rl.policy_check \
+  --output-dir artifacts/policy-check-001 --device all \
+  --frame artifacts/hcr1/gas-1000.png
+```
+
+This offline check validates the 1,607,124-parameter visual policy, action
+sampling, finite gradients and an optimizer update on a disposable copy,
+checkpoint loading, and inference timing. It saves an explicitly untrained
+checkpoint. It neither drives the emulator nor runs HCR training.
+
+The policy uses a 16/32/32-channel residual CNN, a 256-feature projection, a
+128-unit decision MLP, and policy/value heads. Frame history is RGB uint8 at
+160×72, stacked chronologically as 12 channels. PPO is the intended first
+training algorithm; its live collector and training loop remain to be built.
+See [visual policy setup](docs/visual-policy.md) for the API, input timing rules,
+benchmark scope, and how gameplay performance will be evaluated.
 
 ## Install and verify
 

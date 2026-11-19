@@ -23,6 +23,11 @@ Inference access does not train or update Astra's weights.
 - A trainable IMPALA-style CNN and small MLP actor–critic are implemented:
   four RGB frames in, three action logits and one value estimate out. The
   network is randomly initialized and has not learned to drive.
+- A separate HUD-aware variant adds synchronized fuel and RPM crop encoders.
+  The offline controller targets 30 FPS capture and 20 Hz per-tick argmax
+  decisions, with freshness checks and expiring held controls. Live Android
+  rates and persistent controls remain unverified; see
+  [the realtime setup](docs/hcr-realtime.md).
 
 Training has not started. The mock uses synthetic physics and zero image frames;
 its rewards cannot demonstrate real-game performance. The live recorder provides
@@ -31,6 +36,19 @@ See [the setup record](docs/hcr1-setup.md) for verified controls, local artifact
 and the remaining gates before unattended training.
 
 ## IMPALA-CNN + MLP policy
+
+For the newer fuel/RPM model and timed runtime, use:
+
+```bash
+.venv/bin/python -m dawn_rl.realtime_check \
+  --config configs/hcr-realtime.json --device all --duration 10 \
+  --output-dir artifacts/hud-check-001
+```
+
+This runs an **offline replay diagnostic**, saves untrained weights and timing
+configuration, and performs no gameplay training. It does not establish live
+30 FPS capture. Install the optional dependencies below before running it.
+Details and remaining live gates are in [hcr-realtime.md](docs/hcr-realtime.md).
 
 Install the optional PyTorch dependencies in the project virtual environment:
 

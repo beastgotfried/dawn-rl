@@ -1,0 +1,206 @@
+"""IMPALA visual policy with synchronized fuel and RPM image branches.
+
+The observation builder must crop ``fuel`` and ``rpm`` from the same source
+image as the newest frame in ``screen``. This module verifies tensor contracts,
+not capture timestamps or HUD visibility. Gauge crops are images: the model
+does not claim to extract calibrated fuel percentages or numeric engine RPM.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import ClassVar
+
+import torch
+from torch import Tensor, nn
+
+from .policy import ACTION_NAMES, ImpalaActorCritic, PolicyConfig, _positive_integer
+
+
+HUD_MODEL_TYPE = "hud_impala_actor_critic"
+HUD_CHECKPOINT_VERSION = 1
+
+
+@dataclass(frozen=True)
+class HudPolicyConfig(PolicyConfig):
+    """Image sizes and feature widths for the three-branch visual policy."""
+
+    fuel_height: int = 16
+    fuel_width: int = 96
+    rpm_height: int = 48
+    rpm_width: int = 64
+    hud_embedding_dim: int = 32
+    observation_keys: ClassVar[tuple[str, ...]] = ("screen", "fuel", "rpm")
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        for name in (
+            "fuel_height", "fuel_width", "rpm_height", "rpm_width",
+            "hud_embedding_dim",
+        ):
+            object.__setattr__(self, name, _positive_integer(getattr(self, name), name))
+        if self.channels_per_frame != 3:
+            raise ValueError("HUD policy observations must contain RGB images")
+
+    @property
+    def observation_shapes(self) -> dict[str, tuple[int, int, int]]:
+        """Per-branch CHW shapes, excluding the common batch dimension."""
+
+        return {
+            "screen": self.input_shape,
+            "fuel": (3, self.fuel_height, self.fuel_width),
+            "rpm": (3, self.rpm_height, self.rpm_width),
+        }
+
+
+def _hud_encoder(embedding_dim: int) -> nn.Sequential:
+    # A small spatial grid keeps coarse needle/bar position in the projection.
+    return nn.Sequential(
+        nn.Conv2d(3, 8, kernel_size=3, stride=2, padding=1), nn.ReLU(),
+        nn.Conv2d(8, 16, kernel_size=3, stride=2, padding=1), nn.ReLU(),
+        nn.AdaptiveAvgPool2d((2, 4)), nn.Flatten(),
+        nn.Linear(16 * 2 * 4, embedding_dim), nn.ReLU(),
+    )
+
+
+class HudImpalaActorCritic(ImpalaActorCritic):
+    """Shared actor--critic using scene history and current-frame HUD crops.
+
+    ``forward`` takes a mapping of uint8 tensors with keys ``screen``, ``fuel``
+    and ``rpm``. Default shapes are respectively ``[B,12,72,160]``,
+    ``[B,3,16,96]`` and ``[B,3,48,64]``. All branches share a batch and device.
+    It returns action logits ``[B,3]`` and expected-return estimates ``[B]``.
+
+    Deterministic acting selects the largest logit at each controller tick;
+    softmax normalizes over the three actions, never over time. These scores
+    are not calibrated confidence or driving success probabilities.
+    """
+
+    def __init__(self, config: HudPolicyConfig | None = None) -> None:
+        if config is not None and not isinstance(config, HudPolicyConfig):
+            raise TypeError("config must be a HudPolicyConfig")
+        parsed = config if config is not None else HudPolicyConfig()
+        super().__init__(parsed)
+        self.fuel_encoder = _hud_encoder(parsed.hud_embedding_dim)
+        self.rpm_encoder = _hud_encoder(parsed.hud_embedding_dim)
+        self.mlp = nn.Sequential(
+            nn.Linear(parsed.embedding_dim + 2 * parsed.hud_embedding_dim, parsed.hidden_dim),
+            nn.ReLU(),
+        )
+
+    def forward(self, observations: Mapping[str, Tensor]) -> tuple[Tensor, Tensor]:
+        if not isinstance(observations, Mapping):
+            raise TypeError("observations must be a mapping of screen, fuel, and rpm tensors")
+        if set(observations) != set(self.config.observation_keys):
+            raise ValueError("observations must contain exactly screen, fuel, and rpm")
+        batch_size = None
+        device = None
+        for name, expected_shape in self.config.observation_shapes.items():
+            tensor = observations[name]
+            if not isinstance(tensor, Tensor):
+                raise TypeError(f"{name} must be a torch.Tensor")
+            if tensor.dtype != torch.uint8:
+                raise TypeError(f"{name} must have dtype torch.uint8; normalization is internal")
+            if tensor.ndim != 4 or tensor.shape[0] <= 0 or tuple(tensor.shape[1:]) != expected_shape:
+                raise ValueError(f"{name} must have shape [batch, {expected_shape}] with batch > 0")
+            if batch_size is None:
+                batch_size, device = tensor.shape[0], tensor.device
+            elif tensor.shape[0] != batch_size:
+                raise ValueError("all observation branches must have the same batch size")
+            elif tensor.device != device:
+                raise ValueError("all observation branches must be on the same device")
+        # Only metadata was inspected above; validation does not copy pixels
+        # to the CPU or synchronize the accelerator.
+        screen = observations["screen"].to(dtype=torch.float32).div(255.0)
+        fuel = observations["fuel"].to(dtype=torch.float32).div(255.0)
+        rpm = observations["rpm"].to(dtype=torch.float32).div(255.0)
+        visual_features = self.embedding(self.encoder(screen))
+        fused = torch.cat((visual_features, self.fuel_encoder(fuel), self.rpm_encoder(rpm)), dim=-1)
+        features = self.mlp(fused)
+        return self.policy_head(features), self.value_head(features).squeeze(-1)
+
+    def get_action_and_value(
+        self,
+        observations: Mapping[str, Tensor],
+        action: Tensor | None = None,
+        *,
+        deterministic: bool = False,
+    ) -> tuple[Tensor, Tensor, Tensor, Tensor]:
+        """Sample/evaluate actions for PPO, or choose per-tick argmax for acting.
+
+        Returns actions, log probabilities, entropy, and state values. No
+        gradients are disabled here; callers should use inference_mode when
+        collecting actions. There is no vote across twenty controller ticks.
+        """
+
+        return super().get_action_and_value(observations, action, deterministic=deterministic)
+
+    def save_checkpoint(self, path: str | Path) -> Path:
+        """Save inference weights and the explicit HUD observation schema.
+
+        Optimizer, RNG, rollout, preprocessing geometry, and training status
+        are not saved; this is not a resumable training checkpoint.
+        """
+
+        destination = Path(path).expanduser()
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        torch.save({
+            "format_version": HUD_CHECKPOINT_VERSION,
+            "model_type": HUD_MODEL_TYPE,
+            "config": asdict(self.config),
+            "action_names": list(ACTION_NAMES),
+            "observation_schema": {
+                "dtype": "uint8",
+                "channel_order": "RGB",
+                "screen_history": "oldest_to_newest",
+                "hud_source": "newest_screen_frame",
+                "shapes": {name: list(shape) for name, shape in self.config.observation_shapes.items()},
+            },
+            "state_dict": {name: tensor.detach().cpu() for name, tensor in self.state_dict().items()},
+        }, destination)
+        return destination
+
+    @classmethod
+    def load_checkpoint(
+        cls, path: str | Path, *, map_location: str | torch.device = "cpu",
+    ) -> HudImpalaActorCritic:
+        """Load only matching HUD-policy weights; reject visual-only models."""
+
+        payload = torch.load(Path(path).expanduser(), map_location="cpu", weights_only=True)
+        if (
+            not isinstance(payload, dict)
+            or payload.get("format_version") != HUD_CHECKPOINT_VERSION
+            or payload.get("model_type") != HUD_MODEL_TYPE
+        ):
+            raise ValueError("unsupported HUD policy checkpoint format or model type")
+        if payload.get("action_names") != list(ACTION_NAMES):
+            raise ValueError("checkpoint action meanings do not match HCRAction")
+        config = payload.get("config")
+        if not isinstance(config, dict):
+            raise ValueError("checkpoint config must be a dictionary")
+        try:
+            parsed = HudPolicyConfig(**config)
+        except (TypeError, ValueError) as error:
+            raise ValueError("invalid HUD policy checkpoint configuration") from error
+        expected_schema = {
+            "dtype": "uint8",
+            "channel_order": "RGB",
+            "screen_history": "oldest_to_newest",
+            "hud_source": "newest_screen_frame",
+            "shapes": {name: list(shape) for name, shape in parsed.observation_shapes.items()},
+        }
+        if payload.get("observation_schema") != expected_schema:
+            raise ValueError("checkpoint observation schema does not match the HUD policy")
+        state_dict = payload.get("state_dict")
+        if not isinstance(state_dict, dict):
+            raise ValueError("checkpoint state_dict must be a dictionary")
+        model = cls(parsed)
+        model.load_state_dict(state_dict, strict=True)
+        model.to(map_location)
+        model.eval()
+        return model
+
+
+__all__ = ["HudPolicyConfig", "HudImpalaActorCritic"]

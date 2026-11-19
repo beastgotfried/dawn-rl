@@ -21,6 +21,7 @@ rl = ["torch>=2.6,<3"]
 dawn-rl-preflight = "dawn_rl.preflight:main"
 dawn-rl-train = "dawn_rl.training:main"
 dawn-rl-policy-check = "dawn_rl.policy_check:main"
+dawn-rl-realtime-check = "dawn_rl.realtime_check:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

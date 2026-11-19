@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "action_selection": "per_tick_argmax",
+  "timing": {
+    "capture_hz": 30.0,
+    "control_hz": 20.0,
+    "max_frame_age_seconds": 0.05,
+    "max_action_age_seconds": 0.1,
+    "max_history_gap_seconds": 0.075
+  },
+  "hud_calibration": {
+    "screen_width": 2400,
+    "screen_height": 1080,
+    "fuel_roi": [340, 12, 628, 78],
+    "rpm_roi": [920, 800, 1230, 1076]
+  }
+}

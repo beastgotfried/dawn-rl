@@ -126,13 +126,19 @@ always leaves `live_ready` false. A failed offline timing check returns exit 2.
 On 2026-11-20, CPU and MPS each passed a ten-second offline run using the saved
 HCR screenshot. The model remained untrained. Live verification was attempted,
 but the device tool first reported emulator exit code 1, and after its suggested
-manual diagnostic it reported no device `hcr2`. Further device interaction was
-stopped. The diagnostic emulator process was stopped afterwards.
+manual diagnostic it could not find the emulator under its legacy name. Further
+device interaction was stopped. The diagnostic emulator process was stopped
+afterwards. The AVD has since been renamed `hcr1` to match the HCR1 package.
+On the later recovery attempt, rediscovering its running ID `emulator-5554`
+allowed the device tools to attach. HCR1 was restored from verified archived
+splits after an invalidated quick-boot snapshot, and its launch was verified.
+Device access is now restored; live 30 FPS capture and persistent 20 Hz input
+remain unverified.
 
 Before any unattended gameplay training:
 
-1. Restore access through the device tools and implement/verify a continuous
-   source with real capture timestamps. Do not relabel replay FPS as device FPS.
+1. Implement/verify a continuous source with real capture timestamps through
+   the device integration. Do not relabel replay FPS as device FPS.
 2. Implement/verify persistent device input, clean switching, and independent
    release on stale input, inference stalls, errors, and process loss.
 3. Measure sustained source FPS, tick jitter, image age, and capture-to-effective

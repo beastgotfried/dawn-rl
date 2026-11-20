@@ -11,9 +11,12 @@ Inference access does not train or update Astra's weights.
 ## Current state
 
 - Official HCR1 `com.fingersoft.hillclimb` version `1.73.3` / code `1022` installed
-  through Aurora's Google Play delivery route on Android 14 `emulator-5554`.
+  on the Android 14 AVD named **`hcr1`**. Originally delivered through Aurora's
+  Google Play route; restored from verified local splits on 2026-11-20 and
+  launched successfully to the original Hill Climber vehicle menu.
 - Countryside gameplay, accelerator/brake/coast capture, pause, and restart to `0 m`
-  verified on the actual game at `2400x1080` landscape.
+  were verified on the actual game at `2400x1080` landscape before the restore.
+  Recheck the baseline stage and controls before the next live run.
 - Local APK split archive, SHA-256 manifest, screenshots, and pedal calibration
   saved under ignored `artifacts/hcr1/`.
 - Separate deterministic Gymnasium **mock**, calibrated Android controls, a live

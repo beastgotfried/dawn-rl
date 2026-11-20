@@ -8,14 +8,25 @@
 | Package | `com.fingersoft.hillclimb` |
 | Installed version | `1.73.3` |
 | Version code | `1022` |
-| Installer | `com.aurora.store` (Google Play delivery) |
+| APK source | Google Play delivery through `com.aurora.store`; restored from verified local splits on 2026-11-20 |
 | Android | 14, ARM64 |
-| Device | `emulator-5554`, AVD name `hcr2` |
+| Device | Android 14 AVD `hcr1`; discover its current running device ID before use |
 | Landscape frame | `2400x1080` |
 | min / target SDK | 32 / 36 |
-| Selected setup | Countryside, original Hill Climber, no upgrades purchased |
+| Baseline setup | Countryside, original Hill Climber, no upgrades; revalidate after the 2026-11-20 reinstall |
 
-The AVD retains its older name `hcr2`; the installed package is HCR1.
+The emulator is named `hcr1`. On 2026-11-20, its legacy name was removed using
+Android's AVD rename operation. The old registration and directory no longer
+exist. The disk files were retained, but the previous quick-boot snapshot was
+rejected after the configuration change; the cold-booted system did not contain
+HCR1. All four archived APK hashes were verified and HCR1 was reinstalled.
+Installed version 1.73.3 / code 1022 and app launch were reverified. Prior game
+progress and menu choices are not assumed to survive this recovery.
+
+The running package inventory contains `com.fingersoft.hillclimb` and no other
+Fingersoft package. No HCR2 application was installed to uninstall. The project
+targets HCR1 only. The device tools successfully attached after rediscovering
+the running ID `emulator-5554`; the stopped AVD is discovered as `hcr1`.
 [Google Play listing](https://play.google.com/store/apps/details?id=com.fingersoft.hillclimb).
 
 The installed base APK and three splits were copied into

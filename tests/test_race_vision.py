@@ -75,6 +75,52 @@ def test_ambiguous_digit_templates_fail_closed(simple_calibration):
     assert result.distance_m is None and "ambiguous" in result.detail
 
 
+def test_glyph_cache_observes_replaced_appended_and_removed_templates(simple_calibration):
+    cal, frame = simple_calibration
+    vision = RaceVision(cal)
+    assert vision.analyze(frame).distance_m == 0
+    zero = cal.glyphs[0]
+    cal.glyphs[0] = GlyphTemplate("8", zero.mask, zero.aspect)
+    assert vision.analyze(frame).distance_m == 8
+    cal.glyphs.append(zero)
+    assert vision.analyze(frame).distance_m is None  # Two identical masks with different labels.
+    cal.glyphs = [zero, cal.glyphs[1]]
+    assert vision.analyze(frame).distance_m == 0
+    cal.glyphs.reverse()
+    assert vision.analyze(frame).distance_m == 0
+    cal.glyphs.clear()
+    assert vision.analyze(frame).detail == "no labelled distance glyphs"
+
+
+def test_batched_glyph_scores_equal_scalar_matching_at_acceptance_boundary(simple_calibration, monkeypatch):
+    import math
+    import dawn_rl.race_vision as module
+
+    cal, frame = simple_calibration
+    zero, suffix = cal.glyphs
+    changed = zero.mask.copy()
+    # One bit in the normalized mask changes the accepted score from one.
+    changed[0, 0] = not changed[0, 0]
+    aspect = zero.aspect * 1.01
+    scalar_error = float(np.logical_xor(changed, zero.mask).sum()
+                         / max(1, np.logical_or(changed, zero.mask).sum()))
+    scalar_error += 0.1 * abs(math.log(aspect / zero.aspect))
+    monkeypatch.setattr(module, "_components", lambda *_: [
+        (0, 0, 1, 1, changed, aspect), (2, 0, 3, 1, suffix.mask, suffix.aspect),
+    ])
+    # Keep multiple masks per character to exercise minimum-score selection.
+    rng = np.random.default_rng(7)
+    for _ in range(40):
+        cal.glyphs.append(GlyphTemplate("0", rng.random(zero.mask.shape) > 0.5, zero.aspect))
+    cal.glyph_max_error = scalar_error
+    vision = RaceVision(cal)
+    accepted = vision.analyze(frame)
+    assert accepted.distance_m == 0
+    assert accepted.confidence == 1.0 - scalar_error
+    cal.glyph_max_error = np.nextafter(scalar_error, -np.inf)
+    assert vision.analyze(frame).distance_m is None
+
+
 def test_non_gameplay_never_leaks_visible_distance(simple_calibration):
     cal, frame = simple_calibration
     cal.states.clear()

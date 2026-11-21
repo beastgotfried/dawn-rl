@@ -20,6 +20,10 @@ from PIL import Image
 STATES = frozenset({"gameplay", "paused", "terminal", "menu", "promotion", "bonus", "unknown"})
 GLYPH_SIZE = (20, 32)
 PATCH_SIZE = (32, 16)
+# Exact bit counts let all labelled masks be compared in one NumPy operation
+# instead of running two reductions per template for every recognized glyph.
+_BYTE_POPCOUNT = np.unpackbits(np.arange(256, dtype=np.uint8)[:, None], axis=1).sum(axis=1, dtype=np.uint8)
+_BYTE_POPCOUNT.flags.writeable = False
 
 
 def _finite(value: float, name: str, minimum: float = 0.0) -> float:
@@ -266,17 +270,35 @@ class RaceVision:
         if not isinstance(calibration, RaceCalibration):
             raise TypeError("calibration must be RaceCalibration")
         self.calibration = calibration
+        self._bank_templates: tuple[GlyphTemplate, ...] = ()
+        self._packed_masks = np.empty((0, GLYPH_SIZE[0] * GLYPH_SIZE[1] // 8), dtype=np.uint8)
+
+    def _glyph_bank(self) -> tuple[tuple[GlyphTemplate, ...], np.ndarray]:
+        # Calibration tools may append, replace, or reorder frozen templates
+        # after construction. Observe those edits without stale cached scores.
+        templates = tuple(self.calibration.glyphs)
+        if (len(templates) != len(self._bank_templates)
+                or any(current is not cached for current, cached in zip(templates, self._bank_templates))):
+            masks = np.stack([template.mask.reshape(-1) for template in templates]) if templates else np.empty(
+                (0, GLYPH_SIZE[0] * GLYPH_SIZE[1]), dtype=bool)
+            self._packed_masks = np.packbits(masks, axis=1)
+            self._bank_templates = templates
+        return self._bank_templates, self._packed_masks
 
     def _distance(self, frame: np.ndarray) -> tuple[float | None, float, str]:
         components = _components(_crop(frame, self.calibration.distance_roi), self.calibration.white_threshold)
         if not 2 <= len(components) <= 8:
             return None, 0.0, "travelled-distance glyph segmentation failed"
+        templates, packed_masks = self._glyph_bank()
         text, scores = "", []
         for component in components:
             by_character: dict[str, float] = {}
-            for template in self.calibration.glyphs:
-                union = np.logical_or(component[4], template.mask).sum()
-                error = float(np.logical_xor(component[4], template.mask).sum() / max(1, union))
+            packed = np.packbits(component[4])
+            union = _BYTE_POPCOUNT[np.bitwise_or(packed, packed_masks)].sum(axis=1)
+            difference = _BYTE_POPCOUNT[np.bitwise_xor(packed, packed_masks)].sum(axis=1)
+            errors = difference / np.maximum(1, union)
+            for template, mask_error in zip(templates, errors):
+                error = float(mask_error)
                 error += 0.1 * abs(math.log(component[5] / template.aspect))
                 by_character[template.character] = min(by_character.get(template.character, math.inf), error)
             ranked = sorted(by_character.items(), key=lambda pair: pair[1])

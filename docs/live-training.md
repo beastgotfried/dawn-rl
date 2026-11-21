@@ -52,7 +52,10 @@ Session-owned Android Emulator endpoint
 
 The bridge continuously drains complete RGB messages. Superseded frames are
 replaced, rather than accumulated into an old-frame queue. The independent
-perception worker samples the newest frame at 30 Hz and the collector requests
+perception worker selects fresh native arrivals on a 30 Hz source-timestamp
+schedule, with at most 1 ms of cadence tolerance. It drops intermediate native
+frames and skips missed sampling slots without catch-up bursts. This avoids
+adding an independent polling phase to already delayed images. The collector requests
 one sampled action every 50 ms. Repeating an action retains the same pedal
 contact. Switching releases the old contact before pressing the new one; coast
 releases contacts. Menu taps are used only in the observed start/pause/reset
@@ -323,6 +326,15 @@ They do not establish effective game-input latency, long-run reset/failure
 reliability, or an improvement in driving ability. Short rollout distances
 are noisy and are not an evaluation against the unchanged starting policy.
 
+A longer resumed run in `artifacts/hcr-native-training-002` completed four
+additional updates from 2,048 transitions before a fresh-outcome deadline
+expired during its next collection. The incomplete rollout was discarded;
+policy version 7, 304 cumulative optimizer steps, and 2,432 cumulative training
+transitions remain in its latest checkpoint. Inspection confirmed the game was
+paused. This exposed the extra frame age caused by an independent host polling
+phase, motivating the source-timestamp sampling schedule described above. The
+50 ms inference-input and 100 ms action-source limits remain unchanged.
+
 ## Start a bounded run
 
 With the native endpoint, owned-session authentication, bound menu command,
@@ -348,6 +360,18 @@ startup, validation, bounded environment calls, and cleanup add wall time.
 Each collected episode/cutoff is followed by confirmed pause/release, a PPO
 update, and checkpoint publication. A new race is reset for the next rollout.
 
+During training, an isolated `LiveTimingError` discards the entire pending
+rollout. Only after successful halt/release and an unchanged policy check may
+the supervisor reset and retry. `--max-collection-retries` defaults to three
+additional attempts across the whole invocation, and the wall-time budget
+still applies. Rejected input, unknown screen state, invalid reward/provenance,
+broken transport, policy mutation, and failed halt do not use this recovery.
+Initial validation still fails immediately rather than hiding a missed gate.
+`collection_discarded` events and `discarded_rollouts` preserve this evidence;
+failed partial transitions never enter learner counters or checkpoints.
+Report discard rates when comparing experiments, since timing-dependent
+discarding can affect which trajectories reach the learner.
+
 The default PPO settings are learning rate `2.5e-4`, gamma `0.99`, GAE lambda
 `0.95`, clip coefficient `0.2`, entropy coefficient `0.01`, value coefficient
 `0.5`, gradient-norm limit `0.5`, four epochs, minibatch size 32, normalized
@@ -368,7 +392,7 @@ Run artifacts include:
 - `status.json` for current phase, limits, learner counters, last checkpoint,
   completion/stop reason, and cleanup outcome;
 - `events.jsonl` for transition action/log-probability/reward/bootstrap metadata,
-  rollout summaries, and optimizer results;
+  rollout summaries, discarded timing-failed collections, and optimizer results;
 - `checkpoint-initial.pt` and `checkpoint-latest.pt`, published atomically at
   the start of training and after completed updates.
 

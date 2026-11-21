@@ -58,8 +58,11 @@ observed next frame / reward → chronological PPO transition
 ```
 
 The source may render faster than 30 FPS. Its reader drains continuously and
-replaces superseded complete frames; the 30 Hz observation worker never consumes
-an unbounded old-frame FIFO. Conversely, repeated consumption of one frame is
+replaces superseded complete frames. The 30 Hz observation worker selects
+fresh arrivals against source-timestamp slots instead of an independent host
+polling timer, with at most 1 ms cadence tolerance. Missed sampling slots are
+skipped; the worker never consumes an unbounded old-frame FIFO or emits a
+catch-up burst. Conversely, repeated consumption of one frame is
 not counted as new capture. Source sequence gaps are recorded rather than
 invented away. A static menu is not a sustained gameplay-rate test.
 

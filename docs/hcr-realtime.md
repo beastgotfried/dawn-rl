@@ -73,7 +73,9 @@ configuration. Both request:
 These are targets and enforced age bounds, not hard real-time OS guarantees.
 The live source streams RGB continuously. It does not spawn one screenshot
 command per frame. A coherent latest-frame slot replaces old pending images;
-a separate 30 Hz worker prepares scene/HUD observations. Source timestamps and
+a separate worker selects native arrivals on 30 Hz source-timestamp slots and
+prepares scene/HUD observations immediately. Intermediate arrivals are skipped,
+and missed slots never produce catch-up bursts. Source timestamps and
 sequence IDs must increase. Receipt time is logged separately and is not
 substituted for an old image's creation time. Same-host wall-to-monotonic clock
 mapping rejects incompatible clocks or clock steps.

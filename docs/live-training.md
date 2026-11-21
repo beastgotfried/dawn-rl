@@ -229,10 +229,23 @@ pass behind the pause icon. A verified local alternative uses opaque pause-bar
 regions `(1101,26,1114,55)` and `(1118,26,1131,55)` together with the fuel-icon
 region `(118,5,153,40)`, at 1200×540. It retains bar-edge contrast and requires
 all three patches; the existing overlay precedence still applies.
-The results screen also needs a stable anchor: its `TOUCH TO CONTINUE` text
-blinks. Opaque postcard-footer regions `(340,304,377,335)` and
-`(478,296,568,326)` provide a reviewed alternative across fuel and crash
-results, independent of the text pulse and scenery behind the screen.
+The results screen also needs stable anchors: its `TOUCH TO CONTINUE` text
+blinks, and the postcard's `SHARE` letters show variable image content. The
+previous Facebook-plus-SHARE footer template did not generalize to a later
+280 m crash result. Explicitly reviewed alternatives pair the fixed gem icon
+`(645,164,675,195)` with either the `DRIVER DOWN` heading
+`(696,45,918,85)` or `OUT OF FUEL` heading `(709,45,908,85)`, at 1200×540.
+Both patches must match the existing 0.055 error limit; neither template uses
+the distance, reward counts, changing photograph, or blinking continue label.
+These coordinates remain session calibration, not a universal game layout.
+
+For the observed 280 m result, a 12-second native stream contained 262 unknown
+classifications among 720 frames with the previous bank. A separate 12-second
+stream with the added heading/icon templates classified all 721 frames as
+terminal, with no source gaps or overwritten frames. The candidate preserved
+existing accepted readings across 546 archived native frames. Removing either
+required anchor rejected the added templates. This is scoped evidence for the
+reviewed result variants; unseen layouts still require verified calibration.
 
 The glyph reader uses connected white character interiors and labelled shape
 templates. It avoids launching OCR for every frame and rejects ambiguous matches.
@@ -572,6 +585,15 @@ outcome and can therefore omit the gap that caused the failure.
 Episode-stream renewal failures additionally latch a fixed `renewal_stage`
 before cleanup so a later release attempt on a closed transport cannot erase
 the evidence of the original failing stage.
+
+Halt failures preserve their initial frame, last frame, attempted pause/revive
+action and its source frame, plus a fixed `halt_stage` and the bounded trace.
+Earlier latched driving failures remain authoritative. If halt also fails
+after a collector exception, `launch-error.json` includes a separately
+sanitized `collection_failure`: the prior error category, fixed reason code,
+collector phase and completed partial-step count. It never exports arbitrary
+exception messages or class names. Halt remains fatal, so neither diagnostic
+record authorizes training on partial data or retrying an unconfirmed stop.
 
 A short source gap below the discontinuity threshold may temporarily leave
 the fresh-head history without four genuine frames. The outcome loop waits

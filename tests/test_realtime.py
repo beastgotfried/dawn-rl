@@ -89,6 +89,8 @@ def test_default_cadence_is_thirty_capture_and_twenty_control():
     {"max_action_age_seconds": float("inf")},
     {"max_history_gap_seconds": -0.1},
     {"max_frame_age_seconds": 0.2},
+    {"history_hz": 0}, {"history_hz": True}, {"history_hz": float("nan")},
+    {"history_hz": 31},
 ])
 def test_invalid_timing_is_rejected(kwargs):
     with pytest.raises(ValueError):

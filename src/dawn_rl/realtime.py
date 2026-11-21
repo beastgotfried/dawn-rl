@@ -27,15 +27,23 @@ class TimingConfig:
     max_frame_age_seconds: float = 0.05
     max_action_age_seconds: float = 0.10
     max_history_gap_seconds: float = 0.075
+    # Live fresh-head mode prepares every native arrival at capture_hz while
+    # retaining this temporal spacing inside the four-frame observation.
+    # None keeps the original consecutive-frame history.
+    history_hz: float | None = None
 
     def __post_init__(self):
         for name, value in vars(self).items():
+            if name == "history_hz" and value is None:
+                continue
             if isinstance(value, bool) or not math.isfinite(value) or value <= 0:
                 raise ValueError(f"{name} must be finite and positive")
         if self.control_hz > self.capture_hz:
             raise ValueError("control_hz must not exceed capture_hz")
         if self.max_frame_age_seconds > self.max_action_age_seconds:
             raise ValueError("frame age limit must not exceed action age limit")
+        if self.history_hz is not None and self.history_hz > self.capture_hz:
+            raise ValueError("history_hz must not exceed capture_hz")
 
 
 @dataclass(frozen=True)

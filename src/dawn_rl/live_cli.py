@@ -3,6 +3,9 @@
 ``check`` inspects local configuration only and never opens a device endpoint.
 ``validate`` collects a real bounded rollout without optimizer updates.
 ``train`` requires the same live rate/age checks before its first PPO update.
+The legacy profile prepares 30 Hz observations for 20 Hz decisions. The
+fresh-head profile prepares native 60 Hz heads with four frames spaced at
+30 Hz, retaining the same 20 Hz decisions and model input shapes.
 The caller must supply a supported session-owned emulator endpoint. This CLI
 does not discover endpoints, read device-session credentials, launch an AVD,
 or silently fall back to screenshots/longpresses.
@@ -37,8 +40,9 @@ def read_configuration(path: Path) -> dict:
         raise ValueError("credentials must be supplied by the owning integration, never committed in config")
     transport = EmulatorStreamConfig(**payload["transport"])
     timing = TimingConfig(**payload["timing"])
-    if timing.capture_hz != 30 or timing.control_hz != 20:
-        raise ValueError("this HCR1 experiment requires 30 Hz observation and 20 Hz control")
+    if (timing.capture_hz, timing.history_hz, timing.control_hz) not in ((30, None, 20), (60, 30, 20)):
+        raise ValueError("this HCR1 experiment requires 20 Hz control and either 30 Hz observations "
+                         "with default history, or 60 Hz fresh heads with 30 Hz history")
     if timing.max_action_age_seconds != transport.max_action_age_seconds:
         raise ValueError("transport and actor action-age bounds must match")
     hud = HudCalibration(**payload["hud_calibration"])
@@ -56,6 +60,7 @@ def read_configuration(path: Path) -> dict:
 
 def check_configuration(payload: dict) -> dict:
     blockers = []
+    timing = TimingConfig(**payload["timing"])
     vision_path = Path(payload["race_calibration"]).expanduser()
     calibration = None
     if not vision_path.is_file():
@@ -87,13 +92,21 @@ def check_configuration(payload: dict) -> dict:
             "missing_digits": list(calibration.missing_digits) if calibration else list("0123456789"),
             "missing_states": list(calibration.missing_states) if calibration else ["gameplay", "paused", "menu", "terminal", "bonus", "promotion"],
             "calibration_sha256": hashlib.sha256(vision_path.read_bytes()).hexdigest() if calibration else None,
-            "capture_hz_target": 30, "control_hz_target": 20,
+            "capture_hz_target": timing.capture_hz,
+            "history_hz_target": timing.history_hz or timing.capture_hz,
+            "control_hz_target": timing.control_hz,
             "integration_requirement": "An explicitly configured session-owned streaming/control endpoint; no device-interface bypass is performed by check."}
 
 
-def validate_measurements(metrics: dict, *, min_transitions: int = 100) -> list[str]:
+def validate_measurements(metrics: dict, *, min_transitions: int = 100,
+                          timing: TimingConfig | None = None) -> list[str]:
+    """Check observed rates against the selected profile, defaulting to 30/20."""
+    timing = timing or TimingConfig()
+    if not isinstance(timing, TimingConfig):
+        raise TypeError("timing must be TimingConfig")
     failures = []
-    for name, minimum, maximum in (("observed_source_hz", 27.0, 33.0), ("scheduled_action_hz", 18.0, 22.0)):
+    for name, target in (("observed_source_hz", timing.capture_hz), ("scheduled_action_hz", timing.control_hz)):
+        minimum, maximum = target * 0.9, target * 1.1
         value = metrics.get(name)
         if (isinstance(value, bool) or not isinstance(value, (int, float))
                 or not math.isfinite(value) or not minimum <= value <= maximum):
@@ -212,7 +225,7 @@ def main(argv=None) -> int:
                           controls=RaceControls(**payload["controls"]))
         rollout = collect_rollout(trainer, env, CollectorConfig(args.validation_steps, 120), stop_event=stop)
         measurements = {**env.metrics(), "transitions": rollout.batch.size}
-        failures = validate_measurements(measurements)
+        failures = validate_measurements(measurements, timing=TimingConfig(**payload["timing"]))
         validation = {"scope": "live_continuous_race_rollout", "measurements": measurements,
                       "passed": not failures, "failures": failures, "optimizer_updates": 0,
                       "effective_input_latency_measured": False,

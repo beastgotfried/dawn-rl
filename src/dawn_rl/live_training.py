@@ -152,6 +152,30 @@ def _audit_observation(audit: dict, prefix: str, metadata: dict) -> None:
             if isinstance(raw, bool) or not isinstance(raw, Integral) or raw < 0:
                 raise CollectionError(f"invalid {name} provenance")
             audit[prefix + "_" + name] = int(raw)
+    if "history_frame_timestamps" in metadata or "history_frame_sequence_ids" in metadata:
+        timestamps = metadata.get("history_frame_timestamps")
+        sequences = metadata.get("history_frame_sequence_ids")
+        if (not isinstance(timestamps, (list, tuple)) or not isinstance(sequences, (list, tuple))
+                or len(timestamps) != 4 or len(sequences) != 4
+                or any(isinstance(seq, bool) or not isinstance(seq, Integral) or seq < 0
+                       for seq in sequences)):
+            raise CollectionError("invalid four-frame history provenance")
+        try:
+            timestamps = [_finite(value, "history timestamp") for value in timestamps]
+        except ValueError as exc:
+            raise CollectionError("invalid history timestamp provenance") from exc
+        if (any(b <= a for a, b in zip(timestamps, timestamps[1:]))
+                or any(b <= a for a, b in zip(sequences, sequences[1:]))
+                or timestamps[-1] != metadata.get("observation_captured_at")
+                or sequences[-1] != metadata.get("source_sequence_id")):
+            raise CollectionError("history must contain four genuine chronological frames ending at the head")
+        audit[prefix + "_history_frame_timestamps"] = timestamps
+        audit[prefix + "_history_frame_sequence_ids"] = [int(seq) for seq in sequences]
+    else:
+        # A terminal overlay has no new policy history; do not retain the
+        # preceding gameplay history when extending its transition audit.
+        audit.pop(prefix + "_history_frame_timestamps", None)
+        audit.pop(prefix + "_history_frame_sequence_ids", None)
 
 
 def _action_metrics(rows: list[dict]) -> dict[str, int | float | None]:

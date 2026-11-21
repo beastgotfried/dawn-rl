@@ -98,6 +98,8 @@ class RaceSnapshot:
     valid_frames: int
     published_at: float
     invalidations: int = 0
+    frame_timestamps: tuple[float, ...] = ()
+    frame_sequence_ids: tuple[int, ...] = ()
 
 
 class _SourceCadence:
@@ -129,20 +131,27 @@ class _SourceCadence:
 
 
 class RaceCapture:
-    """30 Hz perception/history worker, separate from 20 Hz policy decisions.
+    """Continuous perception/history worker, separate from policy decisions.
 
     Source arrivals drive sampling; intervening source frames are discarded
     until the next 30 Hz source-time slot, avoiding a second host polling
     phase. Invalid processed screens invalidate history even if overwritten
     before the actor reads them. Only the newest prepared observation is
-    retained. Source errors are latched rather than converted to frames.
+    retained. The optional fresh-head profile instead processes every native
+    arrival and selects history by source time at timing.history_hz. Thus the
+    actor can use intervening native frames without shortening its history.
+    Source errors are latched rather than converted to frames.
     """
 
     def __init__(self, source, vision, calibration: HudCalibration,
                  timing: TimingConfig | None = None):
         self.source, self.vision = source, vision
         self.timing = timing or TimingConfig()
-        self.builder = HudObservationBuilder(calibration)
+        if self.timing.history_hz is None:
+            self.builder = HudObservationBuilder(calibration)
+        else:
+            from .hud_observations import FreshHeadHudObservationBuilder
+            self.builder = FreshHeadHudObservationBuilder(calibration, history_hz=self.timing.history_hz)
         self._condition = threading.Condition()
         self._stop = threading.Event()
         self._latest = None
@@ -179,7 +188,7 @@ class RaceCapture:
                 source_gap = (self._last_capture >= 0 and
                               frame.captured_at - self._last_capture > self.timing.max_history_gap_seconds)
                 self._last_sequence, self._last_capture = frame.sequence_id, frame.captured_at
-                if not cadence.select(frame.captured_at):
+                if self.timing.history_hz is None and not cadence.select(frame.captured_at):
                     self._stop.wait(min(0.001, period))
                     continue
                 processed_gap = (self._last_processed_capture is not None and
@@ -213,7 +222,9 @@ class RaceCapture:
                     published = time.monotonic()
                     self._latest = RaceSnapshot(images, reading, frame.captured_at, frame.received_at,
                                                 frame.sequence_id, self._generation, valid_frames, published,
-                                                self._invalidations)
+                                                self._invalidations,
+                                                self.builder.timestamps if images is not None else (),
+                                                self.builder.sequence_ids if images is not None else ())
                     self._metrics.append((frame.captured_at, published, reading.state))
                     self._condition.notify_all()
         except BaseException as exc:
@@ -313,6 +324,9 @@ class LiveRaceEnv:
                 "observation_generation": sample.generation,
                 "history_invalidations": sample.invalidations,
                 "history_valid_frames": sample.valid_frames,
+                **({"history_frame_timestamps": sample.frame_timestamps,
+                    "history_frame_sequence_ids": sample.frame_sequence_ids}
+                   if sample.frame_timestamps else {}),
                 "max_frame_age_seconds": self.timing.max_frame_age_seconds,
                 "distance_m": sample.reading.distance_m,
                 "game_state": sample.reading.state,

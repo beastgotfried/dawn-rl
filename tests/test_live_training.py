@@ -19,6 +19,35 @@ from dawn_rl.live_training import (
 from dawn_rl.ppo import PPOConfig, PPOTrainer
 
 
+def test_history_audit_records_real_sources_and_clears_history_for_terminal():
+    from dawn_rl.live_training import _audit_observation
+    metadata = {"history_frame_timestamps": [1.0, 1.033, 1.067, 1.1],
+                "history_frame_sequence_ids": [1, 3, 5, 7],
+                "observation_captured_at": 1.1, "source_sequence_id": 7}
+    audit = {}
+    _audit_observation(audit, "outcome", metadata)
+    assert audit["outcome_history_frame_sequence_ids"] == [1, 3, 5, 7]
+    _audit_observation(audit, "outcome", {"observation_captured_at": 1.15, "source_sequence_id": 10})
+    assert "outcome_history_frame_sequence_ids" not in audit
+    assert "outcome_history_frame_timestamps" not in audit
+
+
+@pytest.mark.parametrize("change", [
+    {"history_frame_sequence_ids": [1, 3, 3, 7]},
+    {"history_frame_timestamps": [1.0, 1.067, 1.033, 1.1]},
+    {"history_frame_sequence_ids": [1, 3, 5, 8]},
+    {"history_frame_timestamps": [1.0, 1.033, 1.067, 1.11]},
+    {"history_frame_timestamps": [1.0, 1.033, float("nan"), 1.1]},
+])
+def test_history_audit_rejects_duplicate_or_mismatched_head(change):
+    from dawn_rl.live_training import _audit_observation
+    metadata = {"history_frame_timestamps": [1.0, 1.033, 1.067, 1.1],
+                "history_frame_sequence_ids": [1, 3, 5, 7],
+                "observation_captured_at": 1.1, "source_sequence_id": 7, **change}
+    with pytest.raises(CollectionError, match="history"):
+        _audit_observation({}, "decision", metadata)
+
+
 @pytest.fixture(scope="module", autouse=True)
 def limited_threads():
     previous = torch.get_num_threads()

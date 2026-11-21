@@ -5,10 +5,14 @@ from types import SimpleNamespace
 import pytest
 
 from dawn_rl.live_cli import check_configuration, main, read_configuration, validate_measurements
+from dawn_rl.realtime import TimingConfig
 
 
 def configuration(tmp_path, **changes):
     value = json.loads(Path("configs/hcr-live.json").read_text())
+    # Keep legacy test fixtures stable when the deployed profile changes.
+    value["timing"]["capture_hz"] = 30.0
+    value["timing"].pop("history_hz", None)
     value["race_calibration"] = str(tmp_path / "missing-calibration.json")
     for key, item in changes.items():
         value[key] = item
@@ -46,6 +50,30 @@ def test_live_config_rejects_silent_rate_downgrade(tmp_path):
         read_configuration(path)
 
 
+@pytest.mark.parametrize("capture,history", [(30, None), (60, 30)])
+def test_explicit_profiles_report_distinct_capture_history_and_action_targets(tmp_path, capture, history):
+    path, value = configuration(tmp_path)
+    value["timing"].update(capture_hz=capture, history_hz=history)
+    path.write_text(json.dumps(value))
+    loaded = read_configuration(path)
+    report = check_configuration(loaded)
+    assert report["capture_hz_target"] == capture
+    assert report["history_hz_target"] == 30
+    assert report["control_hz_target"] == 20
+    assert report["device_contacted"] is False
+
+
+@pytest.mark.parametrize("capture,history,control", [
+    (60, None, 20), (30, 30, 20), (60, 20, 20), (45, 30, 20), (60, 30, 30),
+])
+def test_other_rate_combinations_are_not_silently_treated_as_supported_profiles(tmp_path, capture, history, control):
+    path, value = configuration(tmp_path)
+    value["timing"].update(capture_hz=capture, history_hz=history, control_hz=control)
+    path.write_text(json.dumps(value))
+    with pytest.raises(ValueError, match="20 Hz control"):
+        read_configuration(path)
+
+
 def test_live_config_rejects_inconsistent_crop_geometry(tmp_path):
     path, value = configuration(tmp_path)
     value["transport"]["width"] = 2400
@@ -75,6 +103,22 @@ def test_measurements_need_rates_age_and_enough_valid_transitions():
     assert len(validate_measurements({})) == 5
 
 
+def test_fresh_head_measurements_require_sixty_hz_without_relaxing_control_or_age_limits():
+    timing = TimingConfig(capture_hz=60, history_hz=30, control_hz=20)
+    good = {"observed_source_hz": 59.8, "scheduled_action_hz": 19.9,
+            "source_age_at_schedule_p95_ms": 28, "action_interval_p95_ms": 52,
+            "transitions": 200}
+    assert validate_measurements(good, timing=timing) == []
+    assert validate_measurements(good)  # The default still represents the legacy profile.
+    for key, bad in [("observed_source_hz", 30), ("observed_source_hz", 53.9),
+                     ("observed_source_hz", 66.1), ("scheduled_action_hz", 15),
+                     ("scheduled_action_hz", 30), ("source_age_at_schedule_p95_ms", 100),
+                     ("action_interval_p95_ms", 60)]:
+        assert validate_measurements({**good, key: bad}, timing=timing)
+    for capture in (54, 66):
+        assert validate_measurements({**good, "observed_source_hz": capture}, timing=timing) == []
+
+
 def test_check_reports_missing_protobuf_namespace_without_import_crash(tmp_path, monkeypatch):
     from dawn_rl import live_cli
     _, value = configuration(tmp_path)
@@ -91,12 +135,15 @@ def test_check_reports_missing_protobuf_namespace_without_import_crash(tmp_path,
     assert "install the rl and streaming extras" in report["blockers"]
 
 
-def fake_cli_launch(tmp_path, monkeypatch, *, fail_start=False, fail_close=False):
+def fake_cli_launch(tmp_path, monkeypatch, *, fail_start=False, fail_close=False, fresh_head=False):
     """Only test CLI lifecycle/reporting; absolutely no real backend is opened."""
     import torch
     from dawn_rl import emulator_stream, live_cli, live_env, live_training, ppo, race_vision
 
-    path, _ = configuration(tmp_path)
+    path, payload = configuration(tmp_path)
+    if fresh_head:
+        payload["timing"].update(capture_hz=60, history_hz=30)
+        path.write_text(json.dumps(payload))
     monkeypatch.setattr(live_cli, "check_configuration", lambda _: {
         "configuration_complete": True, "live_validated": False,
         "training_started": False, "scope": "synthetic_cli_test",
@@ -145,7 +192,7 @@ def fake_cli_launch(tmp_path, monkeypatch, *, fail_start=False, fail_close=False
             pass
 
         def metrics(self):
-            return {"observed_source_hz": 30, "scheduled_action_hz": 20,
+            return {"observed_source_hz": 60 if fresh_head else 30, "scheduled_action_hz": 20,
                     "source_age_at_schedule_p95_ms": 40, "action_interval_p95_ms": 50}
 
         def close(self):
@@ -158,6 +205,16 @@ def fake_cli_launch(tmp_path, monkeypatch, *, fail_start=False, fail_close=False
     arguments = ["validate", "--config", str(path), "--resume", str(tmp_path / "existing.pt"),
                  "--run-dir", str(run_dir)]
     return arguments, run_dir, handlers, initial_handlers
+
+
+def test_cli_passes_fresh_head_profile_to_live_measurement_gate(tmp_path, monkeypatch, capsys):
+    args, directory, handlers, original = fake_cli_launch(tmp_path, monkeypatch, fresh_head=True)
+    assert main(args) == 0
+    validation = json.loads((directory / "validation.json").read_text())
+    assert validation["passed"]
+    assert validation["measurements"]["observed_source_hz"] == 60
+    assert validation["optimizer_updates"] == 0
+    assert handlers == original
 
 
 def test_failed_resumed_launch_does_not_claim_new_optimizer_steps(tmp_path, monkeypatch, capsys):

@@ -486,7 +486,7 @@ def run_capture_synchronously(monkeypatch):
     monkeypatch.setattr(module, "threading", SimpleNamespace(
         Condition=threading.Condition, Event=Stop, Thread=ManualThread))
 
-    def run(captures, states=None):
+    def run(captures, states=None, timing=None):
         frames = deque()
         states = states or ["gameplay"] * len(captures)
         for sequence, (captured_at, state) in enumerate(zip(captures, states)):
@@ -511,7 +511,7 @@ def run_capture_synchronously(monkeypatch):
                 seen.append(int(pixels[0, 0, 2]))
                 return super().analyze(pixels)
 
-        capture = RaceCapture(Source(), TrackedVision(), CALIBRATION)
+        capture = RaceCapture(Source(), TrackedVision(), CALIBRATION, timing)
         capture._run()
         return capture, seen
 
@@ -540,6 +540,42 @@ def test_source_slot_skip_retains_gap_invalidation_without_catchup(run_capture_s
     assert capture._latest.generation == 2
     assert capture._latest.invalidations == 1
     assert capture._latest.valid_frames == 2
+
+
+def test_fresh_head_processes_native_arrivals_with_thirty_hz_history(run_capture_synchronously):
+    captures = [100.0 + i / 60 for i in range(61)]
+    timing = TimingConfig(capture_hz=60, history_hz=30)
+    capture, seen = run_capture_synchronously(captures, timing=timing)
+    assert capture._error is None
+    assert seen == list(range(61))
+    assert capture.metrics()["observed_source_hz"] == pytest.approx(60)
+    assert capture._latest.frame_sequence_ids == (54, 56, 58, 60)
+    assert capture._latest.frame_timestamps == pytest.approx(tuple(captures[i] for i in (54, 56, 58, 60)))
+    assert capture._latest.valid_frames == 4
+    assert capture.metrics()["publication_age_p95_ms"] == pytest.approx(5)
+
+
+def test_fresh_head_does_not_discard_arrival_after_missing_native_frame(run_capture_synchronously):
+    captures = [100.0 + i / 60 for i in range(13) if i != 10]
+    capture, seen = run_capture_synchronously(captures, timing=TimingConfig(capture_hz=60, history_hz=30))
+    assert capture._error is None
+    assert len(seen) == len(captures)
+    assert capture._latest.valid_frames == 4
+    assert capture._latest.captured_at == captures[-1]
+    assert capture._latest.invalidations == 0
+    # A single absent native frame is a real 33 ms gap, not a manufactured
+    # 50 ms gap from discarding the next arrival to fill a 30 Hz slot.
+    assert capture.metrics()["source_interval_max_ms"] == pytest.approx(1000 / 30)
+
+
+def test_fresh_head_restarts_warmup_after_source_gap(run_capture_synchronously):
+    captures = [100.0 + i / 60 for i in range(8)] + [100.3]
+    capture, _ = run_capture_synchronously(captures, timing=TimingConfig(capture_hz=60, history_hz=30))
+    assert capture._error is None
+    assert capture._latest.generation == 2
+    assert capture._latest.invalidations == 1
+    assert capture._latest.valid_frames == 1
+    assert capture._latest.frame_sequence_ids == (8, 8, 8, 8)
 
 
 def test_source_gap_before_terminal_remains_invalid(run_capture_synchronously):

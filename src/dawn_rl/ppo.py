@@ -12,7 +12,7 @@ from dataclasses import asdict, dataclass
 import math
 from numbers import Integral, Real
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import torch
 from torch import Tensor
@@ -229,7 +229,8 @@ class PPOTrainer:
     """
 
     def __init__(self, model: HudImpalaActorCritic, config: PPOConfig | None = None,
-                 *, device: str = "cpu", seed: int = 7):
+                 *, device: str = "cpu", seed: int = 7,
+                 observer: Callable[[PPOTrainer, RolloutBatch, dict[str, Any]], None] | None = None):
         if not isinstance(model, HudImpalaActorCritic):
             raise TypeError("model must be HudImpalaActorCritic")
         if config is not None and not isinstance(config, PPOConfig):
@@ -238,6 +239,11 @@ class PPOTrainer:
             raise ValueError("device must be cpu or mps")
         if device == "mps" and not torch.backends.mps.is_available():
             raise ValueError("MPS is unavailable")
+        if observer is not None and not callable(observer):
+            raise TypeError("observer must be callable or None")
+        # Optional diagnostics run only at a committed optimizer boundary.
+        # A callback is a runtime attachment, never serialized in checkpoints.
+        self.observer = observer
         self.config = config if config is not None else PPOConfig()
         self.device = device
         self.model = model.to(device).eval()
@@ -336,13 +342,24 @@ class PPOTrainer:
         returns_variance = float(returns.var(unbiased=False).item())
         explained_variance = (1 - float((returns - owned.values).var(unbiased=False).item()) / returns_variance
                               if returns_variance > 0 else None)
-        return {
+        result = {
             **averages, "rollout_steps": owned.size, "optimizer_steps": steps,
             "total_optimizer_steps": self.optimizer_steps, "epochs_started": epochs_started,
             "early_stop_kl": early_stop_kl, "updated": steps > 0,
             "policy_version": self.policy_version, "advantage_mean_before_normalization": float(raw_advantages.mean().item()),
             "explained_variance_before_update": explained_variance,
         }
+        if self.observer is not None:
+            try:
+                self.observer(self, owned, copy.deepcopy(result))
+            except Exception as exc:
+                # Telemetry failure must not undo a completed learning update
+                # or make a caller retry the same on-policy rollout.
+                result["observer_error"] = {
+                    "type": type(exc).__name__,
+                    "message": "Diagnostic observer failed; completed learner update retained.",
+                }
+        return result
 
     def save_checkpoint(self, path: str | Path) -> Path:
         """Save learner state, CPU RNG, MPS RNG when used, and shuffle RNG.

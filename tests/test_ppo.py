@@ -292,3 +292,52 @@ def test_corrupt_optimizer_state_rejected(model, tmp_path, corruption):
     torch.save(payload, path)
     with pytest.raises(ValueError):
         PPOTrainer.load_checkpoint(path)
+
+
+def test_observer_sees_committed_update_and_cannot_mutate_returned_metrics(model):
+    seen = []
+
+    def observer(trainer, batch, metrics):
+        assert not trainer.model.training
+        assert trainer.policy_version == metrics["policy_version"] == 1
+        assert trainer.optimizer_steps == metrics["total_optimizer_steps"]
+        assert batch.policy_version == 0  # The consumed rollout remains identifiable.
+        seen.append(metrics.copy())
+        metrics["policy_version"] = 999
+
+    trainer = PPOTrainer(model, PPOConfig(epochs=1, target_kl=None), observer=observer)
+    stats = trainer.update(make_rollout(model))
+    assert len(seen) == 1 and stats["policy_version"] == 1
+    assert "observer_error" not in stats
+
+
+def test_observer_failure_does_not_rollback_successful_update(model):
+    def failing_observer(*args):
+        raise OSError("private path or arbitrary diagnostic details")
+
+    trainer = PPOTrainer(model, PPOConfig(epochs=1, target_kl=None), observer=failing_observer)
+    before = {name: parameter.clone() for name, parameter in model.named_parameters()}
+    stats = trainer.update(make_rollout(model))
+    assert stats["updated"] and trainer.policy_version == 1
+    assert any(not torch.equal(before[name], parameter) for name, parameter in model.named_parameters())
+    assert stats["observer_error"]["type"] == "OSError"
+    assert "private" not in str(stats["observer_error"])
+
+
+def test_observer_not_called_for_failed_update(model, monkeypatch):
+    calls = []
+    trainer = PPOTrainer(model, observer=lambda *args: calls.append(args))
+    def fail_step():
+        raise RuntimeError("optimizer stopped")
+    monkeypatch.setattr(trainer.optimizer, "step", fail_step)
+    with pytest.raises(RuntimeError, match="optimizer stopped"):
+        trainer.update(make_rollout(model))
+    assert calls == []
+
+
+def test_observer_is_runtime_only_and_invalid_observer_rejected(model, tmp_path):
+    with pytest.raises(TypeError, match="observer"):
+        PPOTrainer(model, observer=True)
+    trainer = PPOTrainer(model, observer=lambda *args: None)
+    restored = PPOTrainer.load_checkpoint(trainer.save_checkpoint(tmp_path / "learner.pt"))
+    assert restored.observer is None

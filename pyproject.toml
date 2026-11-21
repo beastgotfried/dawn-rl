@@ -16,6 +16,7 @@ dependencies = [
 [project.optional-dependencies]
 test = ["pytest>=8", "build>=1"]
 rl = ["torch>=2.6,<3"]
+streaming = ["grpcio>=1.60,<2", "protobuf>=4.25,<7"]
 
 [project.scripts]
 dawn-rl-preflight = "dawn_rl.preflight:main"
@@ -23,12 +24,14 @@ dawn-rl-train = "dawn_rl.training:main"
 dawn-rl-policy-check = "dawn_rl.policy_check:main"
 dawn-rl-realtime-check = "dawn_rl.realtime_check:main"
 dawn-rl-dashboard = "dawn_rl.dashboard:main"
+dawn-rl-live = "dawn_rl.live_cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
 dawn_rl = ["dashboard_static/*.html", "dashboard_static/*.js", "dashboard_static/*.css"]
+"dawn_rl.emulator_proto" = ["NOTICE.md"]
 
 [tool.pytest.ini_options]
 addopts = "-q"

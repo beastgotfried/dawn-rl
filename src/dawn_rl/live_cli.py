@@ -1,0 +1,250 @@
+"""Explicit continuous-stream HCR1 validation and bounded PPO training.
+
+``check`` inspects local configuration only and never opens a device endpoint.
+``validate`` collects a real bounded rollout without optimizer updates.
+``train`` requires the same live rate/age checks before its first PPO update.
+The caller must supply a supported session-owned emulator endpoint. This CLI
+does not discover endpoints, read device-session credentials, launch an AVD,
+or silently fall back to screenshots/longpresses.
+"""
+from __future__ import annotations
+
+import argparse
+from dataclasses import asdict
+import hashlib
+import importlib.util
+import json
+import math
+from pathlib import Path
+import signal
+import threading
+
+from .emulator_stream import EmulatorStreamConfig
+from .hud_observations import HudCalibration
+from .live_env import LiveEnvConfig, RaceControls
+from .race_vision import RaceCalibration
+from .realtime import TimingConfig
+
+
+def read_configuration(path: Path) -> dict:
+    payload = json.loads(path.read_text())
+    keys = {"schema_version", "transport", "timing", "hud_calibration", "race_calibration",
+            "controls", "environment", "reward", "ppo"}
+    if not isinstance(payload, dict) or set(payload) != keys or payload["schema_version"] != 1:
+        raise ValueError("live configuration requires schema 1 and all documented fields")
+    forbidden = {"authorization", "tls_root_certificates"} & set(payload["transport"])
+    if forbidden:
+        raise ValueError("credentials must be supplied by the owning integration, never committed in config")
+    transport = EmulatorStreamConfig(**payload["transport"])
+    timing = TimingConfig(**payload["timing"])
+    if timing.capture_hz != 30 or timing.control_hz != 20:
+        raise ValueError("this HCR1 experiment requires 30 Hz observation and 20 Hz control")
+    if timing.max_action_age_seconds != transport.max_action_age_seconds:
+        raise ValueError("transport and actor action-age bounds must match")
+    hud = HudCalibration(**payload["hud_calibration"])
+    if (transport.width, transport.height) != (hud.screen_width, hud.screen_height):
+        raise ValueError("HUD geometry must match streamed pixels")
+    controls = RaceControls(**payload["controls"])
+    for point in vars(controls).values():
+        if point is not None and not (point[0] < transport.display_width and point[1] < transport.display_height):
+            raise ValueError("menu coordinates exceed original display geometry")
+    LiveEnvConfig(**payload["environment"])
+    from .race_vision import ProgressReward
+    ProgressReward(**payload["reward"])
+    return payload
+
+
+def check_configuration(payload: dict) -> dict:
+    blockers = []
+    vision_path = Path(payload["race_calibration"]).expanduser()
+    calibration = None
+    if not vision_path.is_file():
+        blockers.append("race calibration file is missing")
+    else:
+        calibration = RaceCalibration.load(vision_path)
+        if (calibration.width, calibration.height) != (payload["transport"]["width"], payload["transport"]["height"]):
+            blockers.append("race calibration geometry differs from the stream")
+        if not calibration.ready:
+            blockers.append("race calibration lacks labelled glyphs or required screen states")
+    if payload["controls"].get("terminal_restart") is None:
+        blockers.append("terminal restart coordinates have not been calibrated")
+    if payload["controls"].get("bonus_dismiss") is None:
+        blockers.append("bonus popup dismissal coordinates have not been calibrated")
+    if payload["controls"].get("revive_dismiss") is None:
+        blockers.append("revive popup dismissal coordinates have not been calibrated")
+    dependencies = {}
+    for name in ("torch", "grpc", "google.protobuf"):
+        try:
+            dependencies[name] = importlib.util.find_spec(name) is not None
+        except ModuleNotFoundError:
+            dependencies[name] = False
+    if not all(dependencies.values()):
+        blockers.append("install the rl and streaming extras")
+    return {"schema_version": 1, "scope": "local_configuration_only", "device_contacted": False,
+            "configuration_complete": not blockers, "live_validated": False,
+            "training_started": False, "blockers": blockers,
+            "dependencies": dependencies,
+            "missing_digits": list(calibration.missing_digits) if calibration else list("0123456789"),
+            "missing_states": list(calibration.missing_states) if calibration else ["gameplay", "paused", "menu", "terminal", "bonus", "promotion"],
+            "calibration_sha256": hashlib.sha256(vision_path.read_bytes()).hexdigest() if calibration else None,
+            "capture_hz_target": 30, "control_hz_target": 20,
+            "integration_requirement": "An explicitly configured session-owned streaming/control endpoint; no device-interface bypass is performed by check."}
+
+
+def validate_measurements(metrics: dict, *, min_transitions: int = 100) -> list[str]:
+    failures = []
+    for name, minimum, maximum in (("observed_source_hz", 27.0, 33.0), ("scheduled_action_hz", 18.0, 22.0)):
+        value = metrics.get(name)
+        if (isinstance(value, bool) or not isinstance(value, (int, float))
+                or not math.isfinite(value) or not minimum <= value <= maximum):
+            failures.append(f"{name} must be within {minimum}–{maximum}")
+    for name, maximum in (("source_age_at_schedule_p95_ms", 100.0), ("action_interval_p95_ms", 60.0)):
+        value = metrics.get(name)
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value >= maximum:
+            failures.append(f"{name} exceeded or lacked the {maximum} ms bound")
+    if metrics.get("transitions", 0) < min_transitions:
+        failures.append(f"validation needs at least {min_transitions} consecutive valid race transitions")
+    return failures
+
+
+def parser():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("mode", choices=("check", "validate", "train"))
+    p.add_argument("--config", type=Path, default=Path("configs/hcr-live.json"))
+    p.add_argument("--run-dir", type=Path)
+    models = p.add_mutually_exclusive_group()
+    models.add_argument("--checkpoint", type=Path)
+    models.add_argument("--resume", type=Path)
+    p.add_argument("--device", choices=("cpu", "mps"), default="cpu")
+    p.add_argument("--max-updates", type=int, default=10)
+    p.add_argument("--max-transitions", type=int, default=5120)
+    p.add_argument("--max-seconds", type=float, default=600)
+    p.add_argument("--rollout-steps", type=int, default=512)
+    p.add_argument("--validation-steps", type=int, default=200)
+    p.add_argument("--dashboard-dir", type=Path, default=Path("artifacts/network-dashboard"))
+    p.add_argument("--seed", type=int, default=7)
+    p.add_argument("--authorization-file", type=Path,
+                   help="Explicit owning-integration authorization metadata file; never persisted in run config.")
+    p.add_argument("--tls-ca-file", type=Path, help="Explicit owning-integration TLS CA PEM file.")
+    return p
+
+
+def main(argv=None) -> int:
+    p = parser()
+    args = p.parse_args(argv)
+    try:
+        payload = read_configuration(args.config)
+        report = check_configuration(payload)
+    except (ValueError, KeyError, OSError, TypeError) as exc:
+        p.error(str(exc))
+    if args.mode == "check":
+        print(json.dumps(report, indent=2))
+        return 0 if report["configuration_complete"] else 2
+    if not report["configuration_complete"]:
+        print(json.dumps(report, indent=2))
+        return 2
+    if args.run_dir is None or (args.checkpoint is None and args.resume is None):
+        p.error("validate/train require --run-dir and --checkpoint or --resume")
+    if args.run_dir.exists():
+        p.error("use a new run directory; existing runs are never overwritten")
+    if not 100 <= args.validation_steps <= 2000:
+        p.error("validation-steps must be between 100 and 2000")
+    import torch
+    from .emulator_stream import EmulatorStreamTransport
+    from .hud_policy import HudImpalaActorCritic
+    from .live_env import LiveRaceEnv
+    from .live_training import CollectorConfig, TrainingLimits, collect_rollout, run_training
+    from .network_telemetry import NetworkRecorder
+    from .ppo import PPOConfig, PPOTrainer
+    from .race_vision import ProgressReward, RaceVision
+
+    try:
+        limits = TrainingLimits(args.max_updates, args.max_transitions, args.max_seconds)
+        collection = CollectorConfig(args.rollout_steps, payload["environment"]["max_episode_seconds"])
+        config = PPOConfig(**payload["ppo"])
+        if args.seed < 0:
+            raise ValueError("seed must be nonnegative")
+    except (ValueError, TypeError) as exc:
+        p.error(str(exc))
+    torch.set_num_threads(4)
+    torch.manual_seed(args.seed)
+    trainer = (PPOTrainer.load_checkpoint(args.resume, device=args.device) if args.resume else
+               PPOTrainer(HudImpalaActorCritic.load_checkpoint(args.checkpoint), config,
+                          device=args.device, seed=args.seed))
+    # Finish warmup before opening controls or starting a race.
+    with torch.inference_mode():
+        warmup = {name: torch.zeros((1, *shape), dtype=torch.uint8, device=trainer.device)
+                  for name, shape in trainer.model.config.observation_shapes.items()}
+        for _ in range(10):
+            trainer.model(warmup)
+    stop, old_handlers = threading.Event(), {}
+    initial_optimizer_steps = trainer.optimizer_steps
+    env, transport, output, failure = None, None, None, None
+    exit_code, created_run_dir = 1, False
+    try:
+        for name in (signal.SIGINT, signal.SIGTERM):
+            old_handlers[name] = signal.signal(name, lambda *_: stop.set())
+        args.run_dir.mkdir(parents=True)
+        created_run_dir = True
+        (args.run_dir / "configuration.json").write_text(json.dumps(payload, indent=2) + "\n")
+        (args.run_dir / "readiness.json").write_text(json.dumps(report, indent=2) + "\n")
+        private_options = {}
+        if args.authorization_file is not None:
+            if args.authorization_file.stat().st_size > 16384:
+                raise ValueError("authorization metadata file exceeds 16 KiB")
+            private_options["authorization"] = args.authorization_file.read_text().strip()
+        if args.tls_ca_file is not None:
+            if args.tls_ca_file.stat().st_size > 1024 * 1024:
+                raise ValueError("TLS CA file exceeds 1 MiB")
+            private_options["tls_root_certificates"] = args.tls_ca_file.read_bytes()
+        transport = EmulatorStreamTransport(EmulatorStreamConfig(**payload["transport"], **private_options))
+        env = LiveRaceEnv(transport, RaceVision(RaceCalibration.load(payload["race_calibration"])),
+                          ProgressReward(**payload["reward"]), HudCalibration(**payload["hud_calibration"]),
+                          timing=TimingConfig(**payload["timing"]), config=LiveEnvConfig(**payload["environment"]),
+                          controls=RaceControls(**payload["controls"]))
+        rollout = collect_rollout(trainer, env, CollectorConfig(args.validation_steps, 120), stop_event=stop)
+        measurements = {**env.metrics(), "transitions": rollout.batch.size}
+        failures = validate_measurements(measurements)
+        validation = {"scope": "live_continuous_race_rollout", "measurements": measurements,
+                      "passed": not failures, "failures": failures, "optimizer_updates": 0,
+                      "effective_input_latency_measured": False,
+                      "note": "Source-to-scheduling latency is measured; game-effective input latency is not inferred from RPC acknowledgement."}
+        (args.run_dir / "validation.json").write_text(json.dumps(validation, indent=2) + "\n")
+        if failures or args.mode == "validate":
+            output, exit_code = validation, 2 if failures else 0
+        else:
+            recorder = NetworkRecorder(trainer.model, args.dashboard_dir, min_interval_seconds=5)
+            output = run_training(trainer, env, args.run_dir, limits=limits, collector_config=collection,
+                                  recorder=recorder, stop_event=stop)
+            exit_code = 0 if output["status"] in {"completed", "stopped"} else 1
+    except Exception as exc:
+        failure = {"status": "failed", "error_type": type(exc).__name__,
+                   "message": "Live pipeline stopped. Inspect configuration, validation and run events; no synthetic fallback was used."}
+    finally:
+        try:
+            if env is not None:
+                env.close()
+            elif transport is not None:
+                transport.close()
+        except Exception as exc:
+            failure = {**(failure or {}), "status": "failed", "cleanup_error_type": type(exc).__name__,
+                       "environment_closed": False, "message": "Environment cleanup could not be confirmed."}
+        finally:
+            for name, handler in old_handlers.items():
+                signal.signal(name, handler)
+    if failure is not None:
+        failure["training_started"] = trainer.optimizer_steps > initial_optimizer_steps
+        if created_run_dir:
+            try:
+                (args.run_dir / "launch-error.json").write_text(json.dumps(failure, indent=2) + "\n")
+            except OSError:
+                failure["error_report_persisted"] = False
+        output, exit_code = failure, 1
+    elif output is not None:
+        output["environment_closed"] = True
+    print(json.dumps(output, indent=2))
+    return exit_code
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

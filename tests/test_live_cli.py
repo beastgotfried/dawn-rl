@@ -494,6 +494,36 @@ def test_live_failure_reports_safe_project_diagnostics(tmp_path, monkeypatch, ca
     assert "private-session-token" not in json.dumps(report)
 
 
+@pytest.mark.parametrize("valid", [True, False])
+def test_cli_retains_only_allowlisted_prior_collection_failure(tmp_path, monkeypatch, capsys, valid):
+    from dawn_rl import live_training
+    from dawn_rl.live_env import LiveEnvironmentError
+    args, directory, _, _ = fake_cli_launch(tmp_path, monkeypatch)
+    prior = {"error_type": "LiveTimingError", "reason": "stale_before_inference"} if valid else {
+        "error_type": "private-session-token", "reason": "private-session-token"}
+    error = LiveEnvironmentError("could not verify stopped gameplay; optimizer must not run")
+    error.collection_failure = {
+        "prior_error": {**prior, "message": "private-session-token"},
+        "phase": "inference" if valid else "private-session-token",
+        "completed_partial_steps": 2 if valid else True,
+        "termination_reason": None if valid else "private-session-token",
+        "authorization": "private-session-token",
+    }
+    monkeypatch.setattr(live_training, "collect_rollout",
+                        lambda *a, **kw: (_ for _ in ()).throw(error))
+    assert main(args) == 1
+    report = json.loads((directory / "launch-error.json").read_text())
+    assert report["collection_failure"] == {
+        "prior_error": prior if valid else {"error_type": "ExternalError", "reason": "external_error"},
+        "phase": "inference" if valid else "unknown",
+        "completed_partial_steps": 2 if valid else None,
+        "termination_reason": None,
+    }
+    assert report["error_type"] == "LiveEnvironmentError"
+    assert "private-session-token" not in json.dumps(report)
+    assert "private-session-token" not in capsys.readouterr().out
+
+
 @pytest.mark.parametrize("known_code", [True, False])
 def test_cli_preserves_safe_transport_evidence_through_cleanup_failure(tmp_path, monkeypatch, capsys, known_code):
     from dawn_rl import live_training

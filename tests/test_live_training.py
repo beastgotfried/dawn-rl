@@ -835,6 +835,64 @@ def test_failed_halt_cannot_authorize_timing_retry(trainer, tmp_path, timing_hal
         assert not failure.halt_confirmed
 
 
+@pytest.mark.parametrize("primary,expected", [
+    (LiveTimingError("observation is stale before inference"),
+     {"error_type": "LiveTimingError", "reason": "stale_before_inference"}),
+    (LiveEnvironmentError("invalid screen or discontinuous history during an action"),
+     {"error_type": "LiveEnvironmentError", "reason": "outcome_history_invalid"}),
+    (CollectionError("sampled action lacks a matching accepted control receipt"),
+     {"error_type": "CollectionError", "reason": "action_receipt_mismatch"}),
+    (RuntimeError("private-session-token"),
+     {"error_type": "ExternalError", "reason": "external_error"}),
+    (type("private-session-token", (RuntimeError,), {})("private-session-token"),
+     {"error_type": "ExternalError", "reason": "external_error"}),
+])
+def test_halt_failure_retains_safe_prior_collection_cause_without_retry(trainer, tmp_path, primary, expected):
+    env = TimingRace(trainer)
+    env.failure = primary
+    halt_error = LiveEnvironmentError("could not verify stopped gameplay; optimizer must not run")
+
+    def fail_halt():
+        env.halt_count += 1
+        raise halt_error
+
+    env.halt = fail_halt
+    with pytest.raises(LiveEnvironmentError, match="verify stopped") as failed:
+        run_training(trainer, env, tmp_path, limits=TrainingLimits(max_collection_retries=3))
+    assert failed.value is halt_error
+    assert halt_error.collection_failure == {
+        "prior_error": expected, "phase": "action", "completed_partial_steps": 2,
+        "termination_reason": None,
+    }
+    state = json.loads((tmp_path / "status.json").read_text())
+    assert state["status"] == "failed" and state["collection_retries"] == 0
+    assert env.resets == env.halt_count == 1 and env.closed
+    assert trainer.optimizer_steps == 0 and not (tmp_path / "checkpoint-latest.pt").exists()
+    assert "private-session-token" not in json.dumps(halt_error.collection_failure)
+
+
+@pytest.mark.parametrize("truncated,reason", [(False, "terminal"), (True, "environment_truncation")])
+def test_halt_failure_records_normal_collection_end_without_inventing_prior_error(trainer, truncated, reason):
+    env = FakeRace(trainer, length=2, truncated=truncated)
+    env.fail_halt = True
+    with pytest.raises(RuntimeError, match="pause unconfirmed") as failed:
+        collect_rollout(trainer, env)
+    assert failed.value.collection_failure == {
+        "prior_error": None, "phase": "final_checks", "completed_partial_steps": 2,
+        "termination_reason": reason,
+    }
+    assert trainer.optimizer_steps == 0 and not env.halted
+
+
+def test_reused_collection_exception_drops_previous_halt_context(trainer):
+    env = TimingRace(trainer)
+    env.failure.collection_failure = {"prior_error": {"error_type": "ExternalError"}}
+    with pytest.raises(LiveTimingError) as failed:
+        collect_rollout(trainer, env)
+    assert failed.value is env.failure and env.halted
+    assert failed.value.collection_failure is None
+
+
 @pytest.mark.parametrize("failure", [RuntimeError("device disconnected"),
                                       LiveEnvironmentError("control rejected")])
 def test_non_timing_failure_never_retries_partial_rollout(trainer, tmp_path, failure):

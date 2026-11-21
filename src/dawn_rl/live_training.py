@@ -26,8 +26,9 @@ import numpy as np
 import torch
 
 from .hcr import HCRAction
-from .live_env import LiveTimingError, TerminalBeforeDispatch
+from .live_env import LiveEnvironmentError, LiveTimingError, TerminalBeforeDispatch
 from .ppo import PPOTrainer, RolloutBatch
+from .race_vision import RewardUnavailable
 
 
 class RaceEnvironment(Protocol):
@@ -43,6 +44,70 @@ class CollectionError(RuntimeError):
 
 class CollectionCancelled(CollectionError):
     """Cancellation before completion discards the pending rollout."""
+
+
+_COLLECTION_PHASES = frozenset({"pre_reset", "reset", "observation", "inference",
+                               "action", "outcome", "bootstrap", "final_checks"})
+_COLLECTION_ERROR_TYPES = frozenset({"CollectionCancelled", "CollectionError", "LiveTimingError",
+                                    "LiveEnvironmentError", "RewardUnavailable", "KeyboardInterrupt",
+                                    "SystemExit", "ExternalError"})
+_COLLECTION_REASON_MESSAGES = {
+    "observation is stale before inference": "stale_before_inference",
+    "continuous frame stream timed out": "frame_stream_timeout",
+    "screen/history changed while choosing the action": "decision_history_changed",
+    "invalid screen or discontinuous history during an action": "outcome_history_invalid",
+    "invalid screen or source gap during an action": "outcome_source_invalid",
+    "sampled action lacks a matching accepted control receipt": "action_receipt_mismatch",
+    "action outcome crossed a stream boundary": "stream_epoch_changed",
+    "policy changed during the on-policy rollout": "policy_changed",
+    "travelled distance is unreadable beyond the configured grace period": "distance_unreadable",
+    "travelled-distance jump exceeds the configured physical bound": "distance_jump",
+}
+_COLLECTION_ERROR_REASONS = frozenset(_COLLECTION_REASON_MESSAGES.values()) | frozenset({
+    "cancelled", "collection_contract", "timing_guard", "environment_guard", "reward_guard",
+    "interrupted", "external_error",
+})
+
+
+def _collection_error_summary(error: BaseException | None) -> dict | None:
+    """Describe a prior failure without copying arbitrary exception text or type names."""
+    if error is None:
+        return None
+    for kind, reason in ((CollectionCancelled, "cancelled"), (CollectionError, "collection_contract"),
+                         (LiveTimingError, "timing_guard"), (LiveEnvironmentError, "environment_guard"),
+                         (RewardUnavailable, "reward_guard"), (KeyboardInterrupt, "interrupted"),
+                         (SystemExit, "interrupted")):
+        if isinstance(error, kind):
+            # Only exact project exception types may contribute a known message
+            # code. Never stringify unknown exceptions, including subclasses.
+            if type(error) is kind and len(error.args) == 1 and type(error.args[0]) is str:
+                reason = _COLLECTION_REASON_MESSAGES.get(error.args[0], reason)
+            return {"error_type": kind.__name__, "reason": reason}
+    return {"error_type": "ExternalError", "reason": "external_error"}
+
+
+def sanitize_collection_failure(value: object) -> dict | None:
+    """Allowlist the collector context retained when its final halt also fails."""
+    if not isinstance(value, dict):
+        return None
+    raw = value.get("prior_error")
+    prior = None
+    if isinstance(raw, dict):
+        kind, reason = raw.get("error_type"), raw.get("reason")
+        prior = {
+            "error_type": kind if isinstance(kind, str) and kind in _COLLECTION_ERROR_TYPES else "ExternalError",
+            "reason": reason if isinstance(reason, str) and reason in _COLLECTION_ERROR_REASONS else "external_error",
+        }
+    phase = value.get("phase")
+    reason = value.get("termination_reason")
+    steps = value.get("completed_partial_steps")
+    return {
+        "prior_error": prior,
+        "phase": phase if isinstance(phase, str) and phase in _COLLECTION_PHASES else "unknown",
+        "completed_partial_steps": steps if type(steps) is int and 0 <= steps <= 16384 else None,
+        "termination_reason": reason if isinstance(reason, str) and reason in (
+            "terminal", "time_limit", "rollout_limit", "environment_truncation") else None,
+    }
 
 
 def _integer(value: object, name: str, maximum: int, *, minimum: int = 1) -> int:
@@ -313,6 +378,8 @@ def collect_rollout(
     ended = started
     halt_started = started
     timing_error: LiveTimingError | None = None
+    collection_error: BaseException | None = None
+    collection_phase = "pre_reset"
 
     def check_policy():
         if _policy_stamp(trainer) != stamp or trainer.model.training:
@@ -339,6 +406,8 @@ def collect_rollout(
             raise CollectionError("live observation requires four genuine history frames")
 
     def sample(images, info):
+        nonlocal collection_phase
+        collection_phase = "inference"
         check_observation(info)
         before = clock()
         result = _sample(trainer, images)
@@ -349,7 +418,9 @@ def collect_rollout(
         check_cancel()
         if deadline is not None and clock() >= deadline:
             raise CollectionCancelled("run deadline reached before reset")
+        collection_phase = "reset"
         observation, reset_info = env.reset()
+        collection_phase = "observation"
         if not isinstance(reset_info, dict):
             raise CollectionError("reset info must be a dictionary")
         check_cancel()
@@ -374,6 +445,7 @@ def collect_rollout(
                 break
             action, log_prob, value, entropy = selected
             try:
+                collection_phase = "action"
                 next_observation, reward, terminated, truncated, info = env.step(action)
             except TerminalBeforeDispatch as extension:
                 check_cancel()
@@ -383,6 +455,7 @@ def collect_rollout(
                 final_info = _extend_terminal(rows[-1], current_info, extension)
                 cutoff_reason = "terminal"
                 break
+            collection_phase = "outcome"
             check_cancel()
             check_policy()
             if not isinstance(info, dict):
@@ -415,6 +488,7 @@ def collect_rollout(
             if terminated:
                 next_value = 0.0
             elif truncated:
+                collection_phase = "bootstrap"
                 check_observation(info)
                 next_value = _value(trainer, following)
             else:
@@ -422,6 +496,7 @@ def collect_rollout(
                 # transition and the categorical sample for the next tick.
                 selected = sample(following, info)
                 next_value = selected[2]
+            collection_phase = "outcome"
             check_policy()
             audit = {"index": index, "action": int(action), "old_log_probability": log_prob,
                      "value": value, "reward": checked_reward, "next_value": next_value,
@@ -454,15 +529,24 @@ def collect_rollout(
             current, current_info, final_info = following, info, info
             if terminated or truncated:
                 break
+        collection_phase = "final_checks"
         check_cancel()
         check_policy()
         ended = clock()
-    except LiveTimingError as exc:
-        # Only this collector can confirm that its failed attempt has stopped
-        # physical gameplay. Clear any prior annotation on reused exceptions.
-        exc.halt_confirmed = False
-        exc.collection_diagnostics = None
-        timing_error = exc
+    except BaseException as exc:
+        collection_error = exc
+        # Exceptions may be reused by an adapter; old halt context is not
+        # evidence about this collection attempt.
+        try:
+            exc.collection_failure = None
+        except Exception:
+            pass
+        if isinstance(exc, LiveTimingError):
+            # Only this collector can confirm that its failed attempt has stopped
+            # physical gameplay. Clear any prior annotation on reused exceptions.
+            exc.halt_confirmed = False
+            exc.collection_diagnostics = None
+            timing_error = exc
         raise
     finally:
         # Failure here intentionally prevents any collected data being returned.
@@ -470,10 +554,22 @@ def collect_rollout(
         halt_started = clock()
         try:
             env.halt()
-        except LiveTimingError as exc:
-            # A reused timing exception from halt cannot carry a previous
-            # attempt's successful acknowledgement into this failed halt.
-            exc.halt_confirmed = False
+        except BaseException as exc:
+            if isinstance(exc, LiveTimingError):
+                # A reused timing exception from halt cannot carry a previous
+                # attempt's successful acknowledgement into this failed halt.
+                exc.halt_confirmed = False
+            # Halt remains the raised failure and blocks PPO/retry. Preserve the
+            # preceding failure (or normal terminal/cutoff) before finally masks
+            # it; no arbitrary message, exception name or traceback is exported.
+            try:
+                exc.collection_failure = sanitize_collection_failure({
+                    "prior_error": _collection_error_summary(collection_error),
+                    "phase": collection_phase, "completed_partial_steps": len(rows),
+                    "termination_reason": cutoff_reason if collection_error is None else None,
+                })
+            except Exception:
+                pass  # Diagnostic attachment cannot replace the halt failure.
             raise
         halt_seconds = max(0.0, clock() - halt_started)
         if timing_error is not None:

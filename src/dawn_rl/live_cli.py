@@ -234,7 +234,8 @@ def main(argv=None) -> int:
     from .emulator_stream import EmulatorStreamTransport
     from .hud_policy import HudImpalaActorCritic
     from .live_env import LiveRaceEnv, LiveEnvironmentError
-    from .live_training import CollectionError, CollectorConfig, TrainingLimits, collect_rollout, run_training
+    from .live_training import (CollectionError, CollectorConfig, TrainingLimits, collect_rollout,
+                                run_training, sanitize_collection_failure)
     from .network_telemetry import NetworkRecorder
     from .ppo import PPOConfig, PPOTrainer
     from .race_vision import ProgressReward, RaceVision, RewardUnavailable
@@ -325,6 +326,9 @@ def main(argv=None) -> int:
         # transport credentials. Keep unknown third-party messages private.
         if isinstance(exc, (LiveEnvironmentError, CollectionError, RewardUnavailable)):
             failure["diagnostic"] = str(exc)
+        collection_failure = sanitize_collection_failure(getattr(exc, "collection_failure", None))
+        if collection_failure is not None:
+            failure["collection_failure"] = collection_failure
         diagnostics = _environment_diagnostics(env)
         if diagnostics is not None:
             failure["environment_diagnostics"] = diagnostics

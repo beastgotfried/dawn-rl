@@ -160,11 +160,17 @@ def sanitize_environment_diagnostics(value: dict) -> dict:
         result["diagnostics_unavailable"] = True
     kind = value.get("failure_kind")
     if kind is not None:
-        result["failure_kind"] = kind if kind in ("timing", "environment", "external") else "external"
+        result["failure_kind"] = kind if kind in ("timing", "environment", "external", "stream_renewal") else "external"
+    if "renewal_stage" in value:
+        stage = value["renewal_stage"]
+        result["renewal_stage"] = stage if stage in (
+            "boundary_check", "stopped_frame", "capture_close", "transport_close",
+            "cleanup_verification", "transport_create", "capture_create", "reset_budget",
+        ) else "unknown"
     for name in ("failed_at", "held_until", "next_control_tick"):
         if name in value:
             result[name] = _diagnostic_number(value[name])
-    for name in ("episode_id", "sampled_action", "held_action"):
+    for name in ("episode_id", "stream_epoch", "sampled_action", "held_action"):
         if name in value:
             result[name] = _diagnostic_integer(value[name])
     trace = value.get("recent_frames")
@@ -383,13 +389,18 @@ class LiveRaceEnv:
 
     def __init__(self, transport, vision, reward, calibration: HudCalibration,
                  *, timing: TimingConfig | None = None, config: LiveEnvConfig | None = None,
-                 controls: RaceControls | None = None):
+                 controls: RaceControls | None = None, transport_factory=None):
+        if transport_factory is not None and not callable(transport_factory):
+            raise TypeError("transport_factory must be callable")
         self.transport, self.reward = transport, reward
+        self._transport_factory = transport_factory
+        self._vision, self._calibration = vision, calibration
         self.timing, self.config = timing or TimingConfig(), config or LiveEnvConfig()
         self.controls = controls or RaceControls()
         self.capture = RaceCapture(transport, vision, calibration, self.timing)
         self._decision: RaceSnapshot | None = None
         self._episode = 0
+        self._stream_epoch = 0
         self._episode_started = 0.0
         self._next_tick = 0.0
         self._halted = False
@@ -403,6 +414,7 @@ class LiveRaceEnv:
 
     def _info(self, sample: RaceSnapshot) -> dict:
         return {"episode_id": self._episode, "source_sequence_id": sample.sequence_id,
+                "stream_epoch": getattr(self, "_stream_epoch", 0),
                 "observation_captured_at": sample.captured_at,
                 "observation_generation": sample.generation,
                 "history_invalidations": sample.invalidations,
@@ -458,11 +470,15 @@ class LiveRaceEnv:
     def reset(self):
         if self._closed:
             raise LiveEnvironmentError("environment is closed")
+        deadline = time.monotonic() + self.config.reset_timeout_seconds
         self._release()
+        if self._transport_factory is not None and self._episode:
+            self._renew_episode_stream(deadline)
         self._lease_expirations = None
         self._decision = None
         self.capture.invalidate()
-        deadline = time.monotonic() + self.config.reset_timeout_seconds
+        if time.monotonic() >= deadline:
+            raise LiveEnvironmentError("reset deadline reached before new gameplay")
         sample = self.capture.latest(timeout=self.config.frame_timeout_seconds)
         last_command_state = None
         started_by_reset = False
@@ -526,6 +542,99 @@ class LiveRaceEnv:
             sample = self.capture.latest(after_sequence=sample.sequence_id,
                                          timeout=self.config.frame_timeout_seconds)
         raise LiveEnvironmentError("reset did not reach verified zero-distance gameplay")
+
+    def _renew_episode_stream(self, deadline):
+        """Start a new source clock/history only at a verified stopped boundary.
+
+        This is planned episode lifecycle, never recovery from a failed stream.
+        The old capture remains available through halt and rollout metrics;
+        reset replaces it only after those measurements have been consumed.
+        Clock, image-age and lease bounds remain identical in every stream.
+        """
+        stage, sample, replacement = "boundary_check", None, None
+        old_capture, old_transport = self.capture, self.transport
+        try:
+            if not self._halted or self._failure_diagnostics is not None:
+                raise LiveEnvironmentError("stream renewal requires a clean confirmed halt")
+            # Recheck a new stopped frame after the release acknowledgement,
+            # not just the halt flag left behind before optimization.
+            stage = "stopped_frame"
+            verified_after = time.monotonic()
+            sample = old_capture.latest(timeout=self.config.frame_timeout_seconds)
+            while sample.captured_at <= verified_after:
+                remaining = min(deadline - time.monotonic(), self.config.frame_timeout_seconds)
+                if remaining <= 0:
+                    raise LiveEnvironmentError("reset deadline reached while verifying stopped stream")
+                sample = old_capture.latest(after_sequence=sample.sequence_id, timeout=remaining)
+            self._fresh(sample, limit=self.config.frame_timeout_seconds)
+            if (sample.reading.state not in {"paused", "terminal", "menu", "promotion", "bonus"}
+                    or sample.reading.terminal_reason == "revive_prompt"):
+                raise LiveEnvironmentError("stream renewal requires currently verified stopped gameplay")
+
+            stage = "capture_close"
+            old_capture.close()
+            stage = "transport_close"
+            old_transport.close()
+            stage = "cleanup_verification"
+            # A failure can arrive after the stopped snapshot above. Joining
+            # the reader makes its final result stable to inspect.
+            if old_capture._error is not None:
+                raise LiveEnvironmentError("stream renewal rejected failed capture cleanup")
+            diagnostics = getattr(old_transport, "diagnostics", None)
+            if not callable(diagnostics):
+                raise LiveEnvironmentError("stream renewal cannot verify previous worker cleanup")
+            evidence = diagnostics()
+            if (not isinstance(evidence, dict) or evidence.get("failure_code") is not None
+                    or evidence.get("closed") is not True
+                    or evidence.get("stop_requested") is not True
+                    or evidence.get("bridge_alive") is not False
+                    or evidence.get("guardian_alive") is not False):
+                raise LiveEnvironmentError("stream renewal rejected failed or incomplete worker cleanup")
+            self._halted = False
+            self._decision = None
+            stage = "reset_budget"
+            if time.monotonic() >= deadline:
+                raise LiveEnvironmentError("reset deadline reached before stream creation")
+            stage = "transport_create"
+            replacement = self._transport_factory()
+            if replacement is old_transport:
+                raise LiveEnvironmentError("stream factory must create a new transport")
+            # Own the replacement before starting its reader so constructor
+            # failure still reaches normal environment cleanup.
+            self.transport = replacement
+            stage = "reset_budget"
+            if time.monotonic() >= deadline:
+                raise LiveEnvironmentError("reset deadline reached during stream creation")
+            stage = "capture_create"
+            self.capture = RaceCapture(replacement, self._vision, self._calibration, self.timing)
+        except BaseException:
+            self._latch_renewal_failure(stage, sample, old_capture)
+            if replacement is not None:
+                try:
+                    replacement.close()
+                except BaseException:
+                    # Retain the original stage; normal cleanup separately
+                    # reports whether this owned replacement can be closed.
+                    pass
+            raise
+        self._stream_epoch += 1
+
+    def _latch_renewal_failure(self, stage, sample, capture):
+        if self._failure_diagnostics is not None:
+            return  # Never replace an earlier gameplay/transport failure.
+        try:
+            record = {"failure_latched": True, "failure_kind": "stream_renewal",
+                      "renewal_stage": stage, "failed_at": time.monotonic(),
+                      "episode_id": self._episode, "stream_epoch": self._stream_epoch,
+                      "current": _snapshot_metadata(sample), "recent_frames": []}
+            try:
+                record["recent_frames"] = capture.recent_metadata()
+            except Exception:
+                record["diagnostics_unavailable"] = True
+            self._failure_diagnostics = sanitize_environment_diagnostics(record)
+        except Exception:
+            self._failure_diagnostics = {"failure_latched": True, "failure_kind": "stream_renewal",
+                                         "renewal_stage": stage, "diagnostics_unavailable": True}
 
     @staticmethod
     def _copy_images(sample):
@@ -742,6 +851,7 @@ class LiveRaceEnv:
         rows = list(self._actions)
         metrics = self.capture.metrics(started_at=rows[0][0] if rows else None,
                                        ended_at=self._last_outcome_capture)
+        metrics["stream_epoch"] = getattr(self, "_stream_epoch", 0)
         stats = getattr(self.transport, "stats", None)
         if stats is not None:
             metrics.update({"transport_" + key: value for key, value in stats().items()

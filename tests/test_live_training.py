@@ -129,6 +129,32 @@ class FakeRace:
         self.halted = True
 
 
+@pytest.mark.parametrize("cross_boundary", [False, True])
+def test_collector_audits_stream_epoch_and_rejects_mixed_stream_transition(trainer, cross_boundary):
+    class EpochRace(FakeRace):
+        def reset(self):
+            observation, info = super().reset()
+            return observation, {**info, "stream_epoch": 4}
+
+        def step(self, action):
+            observation, reward, terminated, truncated, info = super().step(action)
+            return observation, reward, terminated, truncated, {**info, "stream_epoch": 5 if cross_boundary else 4}
+
+        def metrics(self):
+            return {"stream_epoch": 4}
+
+    env = EpochRace(trainer)
+    if cross_boundary:
+        with pytest.raises(CollectionError, match="stream boundary"):
+            collect_rollout(trainer, env)
+        assert env.halted and trainer.optimizer_steps == 0
+    else:
+        rollout = collect_rollout(trainer, env)
+        assert rollout.metrics["stream_epoch"] == 4
+        assert all(row["decision_stream_epoch"] == row["outcome_stream_epoch"] == 4
+                   for row in rollout.transitions)
+
+
 class TimingRace(FakeRace):
     """Fails selected attempts after two complete, distinguishable rows."""
 

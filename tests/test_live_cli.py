@@ -417,12 +417,61 @@ def test_menu_command_wraps_only_the_native_transport(tmp_path, monkeypatch):
 
     def environment(transport, *a, **kw):
         observed.append(transport)
+        replacement = kw["transport_factory"]()
+        observed.append(replacement)
+        replacement.close()
         return original(transport, *a, **kw)
 
     monkeypatch.setattr(live_env, "LiveRaceEnv", environment)
     assert main([*args, "--menu-command", str(executable)]) == 0
     assert isinstance(observed[0], BoundDeviceMenus)
     assert observed[0].command == str(executable)
+    assert isinstance(observed[1], BoundDeviceMenus)
+    assert observed[1] is not observed[0]
+    assert observed[1].transport is not observed[0].transport
+    assert observed[1].command == str(executable)
+
+
+def test_cli_failure_diagnostics_follow_replaced_episode_transport(tmp_path, monkeypatch, capsys):
+    from dawn_rl import live_env, live_training
+    args, directory, _, _ = fake_cli_launch(tmp_path, monkeypatch)
+    original = live_env.LiveRaceEnv
+    replacement = SimpleNamespace(diagnostics=lambda: {
+        "failure_code": "frame_stream_failed", "closed": True,
+        "stream_failure": {"stage": "decode", "reason": "clock_offset_changed"}})
+
+    def environment(transport, *a, **kw):
+        env = original(transport, *a, **kw)
+        env.transport = replacement
+        return env
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("synthetic current stream failed")
+
+    monkeypatch.setattr(live_env, "LiveRaceEnv", environment)
+    monkeypatch.setattr(live_training, "collect_rollout", fail)
+    assert main(args) == 1
+    report = json.loads((directory / "launch-error.json").read_text())
+    for name in ("transport_diagnostics", "cleanup_transport_diagnostics"):
+        assert report[name] == replacement.diagnostics()
+    capsys.readouterr()
+
+
+def test_cli_closes_native_transport_when_menu_wrapper_creation_fails(tmp_path, monkeypatch, capsys):
+    from dawn_rl import emulator_stream
+    args, _, _, _ = fake_cli_launch(tmp_path, monkeypatch)
+    closed = []
+
+    class Native:
+        def __init__(self, config):
+            pass
+        def close(self):
+            closed.append(True)
+
+    monkeypatch.setattr(emulator_stream, "EmulatorStreamTransport", Native)
+    assert main([*args, "--menu-command", str(tmp_path / "absent")]) == 1
+    assert closed == [True]
+    capsys.readouterr()
 
 
 @pytest.mark.parametrize("known", [True, False])

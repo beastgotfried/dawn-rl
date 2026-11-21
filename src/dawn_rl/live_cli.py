@@ -286,14 +286,22 @@ def main(argv=None) -> int:
             if args.tls_ca_file.stat().st_size > 1024 * 1024:
                 raise ValueError("TLS CA file exceeds 1 MiB")
             private_options["tls_root_certificates"] = args.tls_ca_file.read_bytes()
-        transport = EmulatorStreamTransport(EmulatorStreamConfig(**payload["transport"], **private_options))
-        if args.menu_command is not None:
-            from .menu_controls import BoundDeviceMenus
-            transport = BoundDeviceMenus(transport, args.menu_command)
+        def create_transport():
+            native = EmulatorStreamTransport(EmulatorStreamConfig(**payload["transport"], **private_options))
+            try:
+                if args.menu_command is not None:
+                    from .menu_controls import BoundDeviceMenus
+                    return BoundDeviceMenus(native, args.menu_command)
+                return native
+            except BaseException:
+                native.close()
+                raise
+
+        transport = create_transport()
         env = LiveRaceEnv(transport, RaceVision(RaceCalibration.load(payload["race_calibration"])),
                           ProgressReward(**payload["reward"]), HudCalibration(**payload["hud_calibration"]),
                           timing=TimingConfig(**payload["timing"]), config=LiveEnvConfig(**payload["environment"]),
-                          controls=RaceControls(**payload["controls"]))
+                          controls=RaceControls(**payload["controls"]), transport_factory=create_transport)
         rollout = collect_rollout(trainer, env, CollectorConfig(args.validation_steps, 120), stop_event=stop)
         measurements = {**env.metrics(), "transitions": rollout.batch.size}
         failures = validate_measurements(measurements, timing=TimingConfig(**payload["timing"]))
@@ -320,7 +328,7 @@ def main(argv=None) -> int:
         diagnostics = _environment_diagnostics(env)
         if diagnostics is not None:
             failure["environment_diagnostics"] = diagnostics
-        diagnostics = _transport_diagnostics(transport)
+        diagnostics = _transport_diagnostics(getattr(env, "transport", transport))
         if diagnostics is not None:
             failure["transport_diagnostics"] = diagnostics
         if env is not None and callable(getattr(env, "metrics", None)):
@@ -343,7 +351,7 @@ def main(argv=None) -> int:
                     diagnostics = _environment_diagnostics(env)
                     if diagnostics is not None:
                         failure["environment_diagnostics"] = diagnostics
-                diagnostics = _transport_diagnostics(transport)
+                diagnostics = _transport_diagnostics(getattr(env, "transport", transport))
                 if diagnostics is not None:
                     failure["cleanup_transport_diagnostics"] = diagnostics
             for name, handler in old_handlers.items():

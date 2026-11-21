@@ -146,7 +146,7 @@ def _audit_observation(audit: dict, prefix: str, metadata: dict) -> None:
     if metadata.get("observation_captured_at") is not None:
         audit[prefix + "_observation_captured_at"] = _finite(
             metadata["observation_captured_at"], "observation_captured_at")
-    for name in ("source_sequence_id", "observation_generation", "history_invalidations", "history_valid_frames"):
+    for name in ("source_sequence_id", "stream_epoch", "observation_generation", "history_invalidations", "history_valid_frames"):
         if metadata.get(name) is not None:
             raw = metadata[name]
             if isinstance(raw, bool) or not isinstance(raw, Integral) or raw < 0:
@@ -220,7 +220,7 @@ def _action_metrics(rows: list[dict]) -> dict[str, int | float | None]:
 
 
 _ENV_METRICS = (
-    "observations_processed", "observed_source_hz", "scheduled_action_hz",
+    "observations_processed", "observed_source_hz", "scheduled_action_hz", "stream_epoch",
     "publication_age_p50_ms", "publication_age_p95_ms", "publication_age_p99_ms",
     "source_age_at_schedule_p95_ms", "action_interval_p95_ms",
     "action_interval_p99_ms", "action_interval_max_ms",
@@ -266,7 +266,7 @@ def _extend_terminal(row: dict, previous_info: dict, extension: TerminalBeforeDi
             if previous_info.get(name) is not None:
                 if info.get(name) is None or info[name] <= previous_info[name]:
                     raise CollectionError("late terminal outcome must follow the preceding outcome")
-        for name in ("history_invalidations", "episode_id"):
+        for name in ("history_invalidations", "episode_id", "stream_epoch"):
             if previous_info.get(name) is not None and info.get(name) != previous_info[name]:
                 raise CollectionError("late terminal crossed an invalid history or episode boundary")
         for name in ("distance_m", "raw_distance_m", "distance_confidence"):
@@ -387,6 +387,8 @@ def collect_rollout(
             check_policy()
             if not isinstance(info, dict):
                 raise CollectionError("step info must be a dictionary")
+            if current_info.get("stream_epoch") is not None and info.get("stream_epoch") != current_info["stream_epoch"]:
+                raise CollectionError("action outcome crossed a stream boundary")
             executed = info.get("executed_action")
             if (info.get("action_accepted") is not True or isinstance(executed, bool)
                     or not isinstance(executed, Integral) or int(executed) != int(action)):

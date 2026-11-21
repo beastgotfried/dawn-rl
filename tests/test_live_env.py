@@ -864,3 +864,241 @@ def test_close_stops_worker_and_releases_controls(live):
 def test_invalid_environment_timeouts_rejected(kwargs):
     with pytest.raises(ValueError):
         LiveEnvConfig(**kwargs)
+
+
+class RenewableTransport(Transport):
+    """Independent synthetic stream generations sharing a stopped game state."""
+
+    def __init__(self, state="menu"):
+        super().__init__(state)
+        self.close_failure_code = None
+        self.close_bridge_alive = False
+        self.close_guardian_alive = False
+
+    def release(self):
+        if self.failed:
+            raise RuntimeError("test transport health failure")
+        return super().release()
+
+    def diagnostics(self):
+        return {"failure_code": self.close_failure_code if self.closed else None,
+                "closed": self.closed, "stop_requested": self.closed,
+                "bridge_alive": self.close_bridge_alive if self.closed else True,
+                "guardian_alive": self.close_guardian_alive if self.closed else True}
+
+
+def renewable_env():
+    old = RenewableTransport()
+    created = []
+    vision = Vision()
+    vision.close_count = 0
+
+    def close_vision():
+        vision.close_count += 1
+
+    vision.close = close_vision
+
+    def factory():
+        assert old.closed
+        current = RenewableTransport("paused")
+        created.append(current)
+        return current
+
+    env = LiveRaceEnv(old, vision, Reward(), CALIBRATION, transport_factory=factory)
+    return env, old, created, vision
+
+
+def test_new_episode_renews_source_only_after_halt_preserving_previous_metrics():
+    env, old, created, vision = renewable_env()
+    try:
+        _, first = env.reset()
+        assert first["episode_id"] == 1 and first["stream_epoch"] == 0
+        assert created == []  # The initial source is already fresh.
+        for _ in range(3):
+            env.step(HCRAction.ACCELERATE)
+        env.halt()
+        old_capture = env.capture
+        metrics = env.metrics()
+        old_sequence = old.sequence
+        assert metrics["observations_processed"] >= 3 and metrics["stream_epoch"] == 0
+        assert not old.closed and created == []  # Halt/metric harvest do not replace the source.
+        _, second = env.reset()
+        assert len(created) == 1 and env.transport is created[0]
+        assert old.closed and not old_capture._thread.is_alive()
+        assert env.capture is not old_capture and env.capture.vision is vision
+        assert vision.close_count == 0  # Reused calibrated perception survives stream renewal.
+        assert second["episode_id"] == 2 and second["stream_epoch"] == 1
+        assert second["history_valid_frames"] == 4 and second["distance_m"] == 0
+        assert len(set(second["history_frame_sequence_ids"])) == 4
+        assert second["source_sequence_id"] < old_sequence  # A new source sequence origin is accepted.
+        assert env.metrics()["stream_epoch"] == 1
+        assert ("tap", 1260, 470) in created[0].events
+        assert not any(event[0] == "apply" for event in created[0].events)
+    finally:
+        env.close()
+    assert vision.close_count == 1 and all(item.closed for item in created)
+
+
+@pytest.mark.parametrize("problem", ["not_halted", "latched_failure", "gameplay", "unknown", "stream_failed"])
+def test_episode_renewal_never_masks_a_failed_or_unverified_boundary(problem):
+    env, old, created, _ = renewable_env()
+    try:
+        env.reset()
+        env.halt()
+        if problem == "not_halted":
+            env._halted = False
+        elif problem == "latched_failure":
+            env._failure_diagnostics = {"failure_latched": True}
+        elif problem in {"gameplay", "unknown"}:
+            old.state = problem
+        else:
+            old.failed = True
+        with pytest.raises(RuntimeError):
+            env.reset()
+        assert created == [] and not old.closed
+        assert env._episode == 1 and env._stream_epoch == 0
+    finally:
+        old.failed = False
+        env.close()
+
+
+@pytest.mark.parametrize("problem", ["failure_code", "bridge_alive", "guardian_alive", "missing_diagnostics"])
+def test_episode_renewal_requires_confirmed_clean_shutdown(problem):
+    env, old, created, _ = renewable_env()
+    try:
+        env.reset()
+        env.halt()
+        if problem == "failure_code":
+            old.close_failure_code = "independent_release_unconfirmed"
+        elif problem == "bridge_alive":
+            old.close_bridge_alive = True
+        elif problem == "guardian_alive":
+            old.close_guardian_alive = True
+        else:
+            old.diagnostics = None
+        with pytest.raises(LiveEnvironmentError, match="cleanup"):
+            env.reset()
+        assert old.closed and not env.capture._thread.is_alive()
+        assert created == [] and env._stream_epoch == 0
+        assert env.diagnostics()["renewal_stage"] == "cleanup_verification"
+    finally:
+        env.close()
+
+
+def test_episode_factory_failure_leaves_old_workers_closed_and_no_new_gameplay():
+    env, old, created, vision = renewable_env()
+    try:
+        env.reset()
+        env.halt()
+
+        def failed_factory():
+            raise RuntimeError("test startup failed")
+
+        env._transport_factory = failed_factory
+        with pytest.raises(RuntimeError, match="startup failed"):
+            env.reset()
+        assert old.closed and not env.capture._thread.is_alive()
+        assert created == [] and env.transport is old
+        assert env._decision is None and not env._halted
+        diagnostic = env.diagnostics()
+        assert diagnostic["failure_kind"] == "stream_renewal"
+        assert diagnostic["renewal_stage"] == "transport_create"
+        assert diagnostic["current"]["state"] == "paused"
+        assert diagnostic["recent_frames"] and diagnostic["stream_epoch"] == 0
+        with pytest.raises(LiveEnvironmentError, match="closed"):
+            env.halt()  # Collector cleanup may fail after the old stream closed.
+        assert env.diagnostics() == diagnostic  # Original cause is retained.
+    finally:
+        env.close()
+    assert vision.close_count == 1
+
+
+def test_replacement_capture_failure_closes_new_transport(monkeypatch):
+    import dawn_rl.live_env as module
+    env, old, created, vision = renewable_env()
+    try:
+        env.reset()
+        env.halt()
+        original_capture = env.capture
+
+        def failed_capture(*args, **kwargs):
+            raise RuntimeError("test capture construction failed")
+
+        monkeypatch.setattr(module, "RaceCapture", failed_capture)
+        with pytest.raises(RuntimeError, match="capture construction failed"):
+            env.reset()
+        assert old.closed and not original_capture._thread.is_alive()
+        assert len(created) == 1 and created[0].closed
+        assert env.transport is created[0] and env.capture is original_capture
+        assert env._decision is None and env._stream_epoch == 0
+        assert env.diagnostics()["renewal_stage"] == "capture_create"
+    finally:
+        env.close()
+    assert vision.close_count == 1
+
+
+def test_episode_stream_creation_does_not_restart_reset_deadline(monkeypatch):
+    import dawn_rl.live_env as module
+    env, old, created, _ = renewable_env()
+    try:
+        env.reset()
+        env.halt()
+        original_factory = env._transport_factory
+        original_monotonic = time.monotonic
+        delayed = [False]
+
+        def factory():
+            replacement = original_factory()
+            delayed[0] = True
+            return replacement
+
+        env._transport_factory = factory
+        # Only the environment's reset clock changes; the synthetic source and
+        # capture worker continue using the real clocks imported by this test.
+        monkeypatch.setattr(module, "time", SimpleNamespace(
+            monotonic=lambda: original_monotonic() + (20 if delayed[0] else 0)))
+        with pytest.raises(LiveEnvironmentError, match="reset deadline"):
+            env.reset()
+        assert len(created) == 1
+        assert not any(event[0] in {"tap", "apply"} for event in created[0].events)
+        assert env._episode == 1
+        assert env.diagnostics()["renewal_stage"] == "reset_budget"
+    finally:
+        env.close()
+
+
+def test_episode_renewal_does_not_hide_capture_failure_during_shutdown():
+    env, old, created, _ = renewable_env()
+    try:
+        env.reset()
+        env.halt()
+        original_close = env.capture.close
+
+        def close_with_late_failure():
+            original_close()
+            env.capture._error = LiveEnvironmentError("test provenance failure during shutdown")
+
+        env.capture.close = close_with_late_failure
+        with pytest.raises(LiveEnvironmentError, match="failed capture cleanup"):
+            env.reset()
+        assert old.closed and not env.capture._thread.is_alive()
+        assert created == []
+        assert env.diagnostics()["renewal_stage"] == "cleanup_verification"
+    finally:
+        env.close()
+
+
+def test_renewal_diagnostics_are_bounded_sanitized_and_preserve_original_failure():
+    from dawn_rl.live_env import sanitize_environment_diagnostics
+    dirty = {"failure_latched": True, "failure_kind": "stream_renewal",
+             "renewal_stage": "private-session-token", "stream_epoch": -1,
+             "message": "private-session-token", "authorization": "private-session-token",
+             "recent_frames": [{"state": "private-session-token"}] * 100}
+    clean = sanitize_environment_diagnostics(dirty)
+    assert clean["renewal_stage"] == "unknown" and clean["stream_epoch"] is None
+    assert len(clean["recent_frames"]) == 32
+    assert "private-session-token" not in json.dumps(clean)
+    env = LiveRaceEnv.__new__(LiveRaceEnv)
+    env._failure_diagnostics = {"failure_latched": True, "failure_kind": "timing"}
+    env._latch_renewal_failure("transport_create", None, None)
+    assert env._failure_diagnostics == {"failure_latched": True, "failure_kind": "timing"}

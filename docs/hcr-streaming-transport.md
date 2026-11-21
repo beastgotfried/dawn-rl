@@ -5,13 +5,31 @@ one persistent raw RGB stream, persistent held touch, a process-isolated bridge,
 and an independent release guardian. `live_env.py` connects that transport to
 race perception, rewards, lifecycle control, and the PPO collector.
 
-**Live integration is still a separate requirement.** The currently bound
-`agent-device` 0.21.36 runtime has no realtime operation through which to host
-this backend. No managed runtime has been modified, no session credentials are
-discovered, and no direct connection is silently opened by the local `check`
-command. The owning device integration must explicitly provide the endpoint and
-its authorization. Fake-service tests establish wire/implementation behavior;
-they do not establish actual HCR1 30 FPS capture or 20 Hz input.
+The backend now connects to the actual emulator through an explicitly supplied
+native gRPC endpoint. External tools provide continuous streaming and held controls
+that the bound interface lacks, without a T3 runtime extension. App launches, inspection screenshots, and menu
+clicks remain on the bound device interface. `menu_controls.py` delegates only
+those lifecycle clicks through `--menu-command`; driving stays on native gRPC.
+The local `check` command still opens no device connection.
+
+Real menu-stream probes reached 48.16 and 44.47 FPS, with 27.93 ms p95 source age
+in the latter probe. The initial environment reset reached `0 m` with four
+genuine frames, then halted on a stale outcome. A subsequent host-GPU probe
+completed 100 scripted accelerator transitions at 29.9992 observations/s and
+19.9930 actions/s, reaching `21 m` before confirmed pause/release. Source age at
+scheduling p95 was 43.008 ms and action interval p95 was 53.0036 ms. There were
+no expired leases or deferred rewards. This is about five seconds of real
+transport/environment evidence; it did not include policy inference or PPO
+updates and does not establish long-run reliability.
+
+The actual categorical collector subsequently passed a 200-transition live
+gate at 30.0009 observations/s and 20.0082 actions/s. A bounded training run
+then completed three PPO updates from 384 real transitions, saved policy
+version 3, and published updated dashboard weights. Its final 128-step rollout
+measured 30.0016 observations/s and 19.9904 actions/s. All training rollouts
+used step cutoffs and verified pause/restart; no full terminal episode was
+completed in that run. These are bounded live results, not a claim of learned
+improvement or unattended reliability. See [the run record](live-training.md#verified-bounded-training-run).
 
 See [live-training.md](live-training.md) for configuration, calibration,
 validation, bounded training, checkpointing, and monitoring commands.
@@ -51,11 +69,12 @@ scene pixels from one message with HUD pixels from another. This shared-memory
 slot is owned by our bridge/consumer and differs from the emulator's optional
 `MMAP` capture mode, which is not used.
 
-The initial stream configuration requests 1200×540 RGB888 from the original
-2400×1080 display. That is 1,944,000 bytes per frame, or 58.32 MB/s at 30 FPS,
+The host-GPU profile requests a native 1200×540 RGB888 landscape buffer and
+preserves that orientation. That is 1,944,000 bytes per frame, or 58.32 MB/s at 30 FPS,
 excluding protocol overhead and copies. This is a calculated payload budget,
-not measured throughput. Touch coordinates remain in the original display
-space. Explicit candidate 1200×540 HUD geometry is:
+not measured throughput. Configured touch points remain in 2400×1080 game
+coordinates and are transformed into the natural 1080×2400 framebuffer before
+native dispatch. The 1200×540 HUD geometry is:
 
 ```json
 {
@@ -69,9 +88,31 @@ space. Explicit candidate 1200×540 HUD geometry is:
 Orientation, row order, display selection, and every crop require comparison
 against actual streamed output. `FrameDecoder` checks RGB888, complete byte
 length, fixed geometry/display, stable rotation, increasing sequence IDs, and
-increasing source timestamps. It performs the explicitly configured row flip;
-it does not guess from image contents. The checked-in bottom-up setting follows
-the installed protocol and still needs runtime verification.
+increasing source timestamps. Although the installed proto describes bottom-up
+pixels, both observed runtime profiles needed top-down rows. Their geometry
+and reported orientation differed:
+
+| Observed profile | Native request/buffer | Reported rotation | Decoder quarter-turns |
+| --- | --- | --- | --- |
+| Host GPU, current live config | 1200×540 | `1` (landscape) | `0` |
+| Earlier software-rendered session | 540×1200 | `0` (portrait) | `1` counterclockwise |
+
+The host profile therefore uses `row_order="top_down"`,
+`rotate_quarter_turns=0`, and `expected_rotation=1`. The decoder performs
+explicit transforms instead of guessing from content. A geometry mismatch
+after switching profiles must fail until its configuration is checked. The
+sensor-derived rotation field can remain portrait while a landscape-only game
+renders sideways; request rotation is output-only and cannot force a different
+orientation. These are observations of specific runtime sessions, not a claim
+that GPU selection alone determines rotation.
+
+Native touch uses a separate landscape-to-natural coordinate transform,
+independent of the decoder's image rotation. With
+`touch_rotation_quarter_turns=1`, landscape point `(x, y)` becomes
+`(1080 - 1 - y, x)` in the natural framebuffer. Thus accelerator `(2140, 880)`
+maps to `(199, 2140)`, and brake `(388, 880)` maps to `(199, 388)`. Bound menu
+clicks retain their landscape coordinates because that interface already
+handles display orientation.
 
 ## Protocol and provenance
 
@@ -82,8 +123,9 @@ The backend uses the wire-compatible subset in `dawn_rl.emulator_proto`:
 - `sendTouch(TouchEvent)` runs over a persistent channel with bounded RPC
   deadlines. No per-decision CLI process or bounded driving long-press is used.
 - Touch identifiers persist across repeated held states until released with
-  zero pressure. Accelerator and brake have different identifiers; menu taps
-  use a separate identifier and are confined to lifecycle operations.
+  zero pressure. Accelerator and brake have different identifiers. With
+  `--menu-command`, lifecycle clicks use the bound executable instead of the
+  native touch RPC; they are outside the 20 Hz driving path.
 
 `timestampUs` is the emulator's estimate of image-generation time before
 copy/transformation. `SameHostClockMapper` converts the local source's Unix
@@ -125,8 +167,10 @@ publication, held-state continuity, switching, coast/release, invalid provenance
 lease expiry, and process-loss cleanup. The fake is an explicitly synthetic gRPC
 service; passing it is not a guarantee about game/guest behavior.
 
-The Android Emulator's own touch timeout is 120 seconds by default; it does not
-supply this project's arbitrary 100 ms expiry. Host watchdogs and bounded RPCs
+The upstream touch implementation records a default 120-second expiry, but
+checks expired slots when processing subsequent touch requests. That code does
+not establish an independent device timer that releases during complete input
+silence, and does not supply this project's 100 ms expiry. Host watchdogs and bounded RPCs
 reduce failure exposure while the device remains reachable, but cannot prove
 release within 100 ms if the entire host, connection, or emulator fails. A
 verified device-side expiry or independent device supervisor would be required
@@ -161,35 +205,33 @@ network telemetry, `halt()` must confirm both pedal release and stopped
 (paused/terminal/menu) gameplay. An unconfirmed pause prevents optimization.
 The following rollout starts through a new verified reset.
 
-## Supported integration boundary
+## Native endpoint and bound lifecycle controls
 
-The installed T3 device instructions require capture and input through the
-command returned by `device_open`. That command currently exposes single
-screenshots, bounded gestures, and Android recording/export, but no public
-continuous frame subscription or held-touch lifecycle. Provider plugins add
-device owners; they do not decorate an already-bound Android session with this
-missing operation.
+The emulator and learner run as local processes independently of T3's UI.
+The installed `agent-device` interface remains responsible for supported UI
+operations; the native endpoint supplies unsupported continuous-frame and
+persistent-held-control operations. The bound command returned by `device_open`
+is passed explicitly through `--menu-command`, with no command discovery or
+per-action CLI process on the driving path.
 
-The required owning integration must:
+Launch an owned emulator with an explicit `-grpc` port and `-grpc-use-token`.
+The launcher/session owner supplies the resulting endpoint and bearer metadata
+to the backend. Only use the discovery record belonging to that launched PID;
+never search unrelated device sessions for credentials. Authorization stays in
+a local ignored file or memory and is excluded from saved run configuration.
+See [the native launch procedure](live-training.md#launch-the-native-emulator)
+for flags and CLI examples.
 
-1. Host the backend for the already-bound device and supply its explicit
-   loopback endpoint and any TLS/authorization material.
-2. Own its child-process lifecycle, cancellation, and device-panel session.
-3. Expose the continuous source and source-bound held-input operations without
-   replacing them with screenshot polling or bounded driving gestures.
-4. Retain the difference between scheduling acknowledgement and effective-input
-   evidence, and validate release behavior on the actual device.
+No T3 source patch is required for this arrangement. The `check` subcommand
+remains offline; `validate` and `train` open the explicitly configured native
+endpoint and preserve the distinction between scheduled and effective input.
 
-The Python backend is implemented and testable now. A session-owned runtime
-extension is **not** present merely because this repository contains it. Neither
-`pip install grpcio` nor launching the CLI can create that integration. The
-`check` subcommand is offline; `validate` and `train` are intended only where
-that integration has explicitly supplied the endpoint.
+## Live acceptance and remaining verification
 
-## Live acceptance evidence still required
-
-Before claiming the complete path works on HCR1, measure it during actual racing
-and repeat resets under the fixed vehicle/stage/game-version configuration:
+The sampled-policy gate and bounded PPO run establish actual racing, cadence,
+checkpoint publication, and pause/restart under the current profile. Broader
+acceptance still needs longer runs and failure verification under the fixed
+vehicle/stage/game-version configuration:
 
 - Distinct source frame rate, prepared observation rate, and scheduled action
   rate, including gaps and stalls. Target 30 observations/s and 20 decisions/s.
@@ -219,3 +261,7 @@ for the remaining qualitative/failure verification or a hard real-time guarantee
   `gesture-plan-types.d.ts`, and `contract.d.ts`.
 - Vendored protocol-subset provenance:
   [`src/dawn_rl/emulator_proto/NOTICE.md`](../src/dawn_rl/emulator_proto/NOTICE.md).
+- Upstream natural-framebuffer touch mapping and expiry bookkeeping:
+  [TouchEventSender.cpp](https://android.googlesource.com/platform/external/qemu/+/refs/heads/emu-main-dev/android/android-grpc/services/emulator-controller/server/src/android/emulation/control/keyboard/TouchEventSender.cpp).
+- Upstream sensor-derived screenshot orientation:
+  [EmulatorService.cpp](https://android.googlesource.com/platform/external/qemu/+/refs/heads/emu-main-dev/android/android-grpc/services/emulator-controller/server/src/android/emulation/control/EmulatorService.cpp).

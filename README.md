@@ -25,7 +25,8 @@ Inference access does not train or update Astra's weights.
   accelerator proposal and `distance_m: 28`.
 - A trainable IMPALA-style CNN and small MLP actor–critic are implemented:
   four RGB frames in, three action logits and one value estimate out. The
-  network is randomly initialized and has not learned to drive.
+  untrained starting checkpoint is preserved; a separate live checkpoint now
+  contains PPO updates from actual HCR1 transitions.
 - The HUD-aware variant adds synchronized fuel and RPM crop encoders. Its
   production training path uses four scene frames, 30 Hz observations, and
   20 Hz categorical action sampling with freshness checks.
@@ -36,12 +37,19 @@ Inference access does not train or update Astra's weights.
   start/pause/reset/bonus-dismiss flow, and the live PPO collector/supervisor are implemented
   and connected. The collector freezes its policy during each rollout and
   confirms stopped gameplay before updates, checkpoints, or dashboard export.
-- Tests exercise the transport and connected pipeline with a local fake gRPC
-  emulator. Real screenshot calibration is separate. **No sustained live
-  30 FPS / 20 Hz benchmark or actual HCR1 optimizer update is claimed.**
-- The currently bound device interface still lacks a session-owned realtime
-  operation to host this backend. The owning integration must supply the
-  streaming/control endpoint; implementation does not remove this dependency.
+- The native backend now connects to the actual emulator through an explicit
+  local gRPC endpoint. Continuous streaming and held pedals use that external
+  interface; app launches, inspection screenshots, and lifecycle menu clicks
+  retain the bound device command. No T3 runtime modification is required.
+- Actual categorical-policy validation passed for 200 consecutive transitions:
+  30.0009 observations/s, 20.0082 actions/s, 46.9899 ms p95 source age at
+  scheduling, and 53.6374 ms p95 action interval. Validation made no updates.
+- A bounded real-game run then completed **3 PPO updates from 384 training
+  transitions**, with 48 optimizer steps and policy version 3. It saved
+  `artifacts/hcr-native-training-001/checkpoint-latest.pt` and published updated
+  weights to the live network dashboard. Each 128-step rollout ended in a
+  cutoff and verified pause; subsequent rollouts used verified restarts. **This establishes the connected
+  training path, not driving improvement or long-run reliability.**
 
 Start with the local configuration check, which opens no device connection:
 
@@ -50,8 +58,9 @@ Start with the local configuration check, which opens no device connection:
 .venv/bin/python -m dawn_rl.live_cli check --config configs/hcr-live.json
 ```
 
-The [live training guide](docs/live-training.md) covers calibration, supported
-endpoint integration, validation, bounded training, monitoring, and resume.
+The [live training guide](docs/live-training.md) covers calibration, standalone
+emulator launch, explicit endpoint authentication, validation, bounded training,
+monitoring, and resume.
 The [transport contract](docs/hcr-streaming-transport.md) describes source
 provenance, persistent input, and release limits. The earlier screenshot/action
 recorder remains a calibration utility and is not used for the training loop.

@@ -2,14 +2,20 @@
 
 The model, continuous emulator backend, race perception/reward logic, race
 lifecycle environment, live PPO collector, and bounded training supervisor are
-implemented. **A sustained live 30 FPS / 20 Hz Android run and actual HCR1
-training updates remain unverified.** Automated fake-service tests and offline
-replay diagnostics are evidence about implementation, not gameplay performance.
+implemented. **A bounded real-game run has completed 3 PPO updates from 384
+training transitions after passing sampled-policy validation at the 30 FPS /
+20 Hz targets.** It produced a resumable checkpoint and live dashboard update.
+This proves the connected training path over that bounded run, not learned
+driving improvement or unattended long-run reliability. Automated fake-service
+tests and offline replay diagnostics remain separate implementation evidence.
 
-The bound device interface currently lacks the realtime operation needed to
-own the continuous backend. An owning integration must supply its explicit
-streaming/control endpoint. The older serial screenshot/long-press recorder is
-retained for calibration and is not substituted into training. See
+The continuous backend now connects directly to an explicitly configured local
+Android Emulator gRPC endpoint for streaming and held controls, capabilities
+the bound device interface does not provide. App launches, inspection
+screenshots, and lifecycle menu clicks still use the bound device interface;
+`--menu-command` selects its executable for the menu adapter. This does not
+require changes to T3. The older serial screenshot/long-press recorder remains
+a calibration utility. See
 [the transport contract](hcr-streaming-transport.md) and
 [the live training guide](live-training.md).
 
@@ -72,11 +78,16 @@ sequence IDs must increase. Receipt time is logged separately and is not
 substituted for an old image's creation time. Same-host wall-to-monotonic clock
 mapping rejects incompatible clocks or clock steps.
 
-Live input requests use 1200×540 stream pixels from the original 2400×1080
-display. HUD ROIs are explicit in the live configuration; controls stay in
-original display coordinates. These values require verification against real
-streamed output, including row order and rotation. Matching dimensions alone
-do not prove a game's layout has stayed unchanged.
+The current host-GPU session returns 1200×540 landscape images with top-down
+rows and reported rotation `1`; the decoder preserves that orientation. The
+earlier software-rendered session returned portrait buffers requiring a 540×1200
+request and one counterclockwise quarter-turn. These profiles must not be
+interchanged silently. HUD ROIs and menu coordinates remain in landscape
+space; native held-touch coordinates map into the original 1080×2400
+framebuffer. `row_order`, `rotate_quarter_turns`,
+`touch_rotation_quarter_turns`, and `expected_rotation` make the choices explicit
+in the live configuration. Matching dimensions alone do not prove a game's
+layout has stayed unchanged.
 
 `RaceCapture` maintains four frames and one prepared observation. Menus,
 terminal overlays, resets, or large history gaps invalidate prior history.
@@ -130,7 +141,8 @@ publish a checkpoint and a network-dashboard snapshot while the game is halted.
 ```
 
 This checks local prerequisites and never opens a device endpoint. For the
-commands that drive a race, use the supported owning integration and follow
+commands that drive a race, use the explicit native endpoint, its owned-session
+authentication, and the bound menu command described in
 [the live training guide](live-training.md). `validate` collects a bounded live
 rollout without optimizer updates. `train` repeats that gate before learning.
 Both fail on incomplete calibration or failed timing instead of using a mock.
@@ -144,6 +156,31 @@ valid transitions. Its acceptance bands are 27–33 observations/s and 18–22
 actions/s around the 30/20 targets, with p95 bounds below 100 ms for source age at
 scheduling and 60 ms for action intervals. Source-to-effective-input latency
 requires separate game/guest evidence and is not inferred from an RPC receipt.
+
+Initial menu probes measured 48.16 and 44.47 source FPS; menu animation alone
+does not establish the driving gate. After an initial stale-outcome halt, a
+host-GPU probe completed 100 scripted accelerator transitions at 29.9992
+observations/s and 19.9930 actions/s. It reset to `0 m`, reached `21 m`, and
+confirmed pause/release. Action-interval p95 was 53.0036 ms and source-age p95 at
+scheduling was 43.008 ms, with no expired leases or deferred rewards. This
+roughly five-second run proves a bounded transport/environment path. It did
+not execute policy inference or PPO updates.
+
+Subsequently, the actual categorical IMPALA collector passed 200 consecutive
+validation transitions at 30.0009 observations/s and 20.0082 actions/s, with
+46.9899 ms p95 source age at scheduling and 53.6374 ms p95 action interval. That
+validation performed no optimizer updates. The bounded training run then
+collected 384 real transitions in three 128-step rollouts, made three PPO
+updates (48 optimizer steps), and published policy version 3 in a checkpoint
+and the live dashboard. Its training phase took 37.36 seconds, excluding the
+preceding validation. All three rollouts ended at the step cutoff and used
+verified pause/restart; they were not completed terminal episodes.
+
+The final training rollout measured 30.0016 observations/s, 19.9904 actions/s,
+4.8803 ms p95 inference time, 45.5115 ms p95 source age at scheduling, and
+52.7671 ms p95 action interval. See the [bounded run record](live-training.md#verified-bounded-training-run)
+for artifacts and scope. Short rollout distances do not establish improvement;
+that needs a longer evaluation against the unchanged starting policy.
 
 ## Offline diagnostic retained for regression
 

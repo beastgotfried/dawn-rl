@@ -11,15 +11,19 @@ have automated tests against a local fake emulator gRPC service. Those tests can
 exercise real subprocesses, streamed protobuf frames, held input, learner
 updates, checkpoints, and dashboard telemetry without contacting Android. They
 do not establish real HCR1 frame rates, input latency, reward accuracy, reset
-reliability, or driving improvement. No real HCR1 optimizer update or sustained
-live 30 FPS / 20 Hz run has been established by those tests.
+reliability, or driving improvement. Separate live evidence now includes a
+200-transition categorical-policy validation and a bounded run completing
+three PPO updates from 384 actual game transitions. The
+[run record below](#verified-bounded-training-run) distinguishes those results
+from synthetic tests and from the still-unproven question of driving improvement.
 
-The currently installed bound `agent-device` interface still lacks the realtime
-operation needed to own this backend. Its single screenshots and bounded
-gestures remain useful for setup/calibration, but cannot supply the training
-transport. An owning device integration must provide the explicitly configured
-streaming/control endpoint. These instructions do not direct an agent to bypass
-its required device interface.
+The native backend now connects to the actual emulator through an explicit
+local gRPC endpoint. Continuous streaming and held pedals use this external
+interface because the bound `agent-device` command lacks those capabilities.
+App launches, inspection screenshots, and lifecycle menu clicks still use the
+bound command. The CLI's `--menu-command` adapter delegates only those menu
+clicks; no command process is launched for each driving decision. No T3 runtime
+patch is required.
 
 ## Connected components
 
@@ -63,10 +67,16 @@ failure. See [the transport contract](hcr-streaming-transport.md).
 
 ## Model inputs and learning
 
-The streamed image is configured at 1200×540, while touch coordinates remain in
-the original 2400×1080 display space. All geometry is explicit in
-[`configs/hcr-live.json`](../configs/hcr-live.json). Rotation, row order, HUD
-crops, and image layout must be checked on actual streamed frames before use.
+The current host-GPU profile returns 1200×540 landscape RGB images with
+top-down rows and reported rotation `1`. No additional image rotation is
+applied. The earlier software-rendered session needed a 540×1200 portrait
+request and one counterclockwise quarter-turn instead. Every session must use
+its observed profile; the decoder rejects unexpected geometry or rotation.
+Configured control coordinates remain in 2400×1080 game space. Native pedal
+input applies the inverse landscape transform into the natural 1080×2400
+framebuffer, while bound menu clicks retain their game-space coordinates.
+All choices are explicit in [`configs/hcr-live.json`](../configs/hcr-live.json)
+and explained in [the transport geometry](hcr-streaming-transport.md#implemented-data-path).
 
 | Input | Unbatched shape | Contents |
 | --- | --- | --- |
@@ -198,18 +208,48 @@ source frames, the extractor returned 46 correct readings, six abstentions,
 and no wrong accepted readings. These development images were inspected while
 tuning templates; they are not an untouched accuracy test set. The local
 calibration and game imagery remain ignored artifacts, so a fresh clone needs
-its own reviewed calibration. Repeated automatic zero-distance resets and
-calibration on the actual RGB stream remain live validation work.
+its own reviewed calibration. Repeated automatic resets and recognition across
+longer native-stream races remain live validation work.
 
-## Validate through the owning integration
+## Launch the native emulator
 
-The following commands are intended for an environment where the owning device
-integration has explicitly supplied and authorized the configured endpoint.
-`127.0.0.1:8554` in the example configuration is a port setting, not endpoint
-discovery or evidence that a service is present. The backend does not launch an
-emulator, inspect another session, or extract credentials. Authentication and
-TLS material, when needed, belong to the owning integration and must not be
-committed in JSON configuration.
+Use an owned emulator process with an explicit console port and native gRPC
+port. For the installed `hcr1` AVD, the host-GPU launch profile is:
+
+```bash
+emulator -avd hcr1 -port 5554 -grpc 8554 -grpc-use-token \
+  -gpu host -no-snapshot-load -no-audio -no-window -no-metrics -no-boot-anim
+```
+
+Use the installed emulator executable's absolute path if it is not on `PATH`.
+Do not start a second writable process for an already-running AVD. The training
+CLI does not start or discover emulators. `127.0.0.1:8554` in its configuration
+must match the explicitly launched local service. Cold boot avoids restoring a
+snapshot with a different renderer or orientation profile. The initial AVD had
+`hw.gpu.enabled=no` and used software rendering; the explicit host-GPU flag
+changes that launch configuration. Inspect the actual startup log and streamed
+geometry instead of assuming the renderer or orientation from the AVD name.
+
+The emulator generates a bearer token for `-grpc-use-token`. The session owner
+tracks the PID it launched and reads `grpc.token` only from that process's
+discovery record, whose path the emulator reports at startup. The discovery
+directory on this Mac is `~/Library/Caches/TemporaryItems/avd/running/`; filenames
+vary by emulator release. Do not scan unrelated T3 or Android Studio sessions
+for credentials. Put the full authorization metadata (`Bearer ` followed by
+the token) in a session-local file with mode `0600`, for example
+`artifacts/native-session/authorization.txt`. Do not print or commit its contents.
+Pass that explicit file to `--authorization-file`; the CLI keeps its contents
+out of saved configuration and run output. `--tls-ca-file` is available if the
+owned endpoint also uses TLS.
+
+For UI operations in a T3 session, attach the running emulator with
+`device_open`, use its returned bound command to open HCR1, and retain that
+command's absolute executable path as `DAWN_MENU_COMMAND`. The validation and
+training examples below pass that path through `--menu-command`. The adapter
+releases pedals before each menu click, uses a bounded subprocess timeout, and
+reports a failed click instead of silently continuing the reset flow.
+
+## Validate the native race path
 
 Use a new run directory and the saved untrained HUD checkpoint:
 
@@ -218,6 +258,8 @@ Use a new run directory and the saved untrained HUD checkpoint:
   --config configs/hcr-live.json \
   --checkpoint artifacts/hud-realtime-verified/untrained-hud-policy.pt \
   --run-dir artifacts/hcr-live-validation-001 \
+  --authorization-file artifacts/native-session/authorization.txt \
+  --menu-command "$DAWN_MENU_COMMAND" \
   --device cpu --validation-steps 200
 ```
 
@@ -236,20 +278,63 @@ landings, and failure-release behavior. Effective input latency is explicitly
 unmeasured unless separately established; scheduling latency must not be
 presented as that measurement.
 
+A bounded host-GPU probe completed **100 consecutive scripted accelerator
+transitions** over about five seconds. It reset to `0 m`, reached `21 m`,
+returned `2.1` progress reward, and confirmed pause/release afterward. It logged
+no deferred rewards or expired leases. Measured rates were 29.9992 prepared
+observations/s and 19.9930 scheduled actions/s, with 53.0036 ms p95 action
+interval, 43.008 ms p95 source age at scheduling, and 24.358 ms p95 observation
+publication age. The native source ran around 58–60 FPS. These measurements
+verify a short real-game transport/environment run; this scripted probe did
+not run policy inference or PPO updates and does not establish long-run reset
+or failure reliability. The categorical-policy collector subsequently passed
+its own 200-transition gate, detailed below.
+
+## Verified bounded training run
+
+The actual IMPALA categorical-policy collector completed 200 consecutive
+validation transitions without optimizer updates. A subsequent bounded live
+training run in `artifacts/hcr-native-training-001` completed:
+
+- Three PPO updates from **384 actual training transitions**; validation
+  transitions were separate and did not update weights.
+- **48 optimizer steps**, reaching **policy version 3**.
+- Three 128-step rollout cutoffs, each followed by confirmed pedal release
+  and pause. Subsequent rollouts began through verified restarts. These were
+  truncated rollouts, not completed terminal episodes.
+- **37.36 seconds** in the training phase, excluding the initial validation.
+- A resumable `checkpoint-latest.pt` and dashboard `latest.json` reporting
+  training mode, updated weights, and policy version 3.
+
+| Measurement | Categorical validation, 200 transitions | Final training rollout, 128 transitions |
+| --- | --- | --- |
+| Prepared observation rate | 30.0009 Hz | 30.0016 Hz |
+| Scheduled action rate | 20.0082 Hz | 19.9904 Hz |
+| Source age at scheduling, p95 | 46.9899 ms | 45.5115 ms |
+| Action interval, p95 | 53.6374 ms | 52.7671 ms |
+| Policy inference, p95 | Not quoted in this record | 4.8803 ms |
+
+The local run directory contains its `status.json`, validation record,
+transition/update events, and checkpoints; dashboard output remains in
+`artifacts/network-dashboard`. The original untrained checkpoint was used as
+input and is preserved. These measurements demonstrate connected real-game
+collection, learning, checkpointing, and telemetry within this bounded run.
+They do not establish effective game-input latency, long-run reset/failure
+reliability, or an improvement in driving ability. Short rollout distances
+are noisy and are not an evaluation against the unchanged starting policy.
+
 ## Start a bounded run
 
-An owning integration can supply `--authorization-file /path/to/session-metadata`
-and `--tls-ca-file /path/to/ca.pem` when the endpoint requires them. These inputs
-are explicit; the launcher does not discover managed session credentials. Their
-contents are passed in memory and excluded from saved configuration and output.
-
-With the supported endpoint and calibration ready:
+With the native endpoint, owned-session authentication, bound menu command,
+and calibration ready:
 
 ```bash
 .venv/bin/python -m dawn_rl.live_cli train \
   --config configs/hcr-live.json \
   --checkpoint artifacts/hud-realtime-verified/untrained-hud-policy.pt \
   --run-dir artifacts/hcr-live-train-001 \
+  --authorization-file artifacts/native-session/authorization.txt \
+  --menu-command "$DAWN_MENU_COMMAND" \
   --device cpu --seed 7 \
   --validation-steps 200 --rollout-steps 512 \
   --max-updates 10 --max-transitions 5120 --max-seconds 600 \
@@ -301,6 +386,8 @@ Resume with a new run directory:
   --config configs/hcr-live.json \
   --resume artifacts/hcr-live-train-001/checkpoint-latest.pt \
   --run-dir artifacts/hcr-live-train-002 \
+  --authorization-file artifacts/native-session/authorization.txt \
+  --menu-command "$DAWN_MENU_COMMAND" \
   --device cpu --max-updates 10 --max-transitions 5120 --max-seconds 600
 ```
 

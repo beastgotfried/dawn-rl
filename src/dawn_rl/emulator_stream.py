@@ -20,6 +20,7 @@ import atexit
 from collections import deque
 import ctypes
 from dataclasses import dataclass, field
+import json
 import math
 import multiprocessing as mp
 import re
@@ -38,6 +39,69 @@ TRANSPORT_FAILURE_CODES = frozenset({
     "frame_stream_ended", "frame_stream_failed", "release_guard_heartbeat_lost",
     "bridge_failed", "bridge_release_unconfirmed", "worker_stopped", "unknown_transport_failure",
 })
+
+STREAM_FAILURE_STAGES = frozenset({"receive", "decode", "publish"})
+STREAM_FAILURE_REASONS = frozenset({
+    "geometry_changed", "payload_length_invalid", "rotation_changed", "source_order_invalid",
+    "clock_sample_uncertain", "receipt_before_anchor", "clock_offset_changed",
+    "source_timestamp_out_of_range", "source_timestamp_invalid", "shared_frame_lock_timeout",
+    "grpc_error", "unknown_exception",
+})
+STREAM_GRPC_STATUSES = frozenset({
+    "OK", "CANCELLED", "UNKNOWN", "INVALID_ARGUMENT", "DEADLINE_EXCEEDED", "NOT_FOUND",
+    "ALREADY_EXISTS", "PERMISSION_DENIED", "RESOURCE_EXHAUSTED", "FAILED_PRECONDITION",
+    "ABORTED", "OUT_OF_RANGE", "UNIMPLEMENTED", "INTERNAL", "UNAVAILABLE", "DATA_LOSS",
+    "UNAUTHENTICATED",
+})
+_STREAM_VALIDATION_REASONS = {
+    (ValueError, "stream image format or geometry changed"): "geometry_changed",
+    (ValueError, "RGB888 frame has an invalid complete-payload length"): "payload_length_invalid",
+    (ValueError, "source rotation changed or differs from calibration"): "rotation_changed",
+    (ValueError, "source sequence and timestamp must increase"): "source_order_invalid",
+    (ValueError, "clock sample has excessive uncertainty"): "clock_sample_uncertain",
+    (ValueError, "receipt predates clock anchor"): "receipt_before_anchor",
+    (ValueError, "host wall clock changed; restart stream and history"): "clock_offset_changed",
+    (ValueError, "source timestamp is outside the compatible monotonic clock range"):
+        "source_timestamp_out_of_range",
+    (ValueError, "source timestamp must be an integer >= 1"): "source_timestamp_invalid",
+    (RuntimeError, "shared frame lock unavailable"): "shared_frame_lock_timeout",
+}
+
+
+def sanitize_stream_failure(raw: Any) -> dict | None:
+    """Only fixed diagnostic enums cross process/CLI boundaries; never error text."""
+    if not isinstance(raw, dict):
+        return None
+    stage, reason = raw.get("stage"), raw.get("reason")
+    if not isinstance(stage, str) or stage not in STREAM_FAILURE_STAGES:
+        return None
+    result = {"stage": stage, "reason": reason if isinstance(reason, str)
+              and reason in STREAM_FAILURE_REASONS else "unknown_exception"}
+    status = raw.get("grpc_status")
+    if reason == "grpc_error" and isinstance(status, str) and status in STREAM_GRPC_STATUSES:
+        result["grpc_status"] = status
+    return result
+
+
+def _stream_failure_details(stage: str, error: BaseException) -> dict:
+    reason = "unknown_exception"
+    # Match exact built-in type and a single literal argument. Calling str(error)
+    # or serializing arbitrary args could expose RPC metadata or credentials.
+    if type(error) in (ValueError, RuntimeError) and len(error.args) == 1 and type(error.args[0]) is str:
+        reason = _STREAM_VALIDATION_REASONS.get((type(error), error.args[0]), reason)
+    details = {"stage": stage, "reason": reason}
+    try:
+        import grpc
+        if isinstance(error, grpc.RpcError):
+            details["reason"] = "grpc_error"
+            status = error.code()
+            for candidate in grpc.StatusCode:
+                if status is candidate:
+                    details["grpc_status"] = candidate.name
+                    break
+    except BaseException:
+        pass  # Diagnostic collection cannot replace the original failure.
+    return sanitize_stream_failure(details) or {"stage": "receive", "reason": "unknown_exception"}
 
 
 def _safe_failure_code(value: str | None) -> str | None:
@@ -430,7 +494,8 @@ def _guardian(config, stop, errors, bridge_beat, guardian_beat, ready):
             client.close()
 
 
-def _bridge(config, command, shared, stop, errors, bridge_beat, guardian_beat, guardian_ready):
+def _bridge(config, command, shared, stop, errors, bridge_beat, guardian_beat, guardian_ready,
+            stream_failure):
     client = pedals = None
     stream_thread = None
     try:
@@ -444,19 +509,27 @@ def _bridge(config, command, shared, stop, errors, bridge_beat, guardian_beat, g
         recent_lock = threading.Lock()
 
         def receive():
-            decoder = FrameDecoder(config)
+            stage = "decode"
             try:
+                decoder = FrameDecoder(config)
+                stage = "receive"
                 for message in client.frames():
                     if stop.is_set():
                         break
+                    stage = "decode"
                     frame = decoder.decode(message)
                     with recent_lock:
                         recent.append((frame.sequence_id, frame.captured_at))
+                    stage = "publish"
                     shared.publish(frame)
+                    stage = "receive"
                 if not stop.is_set():
                     _fail(errors, stop, "frame_stream_ended")
-            except BaseException:
+            except BaseException as exc:
                 if not stop.is_set():
+                    # One writer, one bounded write, before the stop flag. Later
+                    # close/cancellation cannot overwrite this first stream error.
+                    stream_failure.value = json.dumps(_stream_failure_details(stage, exc)).encode("ascii")
                     _fail(errors, stop, "frame_stream_failed")
             finally:
                 shared.ready.set()
@@ -542,6 +615,7 @@ class EmulatorStreamTransport:
         self._shared = _SharedFrame(ctx, config.width, config.height)
         self._stop = _Flag(ctx)
         self._errors = ctx.RawArray(ctypes.c_char, 128)
+        self._stream_failure = ctx.RawArray(ctypes.c_char, 256)
         self._bridge_beat, self._guardian_beat = ctx.RawValue("d", 0), ctx.RawValue("d", 0)
         guardian_ready = _Flag(ctx)
         self._command, child_command = ctx.Pipe(duplex=True)
@@ -556,7 +630,8 @@ class EmulatorStreamTransport:
             name="dawn-input-release-guard", daemon=True)
         self._bridge = ctx.Process(
             target=_bridge, args=(config, child_command, self._shared, self._stop, self._errors,
-                                  self._bridge_beat, self._guardian_beat, guardian_ready),
+                                  self._bridge_beat, self._guardian_beat, guardian_ready,
+                                  self._stream_failure),
             name="dawn-emulator-stream", daemon=True)
         try:
             self._guardian.start()
@@ -599,8 +674,16 @@ class EmulatorStreamTransport:
         code = _safe_failure_code(self._errors.value.decode("ascii", errors="replace") or self._error)
         if code is None and not self._closed and (stopped or not bridge_alive or not guardian_alive):
             code = "worker_stopped"
-        return {"failure_code": code, "closed": self._closed, "stop_requested": stopped,
-                "bridge_alive": bridge_alive, "guardian_alive": guardian_alive}
+        result = {"failure_code": code, "closed": self._closed, "stop_requested": stopped,
+                  "bridge_alive": bridge_alive, "guardian_alive": guardian_alive}
+        if code == "frame_stream_failed":
+            try:
+                detail = sanitize_stream_failure(json.loads(self._stream_failure.value))
+            except (AttributeError, ValueError, TypeError):
+                detail = None
+            if detail is not None:
+                result["stream_failure"] = detail
+        return result
 
     def read_latest(self, timeout_seconds: float) -> RawFrame | None:
         if isinstance(timeout_seconds, bool) or not math.isfinite(timeout_seconds) or timeout_seconds < 0:

@@ -24,7 +24,7 @@ from pathlib import Path
 import signal
 import threading
 
-from .emulator_stream import EmulatorStreamConfig, TRANSPORT_FAILURE_CODES
+from .emulator_stream import EmulatorStreamConfig, TRANSPORT_FAILURE_CODES, sanitize_stream_failure
 from .hud_observations import HudCalibration
 from .live_env import LiveEnvConfig, RaceControls, sanitize_environment_diagnostics
 from .race_vision import RaceCalibration
@@ -163,6 +163,10 @@ def _transport_diagnostics(transport) -> dict | None:
     for name in ("closed", "stop_requested", "bridge_alive", "guardian_alive"):
         if type(raw.get(name)) is bool:
             result[name] = raw[name]
+    if result["failure_code"] == "frame_stream_failed":
+        detail = sanitize_stream_failure(raw.get("stream_failure"))
+        if detail is not None:
+            result["stream_failure"] = detail
     return result
 
 

@@ -488,6 +488,33 @@ def test_diagnostics_failure_does_not_mask_original_error_or_leak_details(tmp_pa
     assert "private-session-token" not in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("detail,expected", [
+    ({"stage": "decode", "reason": "clock_offset_changed", "secret": "private-session-token"},
+     {"stage": "decode", "reason": "clock_offset_changed"}),
+    ({"stage": "receive", "reason": "grpc_error", "grpc_status": "UNAVAILABLE",
+      "details": "private-session-token"},
+     {"stage": "receive", "reason": "grpc_error", "grpc_status": "UNAVAILABLE"}),
+    ({"stage": "receive", "reason": "private-session-token", "grpc_status": "private-session-token"},
+     {"stage": "receive", "reason": "unknown_exception"}),
+    ({"stage": "private-session-token", "reason": "grpc_error"}, None),
+])
+def test_cli_resanitizes_stream_failure_and_preserves_it_through_cleanup(
+        tmp_path, monkeypatch, capsys, detail, expected):
+    from dawn_rl import live_training
+    args, directory, _, _ = fake_cli_launch(
+        tmp_path, monkeypatch, fail_close=True,
+        transport_diagnostics={"failure_code": "frame_stream_failed", "stream_failure": detail})
+    monkeypatch.setattr(live_training, "collect_rollout",
+                        lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("private-session-token")))
+    assert main(args) == 1
+    report = json.loads((directory / "launch-error.json").read_text())
+    for name in ("transport_diagnostics", "cleanup_transport_diagnostics"):
+        assert report[name].get("stream_failure") == expected
+        assert ("stream_failure" in report[name]) is (expected is not None)
+    assert "private-session-token" not in json.dumps(report)
+    assert "private-session-token" not in capsys.readouterr().out
+
+
 def test_cli_records_bounded_environment_metadata_without_pixels_or_unknown_text(tmp_path, monkeypatch, capsys):
     from dawn_rl import live_training
     raw = {"failure_latched": True, "failure_kind": "private-session-token",

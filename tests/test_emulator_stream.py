@@ -1,6 +1,7 @@
 """Transport tests use a local protocol fake, never an Android device."""
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+import json
 from types import SimpleNamespace
 import threading
 import time
@@ -15,6 +16,7 @@ from google.protobuf.empty_pb2 import Empty
 from dawn_rl.emulator_proto import Image, ImageFormat, RGB888, SERVICE, TouchEvent
 from dawn_rl.emulator_stream import (
     EmulatorStreamConfig, EmulatorStreamTransport, FrameDecoder, HeldPedals, native_touch_point,
+    _stream_failure_details, sanitize_stream_failure,
 )
 from dawn_rl.hcr import HCRAction
 from dawn_rl.stream_frames import ClockSample
@@ -91,6 +93,56 @@ def test_clean_close_is_not_misreported_as_worker_failure():
     assert transport.diagnostics()["failure_code"] is None
     transport._closed = False
     assert transport.diagnostics()["failure_code"] == "worker_stopped"
+
+
+@pytest.mark.parametrize("error,reason", [
+    (ValueError("host wall clock changed; restart stream and history"), "clock_offset_changed"),
+    (ValueError("clock sample has excessive uncertainty"), "clock_sample_uncertain"),
+    (ValueError("source sequence and timestamp must increase"), "source_order_invalid"),
+    (ValueError("source rotation changed or differs from calibration"), "rotation_changed"),
+    (ValueError("RGB888 frame has an invalid complete-payload length"), "payload_length_invalid"),
+    (ValueError("stream image format or geometry changed"), "geometry_changed"),
+    (ValueError("receipt predates clock anchor"), "receipt_before_anchor"),
+    (ValueError("source timestamp is outside the compatible monotonic clock range"),
+     "source_timestamp_out_of_range"),
+    (ValueError("source timestamp must be an integer >= 1"), "source_timestamp_invalid"),
+    (RuntimeError("shared frame lock unavailable"), "shared_frame_lock_timeout"),
+    (ValueError("private-session-token"), "unknown_exception"),
+    (RuntimeError("host wall clock changed; restart stream and history"), "unknown_exception"),
+])
+def test_stream_failure_only_maps_fixed_typed_validation_messages(error, reason):
+    details = _stream_failure_details("decode", error)
+    assert details == {"stage": "decode", "reason": reason}
+    assert "private-session-token" not in json.dumps(details)
+
+
+def test_stream_failure_never_stringifies_an_unknown_exception_or_rpc_metadata():
+    class PrivateError(Exception):
+        def __str__(self):
+            raise AssertionError("must not stringify exception")
+
+    class UnknownRpc(grpc.RpcError):
+        def code(self):
+            return "private-session-token"
+
+        def details(self):
+            raise AssertionError("must not inspect RPC details")
+
+    assert _stream_failure_details("publish", PrivateError("private-session-token")) == {
+        "stage": "publish", "reason": "unknown_exception"}
+    assert _stream_failure_details("receive", UnknownRpc()) == {
+        "stage": "receive", "reason": "grpc_error"}
+
+
+def test_stream_failure_sanitizer_drops_unknown_fields_and_non_enums():
+    assert sanitize_stream_failure({"stage": "private-session-token", "reason": "grpc_error"}) is None
+    assert sanitize_stream_failure(["private-session-token"]) is None
+    assert sanitize_stream_failure({"stage": "receive", "reason": "private-session-token",
+                                    "grpc_status": "UNAVAILABLE", "error": "private-session-token"}) == {
+        "stage": "receive", "reason": "unknown_exception"}
+    assert sanitize_stream_failure({"stage": "receive", "reason": "grpc_error",
+                                    "grpc_status": "private-session-token"}) == {
+        "stage": "receive", "reason": "grpc_error"}
 
 
 def test_decoder_uses_source_clock_and_explicit_row_order():
@@ -221,6 +273,8 @@ class FakeController:
         self.stop = threading.Event()
         self.pause_stream = threading.Event()
         self.drop_stream = threading.Event()
+        self.stream_error = None
+        self.invalid_geometry = False
         self.server = grpc.server(ThreadPoolExecutor(max_workers=8))
         handlers = {
             "streamScreenshot": grpc.unary_stream_rpc_method_handler(
@@ -239,9 +293,14 @@ class FakeController:
         assert request.format == RGB888
         seq = 0
         while not self.stop.is_set() and context.is_active() and not self.drop_stream.is_set():
+            if self.stream_error is not None:
+                context.abort(self.stream_error, "private-session-token")
             if not self.pause_stream.is_set():
-                yield Image(format=request, image=bytes([seq % 256]) * (request.width * request.height * 3),
-                            seq=seq, timestampUs=time.time_ns() // 1000)
+                frame = Image(format=request, image=bytes([seq % 256]) * (request.width * request.height * 3),
+                              seq=seq, timestampUs=time.time_ns() // 1000)
+                if self.invalid_geometry:
+                    frame.format.width += 1
+                yield frame
                 seq += 1
             self.stop.wait(.01)
 
@@ -314,6 +373,39 @@ def test_unknown_source_rejected_and_stream_end_fails_closed(service):
         wait_until(lambda: transport._stop.is_set())
         with pytest.raises(RuntimeError, match="failed"):
             transport.read_latest(.1)
+
+
+@pytest.mark.parametrize("failure,expected", [
+    ("rpc", {"stage": "receive", "reason": "grpc_error", "grpc_status": "UNAVAILABLE"}),
+    ("decode", {"stage": "decode", "reason": "geometry_changed"}),
+    ("publish", {"stage": "publish", "reason": "shared_frame_lock_timeout"}),
+])
+def test_stream_failure_retains_safe_stage_and_reason_after_cleanup(service, failure, expected):
+    transport = transport_for(service)
+    lock_held = False
+    try:
+        transport.read_latest(2)
+        if failure == "rpc":
+            service.stream_error = grpc.StatusCode.UNAVAILABLE
+        elif failure == "decode":
+            service.invalid_geometry = True
+        else:
+            assert transport._shared.lock.acquire(timeout=1)
+            lock_held = True
+        wait_until(lambda: transport._stop.is_set())
+        diagnostics = transport.diagnostics()
+        assert diagnostics["failure_code"] == "frame_stream_failed"
+        assert diagnostics["stream_failure"] == expected
+        assert "private-session-token" not in json.dumps(diagnostics)
+        with pytest.raises(RuntimeError, match="frame_stream_failed"):
+            transport.read_latest(.1)
+    finally:
+        if lock_held:
+            transport._shared.lock.release()
+        transport.close()
+    # Cancellation, worker exit, and cleanup must not replace the first error.
+    assert transport.diagnostics()["failure_code"] == "frame_stream_failed"
+    assert transport.diagnostics()["stream_failure"] == expected
 
 
 def test_bridge_process_death_triggers_independent_release(service):

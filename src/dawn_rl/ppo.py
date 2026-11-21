@@ -1,0 +1,422 @@
+"""PPO learner for the HUD-aware policy, independent of live device access.
+
+Rollouts must be chronological transitions from ONE frozen policy version.
+For a time-limit truncation, ``next_values`` must describe the final observation
+before reset, never the first observation of the next episode. This module has
+no capture, controls, reward estimator, reset logic, or LLM calls.
+"""
+from __future__ import annotations
+
+import copy
+from dataclasses import asdict, dataclass
+import math
+from numbers import Integral, Real
+from pathlib import Path
+from typing import Any
+
+import torch
+from torch import Tensor
+
+from .hud_policy import HUD_MODEL_TYPE, HudImpalaActorCritic, HudPolicyConfig
+from .policy import ACTION_NAMES
+
+
+def _integer(value: object, name: str, *, minimum: int = 1) -> int:
+    if isinstance(value, bool) or not isinstance(value, Integral) or value < minimum:
+        raise ValueError(f"{name} must be an integer >= {minimum}")
+    return int(value)
+
+
+def _real(value: object, name: str, *, minimum: float, maximum: float | None = None,
+          inclusive_minimum: bool = False) -> float:
+    if isinstance(value, bool) or not isinstance(value, Real) or not math.isfinite(value):
+        raise ValueError(f"{name} must be finite")
+    parsed = float(value)
+    if parsed < minimum or (parsed == minimum and not inclusive_minimum) or (maximum is not None and parsed > maximum):
+        raise ValueError(f"{name} is outside its supported range")
+    return parsed
+
+
+@dataclass(frozen=True)
+class PPOConfig:
+    learning_rate: float = 2.5e-4
+    gamma: float = 0.99
+    gae_lambda: float = 0.95
+    clip_coef: float = 0.2
+    entropy_coef: float = 0.01
+    value_coef: float = 0.5
+    max_grad_norm: float = 0.5
+    epochs: int = 4
+    minibatch_size: int = 32
+    normalize_advantages: bool = True
+    target_kl: float | None = 0.03
+
+    def __post_init__(self) -> None:
+        for name in ("learning_rate", "max_grad_norm"):
+            object.__setattr__(self, name, _real(getattr(self, name), name, minimum=0))
+        for name in ("gamma", "gae_lambda"):
+            object.__setattr__(self, name, _real(getattr(self, name), name, minimum=0, maximum=1, inclusive_minimum=True))
+        object.__setattr__(self, "clip_coef", _real(self.clip_coef, "clip_coef", minimum=0, maximum=1))
+        for name in ("entropy_coef", "value_coef"):
+            object.__setattr__(self, name, _real(getattr(self, name), name, minimum=0, inclusive_minimum=True))
+        for name in ("epochs", "minibatch_size"):
+            object.__setattr__(self, name, _integer(getattr(self, name), name))
+        if not isinstance(self.normalize_advantages, bool):
+            raise ValueError("normalize_advantages must be boolean")
+        if self.target_kl is not None:
+            object.__setattr__(self, "target_kl", _real(self.target_kl, "target_kl", minimum=0))
+
+
+def _cpu_tensor(value: object, name: str) -> Tensor:
+    if not isinstance(value, Tensor) or value.device.type != "cpu":
+        raise TypeError(f"{name} must be a CPU tensor")
+    return value.detach().clone().contiguous()
+
+
+@dataclass(frozen=True)
+class RolloutBatch:
+    """Owned detached CPU tensors, one transition per row.
+
+    ``policy_version`` is a single nonnegative integer, not per-row versions.
+    A rollout can contain several episodes, identified by terminal/truncation
+    flags; rows must not interleave multiple environments. No training-time
+    image normalization occurs in storage: pixels remain uint8.
+    """
+
+    observations: dict[str, Tensor]
+    actions: Tensor
+    rewards: Tensor
+    values: Tensor
+    old_log_probs: Tensor
+    next_values: Tensor
+    terminated: Tensor
+    truncated: Tensor
+    policy_version: int = 0
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "policy_version", _integer(self.policy_version, "policy_version", minimum=0))
+        if not isinstance(self.observations, dict) or set(self.observations) != {"screen", "fuel", "rpm"}:
+            raise ValueError("observations must contain exactly screen, fuel, rpm")
+        owned = {}
+        size = None
+        for name, raw in self.observations.items():
+            tensor = _cpu_tensor(raw, name)
+            if tensor.dtype != torch.uint8 or tensor.ndim != 4 or any(dimension <= 0 for dimension in tensor.shape):
+                raise ValueError(f"{name} must be nonempty uint8 [T,C,H,W]")
+            if size is not None and tensor.shape[0] != size:
+                raise ValueError("observation lengths must match")
+            size = tensor.shape[0]
+            owned[name] = tensor
+        object.__setattr__(self, "observations", owned)
+        for name in ("actions", "rewards", "values", "old_log_probs", "next_values", "terminated", "truncated"):
+            tensor = _cpu_tensor(getattr(self, name), name)
+            if tensor.shape != (size,):
+                raise ValueError(f"{name} must have shape [T]")
+            if name == "actions":
+                if tensor.dtype not in (torch.int8, torch.int16, torch.int32, torch.int64, torch.uint8):
+                    raise TypeError("actions must be an integer tensor")
+                if bool(((tensor < 0) | (tensor >= len(ACTION_NAMES))).any()):
+                    raise ValueError("actions are outside the HCR action space")
+                tensor = tensor.long()
+            elif name in ("terminated", "truncated"):
+                if tensor.dtype != torch.bool:
+                    raise TypeError(f"{name} must be a boolean tensor")
+            else:
+                if not tensor.is_floating_point():
+                    raise TypeError(f"{name} must be floating point")
+                tensor = tensor.float()
+                if not bool(torch.isfinite(tensor).all()):
+                    raise ValueError(f"{name} must contain finite float32 values")
+                if name == "old_log_probs" and bool((tensor > 1e-6).any()):
+                    raise ValueError("old_log_probs cannot be positive")
+            object.__setattr__(self, name, tensor)
+
+    @property
+    def size(self) -> int:
+        return self.actions.numel()
+
+
+def compute_gae(batch: RolloutBatch, config: PPOConfig | None = None) -> tuple[Tensor, Tensor]:
+    """Return unnormalized advantages and lambda-return value targets on CPU.
+
+    A true terminal suppresses bootstrap. A truncation keeps bootstrap but
+    suppresses recursion across the episode boundary. The rollout's last row
+    always bootstraps from its own next_values when it is not truly terminal.
+    """
+    cfg = config if config is not None else PPOConfig()
+    advantages = torch.empty_like(batch.rewards)
+    next_advantage = torch.zeros((), dtype=torch.float32)
+    with torch.no_grad():
+        for index in reversed(range(batch.size)):
+            bootstrap = 0.0 if batch.terminated[index].item() else 1.0
+            continuation = 0.0 if (batch.terminated[index] | batch.truncated[index]).item() else 1.0
+            delta = batch.rewards[index] + cfg.gamma * batch.next_values[index] * bootstrap - batch.values[index]
+            next_advantage = delta + cfg.gamma * cfg.gae_lambda * continuation * next_advantage
+            advantages[index] = next_advantage
+        returns = advantages + batch.values
+    if not bool(torch.isfinite(advantages).all() and torch.isfinite(returns).all()):
+        raise ValueError("GAE overflowed; inspect rewards, values, and rollout length")
+    return advantages, returns
+
+
+def _tree_to_cpu(value: Any) -> Any:
+    if isinstance(value, Tensor):
+        return value.detach().cpu().clone()
+    if isinstance(value, dict):
+        return {key: _tree_to_cpu(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_tree_to_cpu(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_tree_to_cpu(item) for item in value)
+    return value
+
+
+def _validate_finite_tree(value: Any) -> None:
+    if isinstance(value, Tensor) and (value.is_floating_point() or value.is_complex()):
+        if not bool(torch.isfinite(value).all()):
+            raise ValueError("checkpoint contains nonfinite tensors")
+    elif isinstance(value, dict):
+        for child in value.values():
+            _validate_finite_tree(child)
+    elif isinstance(value, (list, tuple)):
+        for child in value:
+            _validate_finite_tree(child)
+    elif isinstance(value, Real) and not math.isfinite(value):
+        raise ValueError("checkpoint contains nonfinite numbers")
+
+
+def _validate_adam_state(state: dict, model: HudImpalaActorCritic, config: PPOConfig) -> None:
+    groups = state.get("param_groups")
+    states = state.get("state")
+    if not isinstance(groups, list) or len(groups) != 1 or not isinstance(states, dict):
+        raise ValueError("checkpoint must contain one Adam parameter group")
+    group = groups[0]
+    parameters = list(model.parameters())
+    if not isinstance(group, dict) or not isinstance(group.get("params"), list) or len(group["params"]) != len(parameters):
+        raise ValueError("checkpoint optimizer parameter group differs from model")
+    if len(set(group["params"])) != len(parameters):
+        raise ValueError("checkpoint optimizer parameter IDs are duplicated")
+    expected = {"lr": config.learning_rate, "eps": 1e-5, "betas": (0.9, 0.999),
+                "weight_decay": 0, "amsgrad": False, "maximize": False}
+    if any(group.get(key) != value for key, value in expected.items()):
+        raise ValueError("checkpoint Adam hyperparameters disagree with learner configuration")
+    if states and set(states) != set(group["params"]):
+        raise ValueError("checkpoint Adam state must cover every parameter")
+    for parameter_id, parameter in zip(group["params"], parameters):
+        if parameter_id not in states:
+            continue  # Adam state is empty before the first optimizer step.
+        values = states[parameter_id]
+        if not isinstance(values, dict) or set(values) != {"step", "exp_avg", "exp_avg_sq"}:
+            raise ValueError("checkpoint Adam state has invalid fields")
+        step = values["step"]
+        if not isinstance(step, Tensor) or step.numel() != 1 or step.item() < 0 or step.item() != int(step.item()):
+            raise ValueError("checkpoint Adam step is invalid")
+        for key in ("exp_avg", "exp_avg_sq"):
+            tensor = values[key]
+            if not isinstance(tensor, Tensor) or tensor.shape != parameter.shape or tensor.dtype != parameter.dtype:
+                raise ValueError("checkpoint Adam moment shape or dtype differs from parameter")
+            if key == "exp_avg_sq" and bool((tensor < 0).any()):
+                raise ValueError("checkpoint Adam second moments must be nonnegative")
+
+
+class PPOTrainer:
+    """Synchronous on-policy learner; collection must stop during update().
+
+    Only CPU and MPS are supported. ``update`` is transactional on exceptions:
+    model, optimizer, shuffle state, and counters are restored. Caller-owned
+    rollouts are not mutated. Keep a separate environment checkpoint/manifest
+    for game state: learner checkpoints do not restore the Android emulator.
+    """
+
+    def __init__(self, model: HudImpalaActorCritic, config: PPOConfig | None = None,
+                 *, device: str = "cpu", seed: int = 7):
+        if not isinstance(model, HudImpalaActorCritic):
+            raise TypeError("model must be HudImpalaActorCritic")
+        if config is not None and not isinstance(config, PPOConfig):
+            raise TypeError("config must be PPOConfig")
+        if device not in {"cpu", "mps"}:
+            raise ValueError("device must be cpu or mps")
+        if device == "mps" and not torch.backends.mps.is_available():
+            raise ValueError("MPS is unavailable")
+        self.config = config if config is not None else PPOConfig()
+        self.device = device
+        self.model = model.to(device).eval()
+        self.optimizer = torch.optim.Adam(self.model.parameters(), lr=self.config.learning_rate, eps=1e-5)
+        self.shuffle_generator = torch.Generator(device="cpu")
+        self.shuffle_generator.manual_seed(_integer(seed, "seed", minimum=0))
+        self.policy_version = 0
+        self.optimizer_steps = 0
+        self.rollouts_processed = 0
+        self.transitions_processed = 0
+
+    def update(self, batch: RolloutBatch) -> dict[str, Any]:
+        if not isinstance(batch, RolloutBatch):
+            raise TypeError("batch must be RolloutBatch")
+        # Revalidate and clone: frozen dataclasses do not make tensor storage
+        # immutable if a caller manually edits a public tensor after creation.
+        owned = RolloutBatch(**{field: getattr(batch, field) for field in batch.__dataclass_fields__})
+        if owned.policy_version != self.policy_version:
+            raise ValueError("rollout policy_version does not match the current frozen policy")
+        for name, shape in self.model.config.observation_shapes.items():
+            if tuple(owned.observations[name].shape[1:]) != shape:
+                raise ValueError(f"rollout {name} shape differs from the model")
+        advantages, returns = compute_gae(owned, self.config)
+        raw_advantages = advantages.clone()
+        if self.config.normalize_advantages and owned.size > 1:
+            advantages = (advantages - advantages.mean()) / advantages.std(unbiased=False).clamp_min(1e-8)
+        initial_model = copy.deepcopy(self.model.state_dict())
+        initial_optimizer = copy.deepcopy(self.optimizer.state_dict())
+        initial_shuffle = self.shuffle_generator.get_state()
+        self.model.train()
+        metrics = []
+        early_stop_kl = None
+        epochs_started = 0
+        try:
+            for epoch in range(self.config.epochs):
+                epochs_started += 1
+                order = torch.randperm(owned.size, generator=self.shuffle_generator)
+                for start in range(0, owned.size, self.config.minibatch_size):
+                    indices = order[start:start + self.config.minibatch_size]
+                    images = {name: tensor[indices].to(self.device) for name, tensor in owned.observations.items()}
+                    actions = owned.actions[indices].to(self.device)
+                    old_log_probs = owned.old_log_probs[indices].to(self.device)
+                    targets = returns[indices].to(self.device)
+                    minibatch_advantages = advantages[indices].to(self.device)
+                    _, log_probs, entropy, values = self.model.get_action_and_value(images, action=actions)
+                    log_ratio = log_probs - old_log_probs
+                    ratio = log_ratio.exp()
+                    approx_kl = ((ratio - 1) - log_ratio).mean()
+                    if not bool(torch.isfinite(ratio).all() and torch.isfinite(approx_kl)):
+                        raise FloatingPointError("nonfinite PPO importance ratio or KL")
+                    if self.config.target_kl is not None and float(approx_kl.detach().item()) > self.config.target_kl:
+                        early_stop_kl = float(approx_kl.detach().item())
+                        break  # Do not apply the offending minibatch's update.
+                    unclipped = -minibatch_advantages * ratio
+                    clipped = -minibatch_advantages * ratio.clamp(1 - self.config.clip_coef, 1 + self.config.clip_coef)
+                    policy_loss = torch.maximum(unclipped, clipped).mean()
+                    value_loss = 0.5 * (values - targets).square().mean()
+                    entropy_mean = entropy.mean()
+                    loss = policy_loss + self.config.value_coef * value_loss - self.config.entropy_coef * entropy_mean
+                    if not bool(torch.isfinite(loss)):
+                        raise FloatingPointError("nonfinite PPO loss")
+                    self.optimizer.zero_grad(set_to_none=True)
+                    loss.backward()
+                    grad_norm = torch.nn.utils.clip_grad_norm_(
+                        self.model.parameters(), self.config.max_grad_norm, error_if_nonfinite=True,
+                    )
+                    self.optimizer.step()
+                    if any(not bool(torch.isfinite(parameter).all()) for parameter in self.model.parameters()):
+                        raise FloatingPointError("optimizer produced nonfinite policy weights")
+                    metrics.append({
+                        "samples": len(indices), "loss": float(loss.detach().item()),
+                        "policy_loss": float(policy_loss.detach().item()), "value_loss": float(value_loss.detach().item()),
+                        "entropy": float(entropy_mean.detach().item()), "approx_kl": float(approx_kl.detach().item()),
+                        "clip_fraction": float(((ratio - 1).abs() > self.config.clip_coef).float().mean().detach().item()),
+                        "grad_norm_before_clip": float(grad_norm.detach().item()),
+                    })
+                if early_stop_kl is not None:
+                    break
+        except BaseException:
+            self.model.load_state_dict(initial_model, strict=True)
+            self.optimizer.load_state_dict(initial_optimizer)
+            self.shuffle_generator.set_state(initial_shuffle)
+            self.optimizer.zero_grad(set_to_none=True)
+            raise
+        finally:
+            self.model.eval()
+        steps = len(metrics)
+        self.optimizer_steps += steps
+        self.rollouts_processed += 1
+        self.transitions_processed += owned.size
+        if steps:
+            self.policy_version += 1
+        total_samples = sum(item["samples"] for item in metrics)
+        averages = {name: (sum(item[name] * item["samples"] for item in metrics) / total_samples if total_samples else None)
+                    for name in ("loss", "policy_loss", "value_loss", "entropy", "approx_kl", "clip_fraction", "grad_norm_before_clip")}
+        returns_variance = float(returns.var(unbiased=False).item())
+        explained_variance = (1 - float((returns - owned.values).var(unbiased=False).item()) / returns_variance
+                              if returns_variance > 0 else None)
+        return {
+            **averages, "rollout_steps": owned.size, "optimizer_steps": steps,
+            "total_optimizer_steps": self.optimizer_steps, "epochs_started": epochs_started,
+            "early_stop_kl": early_stop_kl, "updated": steps > 0,
+            "policy_version": self.policy_version, "advantage_mean_before_normalization": float(raw_advantages.mean().item()),
+            "explained_variance_before_update": explained_variance,
+        }
+
+    def save_checkpoint(self, path: str | Path) -> Path:
+        """Save learner state, CPU RNG, MPS RNG when used, and shuffle RNG.
+
+        The file contains tensors and primitive containers, not executable model
+        instances. It is an optimizer-boundary checkpoint: no partial rollout,
+        environment state, frame calibration, or external RNG state is included.
+        Cross-backend loading is supported but exact replay is not promised.
+        """
+        destination = Path(path).expanduser()
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "format_version": 1, "checkpoint_type": "hud_ppo_learner", "model_type": HUD_MODEL_TYPE,
+            "model_config": asdict(self.model.config), "ppo_config": asdict(self.config),
+            "action_names": list(ACTION_NAMES), "source_device": self.device,
+            "model_state": _tree_to_cpu(self.model.state_dict()),
+            "optimizer_state": _tree_to_cpu(self.optimizer.state_dict()),
+            "policy_version": self.policy_version, "optimizer_steps": self.optimizer_steps,
+            "rollouts_processed": self.rollouts_processed, "transitions_processed": self.transitions_processed,
+            "shuffle_rng_state": self.shuffle_generator.get_state(),
+            "torch_cpu_rng_state": torch.get_rng_state(),
+            "torch_mps_rng_state": torch.mps.get_rng_state().cpu() if self.device == "mps" else None,
+        }
+        _validate_finite_tree(payload)
+        # A failed write must not destroy the previous complete checkpoint.
+        import os
+        import tempfile
+        descriptor, temporary = tempfile.mkstemp(prefix=destination.name + ".", suffix=".tmp", dir=destination.parent)
+        os.close(descriptor)
+        try:
+            torch.save(payload, temporary)
+            os.replace(temporary, destination)
+        finally:
+            Path(temporary).unlink(missing_ok=True)
+        return destination
+
+    @classmethod
+    def load_checkpoint(cls, path: str | Path, *, device: str = "cpu", restore_rng: bool = True) -> PPOTrainer:
+        payload = torch.load(Path(path).expanduser(), map_location="cpu", weights_only=True)
+        if not isinstance(payload, dict) or payload.get("format_version") != 1 or payload.get("checkpoint_type") != "hud_ppo_learner" or payload.get("model_type") != HUD_MODEL_TYPE:
+            raise ValueError("unsupported PPO learner checkpoint")
+        if payload.get("action_names") != list(ACTION_NAMES):
+            raise ValueError("checkpoint action ordering differs from HCR")
+        if not isinstance(payload.get("model_config"), dict) or not isinstance(payload.get("ppo_config"), dict):
+            raise ValueError("checkpoint configurations must be dictionaries")
+        _validate_finite_tree(payload)
+        counters = {name: _integer(payload.get(name), name, minimum=0)
+                    for name in ("policy_version", "optimizer_steps", "rollouts_processed", "transitions_processed")}
+        if not isinstance(payload.get("model_state"), dict) or not isinstance(payload.get("optimizer_state"), dict):
+            raise ValueError("checkpoint model and optimizer states are required")
+        for key in ("shuffle_rng_state", "torch_cpu_rng_state"):
+            state = payload.get(key)
+            if not isinstance(state, Tensor) or state.dtype != torch.uint8 or state.ndim != 1:
+                raise ValueError(f"invalid {key}")
+        original_cpu_rng = torch.get_rng_state()
+        try:
+            model = HudImpalaActorCritic(HudPolicyConfig(**payload["model_config"]))
+            model.load_state_dict(payload["model_state"], strict=True)
+            trainer = cls(model, PPOConfig(**payload["ppo_config"]), device=device)
+            _validate_adam_state(payload["optimizer_state"], model, trainer.config)
+            trainer.optimizer.load_state_dict(payload["optimizer_state"])
+            trainer.shuffle_generator.set_state(payload["shuffle_rng_state"])
+            for name, value in counters.items():
+                setattr(trainer, name, value)
+            if restore_rng:
+                torch.set_rng_state(payload["torch_cpu_rng_state"])
+                if device == "mps" and payload.get("torch_mps_rng_state") is not None:
+                    torch.mps.set_rng_state(payload["torch_mps_rng_state"])
+            else:
+                torch.set_rng_state(original_cpu_rng)
+        except BaseException:
+            torch.set_rng_state(original_cpu_rng)
+            raise
+        return trainer
+
+
+__all__ = ["PPOConfig", "PPOTrainer", "RolloutBatch", "compute_gae"]

@@ -220,6 +220,16 @@ text, such as `"34m"`; `add_state_sample` accepts tight, stable UI regions for
 screen states. Both expect RGB images at the calibration's exact resolution.
 The generated 1200×540 calibration uses explicitly resized 2400×1080 references.
 
+Inspect native-stream examples as well: rasterization variants can exceed the
+glyph error limit even when a digit is clearly readable. Add only directly
+reviewed labels and compare archived readings before installing a new bank.
+Keep the confidence thresholds unchanged unless separate evidence justifies
+changing them. Gameplay anchors must exclude moving scenery: large coins can
+pass behind the pause icon. A verified local alternative uses opaque pause-bar
+regions `(1101,26,1114,55)` and `(1118,26,1131,55)` together with the fuel-icon
+region `(118,5,153,40)`, at 1200×540. It retains bar-edge contrast and requires
+all three patches; the existing overlay precedence still applies.
+
 The glyph reader uses connected white character interiors and labelled shape
 templates. It avoids launching OCR for every frame and rejects ambiguous matches.
 Template scores are similarity measures, not probabilities of correctness.
@@ -239,7 +249,12 @@ returns to the menu. The reset logic dismisses that popup rather than selecting
 the optional video-reward button. Promotion handling selects the observed
 `START REGULAR` control. A `SECOND CHANCE` revive prompt uses its separately
 calibrated close button before the normal terminal continuation; it does not
-select a revive advertisement. Hold stage, vehicle, upgrades, game version, and display
+select a revive advertisement. At episode end, `halt()` releases the pedals and
+clicks this close button once, then waits for a fresh recognized stopped screen
+before allowing the optimizer to run. Repeated revive frames do not confirm
+dismissal, and an unknown screen is never tapped. Reset retains the same close
+handling for a prompt already present when the environment starts.
+Hold stage, vehicle, upgrades, game version, and display
 layout fixed for the experiment.
 
 Use the game's offline play mode for unattended training. In this device

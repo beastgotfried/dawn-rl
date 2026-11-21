@@ -33,6 +33,19 @@ from .hcr import HCRAction
 from .stream_frames import ClockSample, SameHostClockMapper
 
 
+TRANSPORT_FAILURE_CODES = frozenset({
+    "bridge_heartbeat_lost", "release_guard_failed", "independent_release_unconfirmed",
+    "frame_stream_ended", "frame_stream_failed", "release_guard_heartbeat_lost",
+    "bridge_failed", "bridge_release_unconfirmed", "worker_stopped", "unknown_transport_failure",
+})
+
+
+def _safe_failure_code(value: str | None) -> str | None:
+    if value is None or value == "":
+        return None
+    return value if value in TRANSPORT_FAILURE_CODES else "unknown_transport_failure"
+
+
 @dataclass(frozen=True)
 class EmulatorStreamConfig:
     endpoint: str
@@ -571,9 +584,23 @@ class EmulatorStreamTransport:
         if self._closed:
             raise RuntimeError("continuous transport is closed")
         if self._errors.value:
-            self._error = self._errors.value.decode("ascii", errors="replace")
+            self._error = _safe_failure_code(self._errors.value.decode("ascii", errors="replace"))
         if self._error is not None or self._stop.is_set() or not self._bridge.is_alive() or not self._guardian.is_alive():
-            raise RuntimeError("continuous transport failed: " + (self._error or "worker_stopped"))
+            raise RuntimeError("continuous transport failed: " + (_safe_failure_code(self._error) or "worker_stopped"))
+
+    def diagnostics(self) -> dict:
+        """Read safe lifecycle evidence even after failure/close; never make RPCs.
+
+        Closed/stopped flags describe host lifecycle, not confirmed pedal
+        release. Unknown internal text is reduced to a fixed failure code.
+        """
+        bridge_alive, guardian_alive = self._bridge.is_alive(), self._guardian.is_alive()
+        stopped = self._stop.is_set()
+        code = _safe_failure_code(self._errors.value.decode("ascii", errors="replace") or self._error)
+        if code is None and not self._closed and (stopped or not bridge_alive or not guardian_alive):
+            code = "worker_stopped"
+        return {"failure_code": code, "closed": self._closed, "stop_requested": stopped,
+                "bridge_alive": bridge_alive, "guardian_alive": guardian_alive}
 
     def read_latest(self, timeout_seconds: float) -> RawFrame | None:
         if isinstance(timeout_seconds, bool) or not math.isfinite(timeout_seconds) or timeout_seconds < 0:

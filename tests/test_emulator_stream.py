@@ -1,6 +1,7 @@
 """Transport tests use a local protocol fake, never an Android device."""
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from types import SimpleNamespace
 import threading
 import time
 
@@ -47,6 +48,42 @@ def test_endpoint_must_be_explicit_loopback(endpoint):
 
 def test_credentials_not_exposed_in_config_repr():
     assert "secret" not in repr(replace(config(), authorization="Bearer secret", tls_root_certificates=b"secret"))
+
+
+@pytest.mark.parametrize("code,expected", [
+    (b"frame_stream_failed", "frame_stream_failed"),
+    (b"bridge_release_unconfirmed", "bridge_release_unconfirmed"),
+    (b"private-session-token", "unknown_transport_failure"),
+    (b"\xffprivate-session-token", "unknown_transport_failure"),
+])
+def test_failure_diagnostics_are_safe_without_live_workers_or_device_calls(code, expected):
+    transport = EmulatorStreamTransport.__new__(EmulatorStreamTransport)
+    transport._closed = False
+    transport._error = None
+    transport._errors = SimpleNamespace(value=code)
+    transport._stop = SimpleNamespace(is_set=lambda: True)
+    transport._bridge = SimpleNamespace(is_alive=lambda: False)
+    transport._guardian = SimpleNamespace(is_alive=lambda: True)
+    diagnostics = transport.diagnostics()
+    assert diagnostics == {"failure_code": expected, "closed": False, "stop_requested": True,
+                           "bridge_alive": False, "guardian_alive": True}
+    with pytest.raises(RuntimeError, match=expected) as failed:
+        transport._check()
+    assert "private-session-token" not in str(failed.value)
+    transport._closed = True
+    assert transport.diagnostics()["failure_code"] == expected
+    assert transport.diagnostics()["closed"] is True
+
+
+def test_clean_close_is_not_misreported_as_worker_failure():
+    transport = EmulatorStreamTransport.__new__(EmulatorStreamTransport)
+    transport._closed, transport._error = True, None
+    transport._errors = SimpleNamespace(value=b"")
+    transport._stop = SimpleNamespace(is_set=lambda: True)
+    transport._bridge = transport._guardian = SimpleNamespace(is_alive=lambda: False)
+    assert transport.diagnostics()["failure_code"] is None
+    transport._closed = False
+    assert transport.diagnostics()["failure_code"] == "worker_stopped"
 
 
 def test_decoder_uses_source_clock_and_explicit_row_order():

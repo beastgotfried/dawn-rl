@@ -38,6 +38,9 @@ class BoundDeviceMenus:
     def stats(self):
         return self.transport.stats()
 
+    def diagnostics(self):
+        return self.transport.diagnostics()
+
     def close(self):
         return self.transport.close()
 

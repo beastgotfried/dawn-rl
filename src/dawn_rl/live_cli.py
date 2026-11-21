@@ -22,7 +22,7 @@ from pathlib import Path
 import signal
 import threading
 
-from .emulator_stream import EmulatorStreamConfig
+from .emulator_stream import EmulatorStreamConfig, TRANSPORT_FAILURE_CODES
 from .hud_observations import HudCalibration
 from .live_env import LiveEnvConfig, RaceControls
 from .race_vision import RaceCalibration
@@ -118,6 +118,26 @@ def validate_measurements(metrics: dict, *, min_transitions: int = 100,
     if metrics.get("transitions", 0) < min_transitions:
         failures.append(f"validation needs at least {min_transitions} consecutive valid race transitions")
     return failures
+
+
+def _transport_diagnostics(transport) -> dict | None:
+    """Retain allowlisted evidence, never arbitrary backend output or errors."""
+    diagnostic = getattr(transport, "diagnostics", None)
+    if not callable(diagnostic):
+        return None
+    try:
+        raw = diagnostic()
+    except Exception:
+        return {"diagnostics_unavailable": True}
+    if not isinstance(raw, dict):
+        return {"diagnostics_unavailable": True}
+    code = raw.get("failure_code")
+    result = {"failure_code": code if code is None or (
+        isinstance(code, str) and code in TRANSPORT_FAILURE_CODES) else "unknown_transport_failure"}
+    for name in ("closed", "stop_requested", "bridge_alive", "guardian_alive"):
+        if type(raw.get(name)) is bool:
+            result[name] = raw[name]
+    return result
 
 
 def parser():
@@ -246,6 +266,9 @@ def main(argv=None) -> int:
         # transport credentials. Keep unknown third-party messages private.
         if isinstance(exc, (LiveEnvironmentError, CollectionError, RewardUnavailable)):
             failure["diagnostic"] = str(exc)
+        diagnostics = _transport_diagnostics(transport)
+        if diagnostics is not None:
+            failure["transport_diagnostics"] = diagnostics
         if env is not None and callable(getattr(env, "metrics", None)):
             try:
                 failure["measurements"] = env.metrics()
@@ -261,6 +284,10 @@ def main(argv=None) -> int:
             failure = {**(failure or {}), "status": "failed", "cleanup_error_type": type(exc).__name__,
                        "environment_closed": False, "message": "Environment cleanup could not be confirmed."}
         finally:
+            if failure is not None:
+                diagnostics = _transport_diagnostics(transport)
+                if diagnostics is not None:
+                    failure["cleanup_transport_diagnostics"] = diagnostics
             for name, handler in old_handlers.items():
                 signal.signal(name, handler)
     if failure is not None:

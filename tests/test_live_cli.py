@@ -135,7 +135,8 @@ def test_check_reports_missing_protobuf_namespace_without_import_crash(tmp_path,
     assert "install the rl and streaming extras" in report["blockers"]
 
 
-def fake_cli_launch(tmp_path, monkeypatch, *, fail_start=False, fail_close=False, fresh_head=False):
+def fake_cli_launch(tmp_path, monkeypatch, *, fail_start=False, fail_close=False, fresh_head=False,
+                    transport_diagnostics=None):
     """Only test CLI lifecycle/reporting; absolutely no real backend is opened."""
     import torch
     from dawn_rl import emulator_stream, live_cli, live_env, live_training, ppo, race_vision
@@ -182,6 +183,11 @@ def fake_cli_launch(tmp_path, monkeypatch, *, fail_start=False, fail_close=False
 
         def close(self):
             return None
+
+        def diagnostics(self):
+            if isinstance(transport_diagnostics, Exception):
+                raise transport_diagnostics
+            return transport_diagnostics or {"failure_code": None, "bridge_alive": True}
 
     monkeypatch.setattr(emulator_stream, "EmulatorStreamTransport", FakeTransport)
     monkeypatch.setattr(race_vision.RaceCalibration, "load", lambda _: object())
@@ -310,3 +316,46 @@ def test_live_failure_reports_safe_project_diagnostics(tmp_path, monkeypatch, ca
     assert report["measurements"]["observed_source_hz"] == 30
     assert "private-session-token" not in capsys.readouterr().out
     assert "private-session-token" not in json.dumps(report)
+
+
+@pytest.mark.parametrize("known_code", [True, False])
+def test_cli_preserves_safe_transport_evidence_through_cleanup_failure(tmp_path, monkeypatch, capsys, known_code):
+    from dawn_rl import live_training
+    args, directory, handlers, original = fake_cli_launch(
+        tmp_path, monkeypatch, fail_close=True,
+        transport_diagnostics={
+            "failure_code": "frame_stream_failed" if known_code else "private-session-token",
+            "closed": False, "bridge_alive": False, "guardian_alive": True,
+            "stop_requested": "private-session-token", "authorization": "private-session-token",
+        })
+
+    def fail(*a, **kw):
+        raise RuntimeError("private-session-token")
+
+    monkeypatch.setattr(live_training, "collect_rollout", fail)
+    assert main(args) == 1
+    report = json.loads((directory / "launch-error.json").read_text())
+    expected = {"failure_code": "frame_stream_failed" if known_code else "unknown_transport_failure",
+                "closed": False, "bridge_alive": False, "guardian_alive": True}
+    assert report["transport_diagnostics"] == report["cleanup_transport_diagnostics"] == expected
+    assert report["error_type"] == report["cleanup_error_type"] == "RuntimeError"
+    assert report["environment_closed"] is False
+    assert "diagnostic" not in report
+    assert "private-session-token" not in json.dumps(report)
+    assert "private-session-token" not in capsys.readouterr().out
+    assert handlers == original
+
+
+def test_diagnostics_failure_does_not_mask_original_error_or_leak_details(tmp_path, monkeypatch, capsys):
+    from dawn_rl import live_training
+    args, directory, _, _ = fake_cli_launch(
+        tmp_path, monkeypatch, transport_diagnostics=RuntimeError("private-session-token"))
+    monkeypatch.setattr(live_training, "collect_rollout",
+                        lambda *a, **kw: (_ for _ in ()).throw(ConnectionError("private-session-token")))
+    assert main(args) == 1
+    report = json.loads((directory / "launch-error.json").read_text())
+    assert report["error_type"] == "ConnectionError"
+    assert report["transport_diagnostics"] == {"diagnostics_unavailable": True}
+    assert report["cleanup_transport_diagnostics"] == {"diagnostics_unavailable": True}
+    assert "private-session-token" not in json.dumps(report)
+    assert "private-session-token" not in capsys.readouterr().out

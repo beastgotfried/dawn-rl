@@ -25,6 +25,10 @@ class Transport:
         self.calls.append(("stats",))
         return {"frames": 3}
 
+    def diagnostics(self):
+        self.calls.append(("diagnostics",))
+        return {"failure_code": "frame_stream_failed"}
+
     def close(self):
         self.calls.append(("close",))
 
@@ -44,11 +48,12 @@ def test_stream_and_held_actions_are_forwarded_without_cli(executable, monkeypat
     assert menus.read_latest(.05) == "frame"
     assert menus.apply(1, expires_at=100.1, source_sequence_id=7) == {"accepted": True}
     assert menus.stats() == {"frames": 3}
+    assert menus.diagnostics() == {"failure_code": "frame_stream_failed"}
     menus.release()
     menus.close()
     assert transport.calls == [
         ("read_latest", .05), ("apply", 1, {"expires_at": 100.1, "source_sequence_id": 7}),
-        ("stats",), ("release",), ("close",),
+        ("stats",), ("diagnostics",), ("release",), ("close",),
     ]
 
 

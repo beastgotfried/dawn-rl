@@ -1,0 +1,561 @@
+"""Bounded on-policy collection and PPO supervision for a live racing env.
+
+This module never manufactures images/rewards or opens a device connection.
+``RaceEnvironment`` must implement the continuous-frame/held-control loop and
+fail on rejected, expired, stale or ambiguous transitions. A successful
+``halt`` means controls are released AND gameplay is paused/terminal; it is
+not merely a request to stop. No optimizer or telemetry work happens before
+that acknowledgement. Test environments exercise this contract but do not
+establish real-game readiness.
+"""
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
+import json
+import math
+from numbers import Integral, Real
+import os
+from pathlib import Path
+import tempfile
+import threading
+import time
+from typing import Any, Callable, Protocol
+
+import numpy as np
+import torch
+
+from .hcr import HCRAction
+from .live_env import TerminalBeforeDispatch
+from .ppo import PPOTrainer, RolloutBatch
+
+
+class RaceEnvironment(Protocol):
+    def reset(self) -> tuple[dict[str, np.ndarray], dict]: ...
+    def step(self, action: HCRAction) -> tuple[dict[str, np.ndarray], float, bool, bool, dict]: ...
+    def halt(self) -> None: ...
+    def close(self) -> None: ...
+
+
+class CollectionError(RuntimeError):
+    """A pending rollout is unusable and must never reach the optimizer."""
+
+
+class CollectionCancelled(CollectionError):
+    """Cancellation before completion discards the pending rollout."""
+
+
+def _integer(value: object, name: str, maximum: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, Integral) or not 1 <= value <= maximum:
+        raise ValueError(f"{name} must be an integer in [1, {maximum}]")
+    return int(value)
+
+
+def _finite(value: object, name: str, *, positive: bool = False) -> float:
+    if isinstance(value, bool) or not isinstance(value, Real) or not math.isfinite(value):
+        raise ValueError(f"{name} must be a finite number")
+    if positive and value <= 0:
+        raise ValueError(f"{name} must be positive")
+    return float(value)
+
+
+@dataclass(frozen=True)
+class CollectorConfig:
+    max_steps: int = 512
+    max_episode_seconds: float = 120.0
+
+    def __post_init__(self):
+        # At default resolution each transition uses about 150 KB of uint8
+        # storage. Bound this before constructing an accidentally huge rollout.
+        object.__setattr__(self, "max_steps", _integer(self.max_steps, "max_steps", 16384))
+        object.__setattr__(self, "max_episode_seconds", _finite(
+            self.max_episode_seconds, "max_episode_seconds", positive=True))
+
+
+@dataclass(frozen=True)
+class TrainingLimits:
+    max_updates: int = 10
+    max_transitions: int = 5120
+    max_seconds: float = 600.0
+
+    def __post_init__(self):
+        object.__setattr__(self, "max_updates", _integer(self.max_updates, "max_updates", 1_000_000))
+        object.__setattr__(self, "max_transitions", _integer(self.max_transitions, "max_transitions", 100_000_000))
+        object.__setattr__(self, "max_seconds", _finite(self.max_seconds, "max_seconds", positive=True))
+
+
+@dataclass(frozen=True)
+class CollectedRollout:
+    batch: RolloutBatch
+    metrics: dict[str, Any]
+    transitions: tuple[dict[str, Any], ...] = ()
+
+
+def _images(observation: object, trainer: PPOTrainer) -> dict[str, torch.Tensor]:
+    if not isinstance(observation, dict) or set(observation) != set(trainer.model.config.observation_shapes):
+        raise CollectionError("environment observation must contain exactly screen, fuel and rpm")
+    result = {}
+    for name, shape in trainer.model.config.observation_shapes.items():
+        value = observation[name]
+        if not isinstance(value, np.ndarray) or value.dtype != np.uint8 or value.shape != shape:
+            raise CollectionError(f"environment {name} must be RGB-history uint8 with model shape {shape}")
+        result[name] = torch.from_numpy(np.array(value, copy=True, order="C"))
+    return result
+
+
+def _policy_stamp(trainer: PPOTrainer) -> tuple:
+    # Tensor versions detect ordinary in-place optimizer/model mutation during
+    # collection, in addition to the explicit learner-version contract.
+    return (trainer.policy_version, trainer.optimizer_steps,
+            tuple((id(value), value._version) for value in trainer.model.parameters()),
+            tuple((id(value), value._version) for value in trainer.model.buffers()))
+
+
+def _sample(trainer: PPOTrainer, images: dict[str, torch.Tensor]):
+    with torch.inference_mode():
+        action, log_prob, entropy, value = trainer.model.get_action_and_value(
+            {name: tensor.unsqueeze(0).to(trainer.device) for name, tensor in images.items()},
+            deterministic=False,
+        )
+        for name, tensor in (("log probability", log_prob), ("entropy", entropy), ("value", value)):
+            if tensor.shape != (1,) or not bool(torch.isfinite(tensor).all()):
+                raise CollectionError(f"policy returned invalid {name}")
+        if action.shape != (1,) or action.dtype not in (torch.int32, torch.int64):
+            raise CollectionError("policy returned invalid action")
+        if float(log_prob.item()) > 1e-6:
+            raise CollectionError("policy log probability cannot be positive")
+        try:
+            selected = HCRAction(int(action.item()))
+        except ValueError as exc:
+            raise CollectionError("policy action is outside the HCR action space") from exc
+        return selected, float(log_prob.item()), float(value.item()), float(entropy.item())
+
+
+def _value(trainer: PPOTrainer, images: dict[str, torch.Tensor]) -> float:
+    with torch.inference_mode():
+        _, value = trainer.model({name: tensor.unsqueeze(0).to(trainer.device) for name, tensor in images.items()})
+    if value.shape != (1,) or not bool(torch.isfinite(value).all()):
+        raise CollectionError("policy returned invalid bootstrap value")
+    return float(value.item())
+
+
+def _audit_observation(audit: dict, prefix: str, metadata: dict) -> None:
+    if metadata.get("observation_captured_at") is not None:
+        audit[prefix + "_observation_captured_at"] = _finite(
+            metadata["observation_captured_at"], "observation_captured_at")
+    for name in ("source_sequence_id", "observation_generation", "history_invalidations", "history_valid_frames"):
+        if metadata.get(name) is not None:
+            raw = metadata[name]
+            if isinstance(raw, bool) or not isinstance(raw, Integral) or raw < 0:
+                raise CollectionError(f"invalid {name} provenance")
+            audit[prefix + "_" + name] = int(raw)
+
+
+def _extend_terminal(row: dict, previous_info: dict, extension: TerminalBeforeDispatch) -> dict:
+    """Finish the previous held action without inventing another execution."""
+    info = extension.info
+    if (not isinstance(info, dict) or info.get("game_state") != "terminal"
+            or row["terminated"] or row["truncated"]):
+        raise CollectionError("late terminal does not extend an active gameplay transition")
+    try:
+        reward = _finite(extension.reward, "terminal extension reward")
+        total = _finite(row["rewards"] + reward, "combined terminal reward")
+        deferred_seconds = _finite(info.get("reward_deferred_seconds", 0.0), "reward_deferred_seconds")
+        if info.get("reward_deferred", False) is not False or deferred_seconds != 0:
+            raise CollectionError("late terminal cannot defer its reward")
+        audit = dict(row["audit"])
+        _audit_observation(audit, "outcome", info)
+        for name in ("observation_generation", "history_invalidations", "history_valid_frames"):
+            if previous_info.get(name) is not None and info.get(name) is None:
+                raise CollectionError("late terminal is missing outcome provenance")
+        for name in ("observation_captured_at", "source_sequence_id"):
+            if previous_info.get(name) is not None:
+                if info.get(name) is None or info[name] <= previous_info[name]:
+                    raise CollectionError("late terminal outcome must follow the preceding outcome")
+        for name in ("history_invalidations", "episode_id"):
+            if previous_info.get(name) is not None and info.get(name) != previous_info[name]:
+                raise CollectionError("late terminal crossed an invalid history or episode boundary")
+        for name in ("distance_m", "raw_distance_m", "distance_confidence"):
+            audit[name] = None if info.get(name) is None else _finite(info[name], name)
+    except (ValueError, TypeError) as exc:
+        raise CollectionError("late terminal has invalid reward or outcome provenance") from exc
+    audit.update(reward=total, next_value=0.0, terminated=True, truncated=False,
+                 pre_terminal_reward_deferred=row["audit"]["reward_deferred"],
+                 pre_terminal_reward_deferred_seconds=row["audit"]["reward_deferred_seconds"],
+                 reward_deferred=False, reward_deferred_seconds=0.0,
+                 late_terminal=True, terminal_extension_reward=reward)
+    row.update(rewards=total, next_values=0.0, terminated=True, truncated=False, audit=audit)
+    return info
+
+
+def collect_rollout(
+    trainer: PPOTrainer, env: RaceEnvironment, config: CollectorConfig | None = None,
+    *, deadline: float | None = None, stop_event: threading.Event | None = None,
+    clock: Callable[[], float] = time.monotonic,
+) -> CollectedRollout:
+    """Collect one episode/cutoff from one unchanged categorical policy.
+
+    Every return is preceded by a successful ``env.halt()``. An exception,
+    cancellation, failed acknowledgement, or policy mutation discards the
+    ENTIRE pending rollout. ``max_steps`` and time cutoffs are true collection
+    truncations with a final pre-reset bootstrap. True terminals bootstrap zero.
+    Wall-time bounds are checked between env calls; env calls must themselves
+    have finite timeouts and independent pedal expiry.
+    """
+    if not isinstance(trainer, PPOTrainer):
+        raise TypeError("trainer must be PPOTrainer")
+    cfg = config if config is not None else CollectorConfig()
+    if not isinstance(cfg, CollectorConfig):
+        raise TypeError("config must be CollectorConfig")
+    if deadline is not None:
+        deadline = _finite(deadline, "deadline")
+    trainer.model.eval()
+    stamp = _policy_stamp(trainer)
+    rows: list[dict] = []
+    started = clock()
+    final_info: dict = {}
+    cutoff_reason = None
+    inference_times: list[float] = []
+    ended = started
+    halt_started = started
+
+    def check_policy():
+        if _policy_stamp(trainer) != stamp or trainer.model.training:
+            raise CollectionError("policy changed during the on-policy rollout")
+
+    def check_cancel():
+        if stop_event is not None and stop_event.is_set():
+            raise CollectionCancelled("collection cancelled; pending rollout discarded")
+
+    def check_observation(info: dict):
+        if "observation_captured_at" not in info:
+            return  # Non-device test adapters may omit provenance metadata.
+        try:
+            captured = _finite(info["observation_captured_at"], "observation_captured_at")
+            maximum = _finite(info.get("max_frame_age_seconds", 0.05), "max_frame_age_seconds", positive=True)
+        except ValueError as exc:
+            raise CollectionError("invalid observation timing metadata") from exc
+        age = clock() - captured
+        if age < 0 or age > maximum:
+            raise CollectionError("observation is stale or from an incompatible clock before inference")
+        if info.get("history_valid_frames") != 4:
+            raise CollectionError("live observation requires four genuine history frames")
+
+    def sample(images, info):
+        check_observation(info)
+        before = clock()
+        result = _sample(trainer, images)
+        inference_times.append((clock() - before) * 1000)
+        return result
+
+    try:
+        check_cancel()
+        if deadline is not None and clock() >= deadline:
+            raise CollectionCancelled("run deadline reached before reset")
+        observation, reset_info = env.reset()
+        if not isinstance(reset_info, dict):
+            raise CollectionError("reset info must be a dictionary")
+        check_cancel()
+        check_policy()
+        episode_started = clock()
+        episode_deadline = episode_started + cfg.max_episode_seconds
+        if deadline is not None:
+            episode_deadline = min(episode_deadline, deadline)
+        if clock() >= episode_deadline:
+            raise CollectionCancelled("run deadline reached during reset")
+        current = _images(observation, trainer)
+        current_info = reset_info
+        selected = sample(current, reset_info)
+        for index in range(cfg.max_steps):
+            check_cancel()
+            check_policy()
+            if clock() >= episode_deadline:
+                if not rows:
+                    raise CollectionCancelled("run deadline reached before first dispatch")
+                rows[-1]["truncated"] = True
+                cutoff_reason = "time_limit"
+                break
+            action, log_prob, value, entropy = selected
+            try:
+                next_observation, reward, terminated, truncated, info = env.step(action)
+            except TerminalBeforeDispatch as extension:
+                check_cancel()
+                check_policy()
+                if not rows:
+                    raise CollectionError("late terminal has no previously executed action") from extension
+                final_info = _extend_terminal(rows[-1], current_info, extension)
+                cutoff_reason = "terminal"
+                break
+            check_cancel()
+            check_policy()
+            if not isinstance(info, dict):
+                raise CollectionError("step info must be a dictionary")
+            executed = info.get("executed_action")
+            if (info.get("action_accepted") is not True or isinstance(executed, bool)
+                    or not isinstance(executed, Integral) or int(executed) != int(action)):
+                raise CollectionError("sampled action lacks a matching accepted control receipt")
+            if ("source_sequence_id" in current_info and "action_source_sequence_id" in info
+                    and current_info["source_sequence_id"] != info["action_source_sequence_id"]):
+                raise CollectionError("accepted action was tied to a different source observation")
+            if type(terminated) is not bool or type(truncated) is not bool:
+                raise CollectionError("terminal and truncation flags must be booleans")
+            try:
+                checked_reward = _finite(reward, "reward")
+            except ValueError as exc:
+                raise CollectionError("environment returned a nonfinite or invalid reward") from exc
+            following = _images(next_observation, trainer)
+            last = index + 1 == cfg.max_steps
+            timed_out = clock() >= episode_deadline
+            if not terminated and not truncated and (last or timed_out):
+                truncated = True
+                cutoff_reason = "time_limit" if timed_out else "rollout_limit"
+            elif terminated:
+                cutoff_reason = "terminal"
+            elif truncated:
+                cutoff_reason = "environment_truncation"
+            if terminated:
+                next_value = 0.0
+            elif truncated:
+                check_observation(info)
+                next_value = _value(trainer, following)
+            else:
+                # This one forward pass supplies both the bootstrap for this
+                # transition and the categorical sample for the next tick.
+                selected = sample(following, info)
+                next_value = selected[2]
+            check_policy()
+            audit = {"index": index, "action": int(action), "old_log_probability": log_prob,
+                     "value": value, "reward": checked_reward, "next_value": next_value,
+                     "terminated": terminated, "truncated": truncated,
+                     "policy_version": stamp[0], "action_accepted": True}
+            for prefix, metadata in (("decision", current_info), ("outcome", info)):
+                _audit_observation(audit, prefix, metadata)
+            for name in ("scheduled_at", "effective_input_at", "source_age_at_schedule_ms",
+                         "action_interval_ms", "action_lease_expires_at", "distance_m",
+                         "raw_distance_m", "distance_confidence"):
+                audit[name] = None if info.get(name) is None else _finite(info[name], name)
+            expirations = info.get("lease_expirations")
+            if expirations is not None and (type(expirations) is not int or expirations < 0):
+                raise CollectionError("invalid lease-expiration provenance")
+            audit["lease_expirations"] = expirations
+            deferred = info.get("reward_deferred", False)
+            if type(deferred) is not bool:
+                raise CollectionError("reward_deferred must be an explicit boolean")
+            deferred_seconds = _finite(info.get("reward_deferred_seconds", 0.0), "reward_deferred_seconds")
+            if (deferred_seconds < 0 or (not deferred and deferred_seconds != 0)
+                    or (deferred and (deferred_seconds == 0 or info.get("distance_m") is not None
+                                      or checked_reward != 0 or terminated))):
+                raise CollectionError("deferred progress reward has inconsistent measurement provenance")
+            audit.update(reward_deferred=deferred, reward_deferred_seconds=deferred_seconds)
+            rows.append({"observations": current, "actions": int(action), "rewards": checked_reward,
+                         "values": value, "old_log_probs": log_prob, "next_values": next_value,
+                         "terminated": terminated, "truncated": truncated, "entropy": entropy,
+                         "audit": audit})
+            current, current_info, final_info = following, info, info
+            if terminated or truncated:
+                break
+        check_cancel()
+        check_policy()
+        ended = clock()
+    finally:
+        # Failure here intentionally prevents any collected data being returned.
+        # PPO must not start if physical pause/release could not be established.
+        halt_started = clock()
+        env.halt()
+        halt_seconds = max(0.0, clock() - halt_started)
+
+    check_policy()
+    batch = RolloutBatch(
+        observations={name: torch.stack([row["observations"][name] for row in rows])
+                      for name in trainer.model.config.observation_shapes},
+        **{name: torch.tensor([row[name] for row in rows], dtype=dtype) for name, dtype in (
+            ("actions", torch.int64), ("rewards", torch.float32), ("values", torch.float32),
+            ("old_log_probs", torch.float32), ("next_values", torch.float32),
+            ("terminated", torch.bool), ("truncated", torch.bool))},
+        policy_version=stamp[0],
+    )
+    metrics = {
+        "collected_steps": len(rows), "episode_return": sum(row["rewards"] for row in rows),
+        "collection_seconds": max(0.0, ended - started),
+        "episode_seconds": max(0.0, ended - episode_started), "halt_seconds": halt_seconds,
+        "inference_p95_ms": float(np.percentile(inference_times, 95)),
+        "sampling_entropy_mean": sum(row["entropy"] for row in rows) / len(rows),
+        "termination_reason": cutoff_reason, "halt_confirmed": True,
+        "episode_complete": bool(rows[-1]["terminated"]),
+        "reward_deferred_steps": sum(row["audit"]["reward_deferred"] for row in rows),
+    }
+    for name in ("distance_m", "max_distance_m", "capture_hz", "control_hz",
+                 "frame_age_p95_ms", "frame_age_p99_ms", "tick_interval_p95_ms",
+                 "inference_p95_ms", "missed_ticks"):
+        value = final_info.get(name)
+        if value is not None:
+            metrics[name] = _finite(value, name)
+    if callable(getattr(env, "metrics", None)):
+        measured = env.metrics()
+        if not isinstance(measured, dict):
+            raise CollectionError("environment metrics must be a dictionary")
+        for name in ("observations_processed", "observed_source_hz", "scheduled_action_hz",
+                     "publication_age_p50_ms", "publication_age_p95_ms", "publication_age_p99_ms",
+                     "source_age_at_schedule_p95_ms", "action_interval_p95_ms"):
+            if measured.get(name) is not None:
+                metrics[name] = _finite(measured[name], name)
+    # A time cutoff can be discovered after sampling the next policy action.
+    # Keep audit flags aligned with the final, actual rollout boundary.
+    for row in rows:
+        row["audit"]["truncated"] = row["truncated"]
+    return CollectedRollout(batch, metrics, tuple(row["audit"] for row in rows))
+
+
+def _atomic_json(path: Path, value: dict) -> None:
+    descriptor, temporary = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=path.parent)
+    try:
+        with os.fdopen(descriptor, "w") as stream:
+            json.dump(value, stream, allow_nan=False, indent=2)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
+
+
+def run_training(
+    trainer: PPOTrainer, env: RaceEnvironment, run_dir: str | Path,
+    *, limits: TrainingLimits | None = None, collector_config: CollectorConfig | None = None,
+    recorder: Any = None, stop_event: threading.Event | None = None,
+    clock: Callable[[], float] = time.monotonic,
+) -> dict[str, Any]:
+    """Run a finite session; reset -> collect -> confirmed halt -> PPO -> save.
+
+    Pass an already loaded PPOTrainer to resume, including restored RNG state.
+    Fresh callers should seed Torch before creating the model; this function
+    never resets a resumed RNG. Run directories must not contain prior status,
+    events or checkpoint files. Existing model files are never overwritten.
+    Exceptions persist a failed status, close the env, and propagate to the CLI.
+    Limits apply to this invocation, independently of resumed learner counters.
+    """
+    if not isinstance(trainer, PPOTrainer):
+        raise TypeError("trainer must be PPOTrainer")
+    bound = limits if limits is not None else TrainingLimits()
+    cfg = collector_config if collector_config is not None else CollectorConfig()
+    if not isinstance(bound, TrainingLimits) or not isinstance(cfg, CollectorConfig):
+        raise TypeError("limits and collector_config must use their configuration dataclasses")
+    directory = Path(run_dir).expanduser()
+    directory.mkdir(parents=True, exist_ok=True)
+    for name in ("status.json", "events.jsonl", "checkpoint-initial.pt", "checkpoint-latest.pt"):
+        if (directory / name).exists():
+            raise FileExistsError(f"run directory already contains {name}; use a new run directory")
+    if recorder is not None and not callable(getattr(recorder, "on_ppo_update", None)):
+        raise TypeError("recorder must expose on_ppo_update")
+    started = clock()
+    initial_counters = {name: getattr(trainer, name) for name in (
+        "policy_version", "optimizer_steps", "rollouts_processed", "transitions_processed")}
+    state: dict[str, Any] = {
+        "schema_version": 1, "status": "starting", "training_started": False,
+        "started_at_utc": datetime.now(timezone.utc).isoformat(),
+        "limits": asdict(bound), "collector": asdict(cfg), "initial_counters": initial_counters,
+        "updates_completed": 0, "transitions_collected": 0, "last_checkpoint": None,
+        "device": trainer.device, "environment_class": type(env).__name__,
+        "source_validation": "Environment adapter is responsible for live provenance and readiness",
+    }
+    original_observer = trainer.observer
+    collection_metrics: dict = {}
+
+    def observer(owner, batch, metrics):
+        combined = {**metrics, **collection_metrics}
+        failures = []
+        callbacks = []
+        if recorder is not None:
+            callbacks.append(recorder.on_ppo_update)
+        if original_observer is not None and original_observer not in callbacks:
+            callbacks.append(original_observer)
+        for callback in callbacks:
+            try:
+                callback(owner, batch, dict(combined))
+            except Exception as exc:
+                failures.append(type(exc).__name__)
+        if failures:
+            raise RuntimeError("diagnostic observer failed after committed update")
+
+    def publish(status: str, **values):
+        state.update(status=status, elapsed_seconds=max(0.0, clock() - started), **values)
+        state["learner_counters"] = {name: getattr(trainer, name) for name in initial_counters}
+        _atomic_json(directory / "status.json", state)
+
+    def event(kind: str, **values):
+        payload = {"event": kind, "elapsed_seconds": max(0.0, clock() - started), **values}
+        with (directory / "events.jsonl").open("a") as stream:
+            stream.write(json.dumps(payload, allow_nan=False) + "\n")
+            stream.flush()
+
+    trainer.observer = observer
+    error: BaseException | None = None
+    final_status = "completed"
+    try:
+        publish("starting")
+        trainer.save_checkpoint(directory / "checkpoint-initial.pt")
+        event("run_started", initial_counters=initial_counters)
+        for update_index in range(bound.max_updates):
+            if stop_event is not None and stop_event.is_set():
+                final_status = "stopped"
+                state["stop_reason"] = "cancelled"
+                break
+            remaining = bound.max_transitions - state["transitions_collected"]
+            if remaining <= 0 or clock() >= started + bound.max_seconds:
+                state["stop_reason"] = "transition_limit" if remaining <= 0 else "time_limit"
+                break
+            publish("collecting", rollout_index=update_index)
+            rollout = collect_rollout(
+                trainer, env, CollectorConfig(min(cfg.max_steps, remaining), cfg.max_episode_seconds),
+                deadline=started + bound.max_seconds, stop_event=stop_event, clock=clock,
+            )
+            collection_metrics = rollout.metrics
+            state["transitions_collected"] += rollout.batch.size
+            for transition in rollout.transitions:
+                event("transition", rollout_index=update_index, **transition)
+            event("rollout_collected", **collection_metrics)
+            if stop_event is not None and stop_event.is_set():
+                final_status = "stopped"
+                state["stop_reason"] = "cancelled_before_update"
+                break
+            publish("updating", last_rollout=collection_metrics)
+            result = trainer.update(rollout.batch)
+            state["updates_completed"] += 1
+            state["training_started"] = state["training_started"] or result["updated"]
+            state["last_update"] = result
+            # Atomic checkpoint publication is already guaranteed by PPOTrainer.
+            checkpoint = trainer.save_checkpoint(directory / "checkpoint-latest.pt")
+            state["last_checkpoint"] = str(checkpoint.resolve())
+            event("update_completed", **result, **collection_metrics)
+            publish("checkpointed")
+        else:
+            state["stop_reason"] = "update_limit"
+    except CollectionCancelled:
+        final_status = "stopped"
+        state["stop_reason"] = "collection_cancelled_or_deadline"
+    except BaseException as exc:
+        error = exc
+        final_status = "stopped" if isinstance(exc, KeyboardInterrupt) else "failed"
+        state["error"] = {"type": type(exc).__name__, "phase": state["status"],
+                          "message": "Run interrupted; inspect phase, learner counters and last checkpoint."}
+    finally:
+        trainer.observer = original_observer
+        try:
+            env.close()
+            state["environment_closed"] = True
+        except BaseException as exc:
+            state["environment_closed"] = False
+            state["cleanup_error"] = {"type": type(exc).__name__, "message": "Environment cleanup could not be confirmed."}
+            final_status = "failed"
+            if error is None:
+                error = exc
+        publish(final_status)
+        event("run_finished", status=final_status, updates_completed=state["updates_completed"],
+              transitions_collected=state["transitions_collected"], environment_closed=state["environment_closed"])
+    if error is not None:
+        raise error
+    return state
+
+
+__all__ = ["RaceEnvironment", "CollectionError", "CollectionCancelled", "CollectorConfig",
+           "TrainingLimits", "CollectedRollout", "collect_rollout", "run_training"]

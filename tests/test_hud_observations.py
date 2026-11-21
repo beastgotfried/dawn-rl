@@ -5,7 +5,7 @@ from PIL import Image
 import pytest
 
 from dawn_rl.hud_observations import (
-    FUEL_SHAPE, RPM_SHAPE, SCREEN_SHAPE, HudCalibration, HudObservationBuilder,
+    FUEL_SHAPE, RPM_SHAPE, SCREEN_SHAPE, FreshHeadHudObservationBuilder, HudCalibration, HudObservationBuilder,
 )
 
 
@@ -211,3 +211,202 @@ def test_wrong_object_types_are_rejected(calibration):
         HudObservationBuilder({})
     with pytest.raises(TypeError, match="NumPy RGB array or Pillow"):
         HudObservationBuilder(calibration).reset("frame.png", timestamp_seconds=0, sequence_id=0)
+
+
+def test_fresh_head_updates_every_native_frame_with_30_hz_scene_spacing(calibration):
+    builder = FreshHeadHudObservationBuilder(calibration)
+    builder.reset(source(calibration, 10), timestamp_seconds=0, sequence_id=0)
+    for index in range(1, 14):
+        observation = builder.append(source(calibration, 10 + index),
+                                     timestamp_seconds=index / 60, sequence_id=index)
+        if index < 6:
+            assert builder.valid_frames < 4
+            continue
+        expected = (index - 6, index - 4, index - 2, index)
+        assert builder.valid_frames == 4
+        assert builder.sequence_ids == expected
+        assert builder.timestamps == tuple(value / 60 for value in expected)
+        assert np.allclose(np.diff(builder.timestamps), 1 / 30)
+        assert builder.hud_sequence_id == index
+        assert builder.hud_timestamp_seconds == index / 60
+        assert np.array_equal(observation["screen"][:, 0, 0], np.repeat([10 + value for value in expected], 3))
+        assert np.all(observation["fuel"] == np.array([11 + index, 12 + index, 13 + index])[:, None, None])
+        assert np.all(observation["rpm"] == np.array([14 + index, 15 + index, 16 + index])[:, None, None])
+        for name, shape in (("screen", SCREEN_SHAPE), ("fuel", FUEL_SHAPE), ("rpm", RPM_SHAPE)):
+            assert observation[name].shape == shape and observation[name].dtype == np.uint8
+            assert observation[name].flags.c_contiguous
+
+
+def test_fresh_head_warmup_requires_full_horizon_not_four_fast_frames(calibration):
+    builder = FreshHeadHudObservationBuilder(calibration)
+    builder.reset(source(calibration), timestamp_seconds=0, sequence_id=0)
+    assert builder.valid_frames == 1 and builder.sequence_ids == (0,) * 4
+    for index, expected_count in enumerate((1, 2, 2, 3, 3, 4), start=1):
+        builder.append(source(calibration), timestamp_seconds=index / 60, sequence_id=index)
+        assert builder.valid_frames == expected_count
+        assert len(set(builder.sequence_ids)) == expected_count
+    assert builder.timestamps == (0, 2 / 60, 4 / 60, 6 / 60)
+
+
+def test_fresh_head_missing_native_frame_selects_real_neighbor_without_faking_time(calibration):
+    builder = FreshHeadHudObservationBuilder(calibration)
+    builder.reset(source(calibration, 10), timestamp_seconds=0, sequence_id=0)
+    for index in (1, 3, 4, 5, 6):
+        builder.append(source(calibration, 10 + index), timestamp_seconds=index / 60, sequence_id=index)
+    assert builder.valid_frames == 4
+    # The missing frame at2/60 is replaced by the equidistant older real frame.
+    assert builder.sequence_ids == (0, 1, 4, 6)
+    assert builder.timestamps == (0, 1 / 60, 4 / 60, 6 / 60)
+    assert all(a < b for a, b in zip(builder.timestamps, builder.timestamps[1:]))
+    assert all(a < b for a, b in zip(builder.sequence_ids, builder.sequence_ids[1:]))
+
+
+def test_fresh_head_selection_finds_unique_assignment_when_tolerance_windows_overlap(calibration):
+    builder = FreshHeadHudObservationBuilder(calibration, nearest_tolerance_seconds=0.018)
+    builder.reset(source(calibration), timestamp_seconds=0, sequence_id=0)
+    for index, timestamp in enumerate((0.050, 0.084, 0.100), start=1):
+        builder.append(source(calibration), timestamp_seconds=timestamp, sequence_id=index)
+    # Greedily taking50ms for the66.7ms target would steal the only candidate
+    # near33.3ms. The complete chronological assignment uses50ms then84ms.
+    assert builder.valid_frames == 4
+    assert builder.timestamps == (0, 0.050, 0.084, 0.100)
+    assert builder.sequence_ids == (0, 1, 2, 3)
+
+
+def test_fresh_head_uncovered_history_is_not_marked_ready(calibration):
+    builder = FreshHeadHudObservationBuilder(calibration)
+    builder.reset(source(calibration), timestamp_seconds=0, sequence_id=0)
+    for index, timestamp in enumerate((1 / 60, 6 / 60, 7 / 60), start=1):
+        builder.append(source(calibration), timestamp_seconds=timestamp, sequence_id=index)
+    assert builder.valid_frames < 4
+    assert builder.hud_timestamp_seconds == 7 / 60
+    assert len(set(builder.sequence_ids)) == builder.valid_frames
+
+
+def test_fresh_head_reset_copy_isolation_and_no_raw_frame_retention(calibration):
+    builder = FreshHeadHudObservationBuilder(calibration)
+    frame = source(calibration, 30)
+    returned = builder.reset(frame, timestamp_seconds=100, sequence_id=100)
+    expected = {name: value.copy() for name, value in returned.items()}
+    frame[:] = 0
+    for value in returned.values():
+        value[:] = 0
+    assert_equal_observations(builder.observation(), expected)
+    for index in range(1, 8):
+        builder.append(source(calibration, 30 + index), timestamp_seconds=100 + index / 60, sequence_id=100 + index)
+    assert builder.valid_frames == 4
+    returned = builder.observation()
+    expected = {name: value.copy() for name, value in returned.items()}
+    for value in returned.values():
+        value[:] = 0
+    assert_equal_observations(builder.observation(), expected)
+    builder.reset(source(calibration, 90), timestamp_seconds=0, sequence_id=0)
+    assert builder.valid_frames == 1
+    assert builder.sequence_ids == (0,) * 4
+    assert builder.timestamps == (0,) * 4
+    assert builder.buffered_frames == 1
+    assert np.all(builder.observation()["screen"][:, 0, 0] == 90)
+    assert all(entry[2].shape == (3, 72, 160) for entry in builder._history)
+
+
+def test_fresh_head_history_memory_is_bounded_even_when_intake_exceeds_capacity(calibration):
+    builder = FreshHeadHudObservationBuilder(calibration, max_history_frames=8)
+    builder.reset(source(calibration), timestamp_seconds=0, sequence_id=0)
+    for index in range(1, 301):
+        builder.append(source(calibration), timestamp_seconds=index / 1000, sequence_id=index)
+        assert builder.buffered_frames <= 8
+    assert builder.valid_frames < 4  # Eight1ms-spaced frames cannot supply100ms of history.
+    assert sum(entry[2].nbytes for entry in builder._history) <= 8 * 3 * 72 * 160
+    # After a new episode at the expected rate, retention follows the time
+    # horizon instead of filling the larger configured32-scene bound.
+    builder = FreshHeadHudObservationBuilder(calibration)
+    builder.reset(source(calibration), timestamp_seconds=0, sequence_id=0)
+    for index in range(1, 301):
+        builder.append(source(calibration), timestamp_seconds=index / 60, sequence_id=index)
+    assert builder.valid_frames == 4 and builder.buffered_frames <= 8
+
+
+@pytest.mark.parametrize("method", ["append", "reset"])
+@pytest.mark.parametrize("timestamp,sequence", [(float("nan"), 12), (float("inf"), 12),
+                                                (True, 12), (12, True), (12, -1), (12, 1.5)])
+def test_fresh_head_invalid_metadata_leaves_history_and_hud_unchanged(calibration, method, timestamp, sequence):
+    builder = FreshHeadHudObservationBuilder(calibration)
+    before = builder.reset(source(calibration), timestamp_seconds=10, sequence_id=10)
+    with pytest.raises(ValueError):
+        getattr(builder, method)(source(calibration, 99), timestamp_seconds=timestamp, sequence_id=sequence)
+    assert_equal_observations(builder.observation(), before)
+    assert builder.timestamps == (10,) * 4 and builder.sequence_ids == (10,) * 4
+    assert builder.buffered_frames == builder.valid_frames == 1
+
+
+@pytest.mark.parametrize("timestamp,sequence", [(10, 11), (9, 11), (11, 10), (11, 9)])
+def test_fresh_head_rejects_duplicate_or_out_of_order_native_frames(calibration, timestamp, sequence):
+    builder = FreshHeadHudObservationBuilder(calibration)
+    before = builder.reset(source(calibration), timestamp_seconds=10, sequence_id=10)
+    with pytest.raises(ValueError, match="strictly increase"):
+        builder.append(source(calibration, 90), timestamp_seconds=timestamp, sequence_id=sequence)
+    assert_equal_observations(builder.observation(), before)
+    assert builder.hud_sequence_id == 10 and builder.hud_timestamp_seconds == 10
+
+
+def test_fresh_head_bad_image_does_not_replace_metadata_or_history(calibration):
+    builder = FreshHeadHudObservationBuilder(calibration)
+    before = builder.reset(source(calibration), timestamp_seconds=10, sequence_id=10)
+    with pytest.raises(ValueError, match="calibration"):
+        builder.append(np.zeros((71, 160, 3), np.uint8), timestamp_seconds=11, sequence_id=11)
+    assert_equal_observations(builder.observation(), before)
+    assert builder.timestamps == (10,) * 4 and builder.buffered_frames == 1
+
+
+@pytest.mark.parametrize("changes", [
+    {"history_hz": 0}, {"history_hz": float("nan")}, {"history_hz": True},
+    {"nearest_tolerance_seconds": -0.01}, {"nearest_tolerance_seconds": float("inf")},
+    {"nearest_tolerance_seconds": True}, {"nearest_tolerance_seconds": 1 / 30},
+    {"max_history_frames": 3}, {"max_history_frames": True}, {"max_history_frames": 8.5},
+])
+def test_fresh_head_invalid_temporal_configuration_is_rejected(calibration, changes):
+    with pytest.raises(ValueError):
+        FreshHeadHudObservationBuilder(calibration, **changes)
+
+
+def test_fresh_head_uninitialized_state_and_explicit_zero_tolerance(calibration):
+    builder = FreshHeadHudObservationBuilder(calibration, nearest_tolerance_seconds=0)
+    assert builder.timestamps == builder.sequence_ids == ()
+    assert builder.valid_frames == builder.buffered_frames == 0
+    assert builder.hud_sequence_id is None and builder.hud_timestamp_seconds is None
+    with pytest.raises(RuntimeError, match="reset"):
+        builder.observation()
+    with pytest.raises(RuntimeError, match="reset"):
+        builder.append(source(calibration), timestamp_seconds=0, sequence_id=0)
+    builder.reset(Image.new("L", (160, 72), 77), timestamp_seconds=0, sequence_id=0)
+    for index in range(1, 7):
+        result = builder.append(Image.new("L", (160, 72), 77), timestamp_seconds=index / 60, sequence_id=index)
+    assert builder.valid_frames == 4
+    assert all(np.all(value == 77) for value in result.values())
+
+
+def test_fresh_head_large_clock_origin_preserves_exact_source_metadata(calibration):
+    builder = FreshHeadHudObservationBuilder(calibration, nearest_tolerance_seconds=0)
+    origin = 1_000_000.0
+    builder.reset(source(calibration), timestamp_seconds=origin, sequence_id=0)
+    for index in range(1, 7):
+        builder.append(source(calibration), timestamp_seconds=origin + index / 60, sequence_id=index)
+    assert builder.valid_frames == 4
+    assert builder.timestamps == tuple(origin + index / 60 for index in (0, 2, 4, 6))
+
+
+def test_fresh_head_pixels_match_default_builder_for_the_selected_actual_frames():
+    calibration = HudCalibration(screen_width=320, screen_height=144,
+                                 fuel_roi=(8, 4, 80, 24), rpm_roi=(140, 80, 210, 140))
+    rng = np.random.default_rng(8)
+    frames = [rng.integers(0, 256, (144, 320, 3), dtype=np.uint8) for _ in range(8)]
+    builder = FreshHeadHudObservationBuilder(calibration)
+    builder.reset(frames[0], timestamp_seconds=0, sequence_id=0)
+    for index in range(1, 8):
+        actual = builder.append(frames[index], timestamp_seconds=index / 60, sequence_id=index)
+    assert builder.sequence_ids == (1, 3, 5, 7)
+    reference = HudObservationBuilder(calibration)
+    reference.reset(frames[1], timestamp_seconds=1 / 60, sequence_id=1)
+    for index in (3, 5, 7):
+        expected = reference.append(frames[index], timestamp_seconds=index / 60, sequence_id=index)
+    assert_equal_observations(actual, expected)

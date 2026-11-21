@@ -9,18 +9,21 @@ to the collector. Pixel normalization happens once, inside the policy.
 
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass
-from numbers import Integral
+import math
+from numbers import Integral, Real
 
 import numpy as np
 from PIL import Image
 
-from .observations import FrameStack
+from .observations import FrameStack, _frame_metadata
 
 
 SCREEN_SHAPE = (12, 72, 160)
 FUEL_SHAPE = (3, 16, 96)
 RPM_SHAPE = (3, 48, 64)
+_HISTORY_TIME_EPSILON = 1e-9  # Float rounding only; source timestamps stay untouched.
 
 
 def _integer(value: object, name: str, *, minimum: int) -> int:
@@ -162,4 +165,131 @@ class HudObservationBuilder:
         return {"screen": self._stack.observation(), "fuel": self._fuel.copy(), "rpm": self._rpm.copy()}
 
 
-__all__ = ["FUEL_SHAPE", "RPM_SHAPE", "SCREEN_SHAPE", "HudCalibration", "HudObservationBuilder"]
+class FreshHeadHudObservationBuilder(HudObservationBuilder):
+    """Use every new source head with scene history sampled near ``history_hz``.
+
+    At a 60 Hz intake and ``history_hz=30``, the four policy scene frames target
+    the newest source time minus 100, 66.7, 33.3, and 0 ms. Each slot uses one
+    distinct actual source frame; no timestamp is interpolated. Fuel and RPM
+    always come from the newest source image. The output shapes, pixel resizing,
+    uint8 storage, and copy isolation match ``HudObservationBuilder``.
+
+    Historical frames must be within ``nearest_tolerance_seconds`` of their
+    target times. The default is 0.54 history periods (18 ms at 30 Hz), allowing
+    one missing 60 Hz source frame plus modest timestamp jitter. Among valid
+    chronological assignments, selection minimizes total absolute timestamp
+    error; equal-cost choices prefer older source indices. Gaps outside that
+    tolerance reduce ``valid_frames`` instead of inventing a complete history.
+
+    Four valid slots require at least three history periods to have elapsed
+    since reset. During warmup or insufficient temporal coverage, the earliest
+    selected real frame pads the remaining slots, with padding excluded from
+    ``valid_frames``. Callers must require ``valid_frames == 4`` before acting.
+    Source validity, clock freshness, and episode invalidation remain external.
+
+    Only preprocessed 160x72 scenes are retained, bounded both by the needed
+    time horizon and ``max_history_frames``. An intake too fast for that bound
+    loses temporal coverage and becomes unready rather than growing memory.
+    """
+
+    def __init__(self, calibration: HudCalibration | None = None, *, history_hz: float = 30.0,
+                 nearest_tolerance_seconds: float | None = None, max_history_frames: int = 32) -> None:
+        super().__init__(calibration)
+        if (isinstance(history_hz, bool) or not isinstance(history_hz, Real)
+                or not math.isfinite(history_hz) or history_hz <= 0):
+            raise ValueError("history_hz must be finite and positive")
+        self.history_hz = float(history_hz)
+        self._period = 1.0 / self.history_hz
+        tolerance = self._period * 0.54 if nearest_tolerance_seconds is None else nearest_tolerance_seconds
+        if (isinstance(tolerance, bool) or not isinstance(tolerance, Real)
+                or not math.isfinite(tolerance) or not 0 <= tolerance < self._period):
+            raise ValueError("nearest_tolerance_seconds must be finite and in [0, one history period)")
+        self.nearest_tolerance_seconds = float(tolerance)
+        self.max_history_frames = _integer(max_history_frames, "max_history_frames", minimum=4)
+        self._history: deque[tuple[float, int, np.ndarray]] = deque(maxlen=self.max_history_frames)
+        self._selected: tuple[tuple[float, int, np.ndarray], ...] = ()
+        self._started_at: float | None = None
+        self._valid_frames = 0
+
+    @property
+    def timestamps(self) -> tuple[float, ...]:
+        return tuple(entry[0] for entry in self._selected)
+
+    @property
+    def sequence_ids(self) -> tuple[int, ...]:
+        return tuple(entry[1] for entry in self._selected)
+
+    @property
+    def valid_frames(self) -> int:
+        return self._valid_frames
+
+    @property
+    def buffered_frames(self) -> int:
+        """Number of small preprocessed scenes retained, excluding slot aliases."""
+        return len(self._history)
+
+    def _choose_history(self) -> tuple[tuple[float, int, np.ndarray], ...]:
+        entries = tuple(self._history)
+        head = entries[-1]
+        assert self._started_at is not None
+        elapsed = head[0] - self._started_at
+        # Tiny numerical tolerance avoids delaying exact fractional timestamps
+        # by a whole source frame; it never changes a recorded timestamp.
+        maximum = (3 if elapsed + _HISTORY_TIME_EPSILON >= 3 * self._period
+                   else max(0, math.floor((elapsed + _HISTORY_TIME_EPSILON) / self._period)))
+        for count in range(maximum, -1, -1):
+            targets = [head[0] - age * self._period for age in range(count, 0, -1)]
+            # Dynamic programming avoids greedily stealing the only candidate
+            # for an earlier slot when neighboring tolerance windows overlap.
+            best: list[tuple[float, tuple[int, ...]] | None] = [(0.0, ())] + [None] * count
+            for index, entry in enumerate(entries[:-1]):
+                for slot in range(count, 0, -1):
+                    previous = best[slot - 1]
+                    error = abs(entry[0] - targets[slot - 1])
+                    if previous is None or error > self.nearest_tolerance_seconds + _HISTORY_TIME_EPSILON:
+                        continue
+                    candidate = (previous[0] + error, previous[1] + (index,))
+                    existing = best[slot]
+                    if (existing is None or candidate[0] < existing[0] - _HISTORY_TIME_EPSILON
+                            or (abs(candidate[0] - existing[0]) <= _HISTORY_TIME_EPSILON and candidate[1] < existing[1])):
+                        best[slot] = candidate
+            if best[count] is not None:
+                chosen = tuple(entries[index] for index in best[count][1]) + (head,)
+                self._valid_frames = len(chosen)
+                return (chosen[0],) * (4 - len(chosen)) + chosen
+        raise AssertionError("the newest source frame always supplies one valid slot")
+
+    def _update(self, frame: np.ndarray | Image.Image, *, timestamp_seconds: float,
+                sequence_id: int, reset: bool) -> dict[str, np.ndarray]:
+        if not reset and not self._history:
+            raise RuntimeError("reset() must be called before append()")
+        timestamp, sequence = _frame_metadata(timestamp_seconds, sequence_id)
+        if not reset:
+            if timestamp <= self._history[-1][0]:
+                raise ValueError("timestamp_seconds must strictly increase")
+            if sequence <= self._history[-1][1]:
+                raise ValueError("sequence_id must strictly increase")
+        # All metadata and image validation precedes mutation, as in the
+        # default builder. The raw source/Pillow image is not retained.
+        image, fuel, rpm = self._prepare(frame)
+        scene = self._stack._prepare(image)
+        if reset:
+            self._history.clear()
+            self._started_at = timestamp
+        self._history.append((timestamp, sequence, scene))
+        earliest_needed = timestamp - 3 * self._period - self.nearest_tolerance_seconds
+        while len(self._history) > 1 and self._history[0][0] < earliest_needed - _HISTORY_TIME_EPSILON:
+            self._history.popleft()
+        self._selected = self._choose_history()
+        self._fuel, self._rpm = fuel, rpm
+        return self.observation()
+
+    def observation(self) -> dict[str, np.ndarray]:
+        if not self._selected or self._fuel is None or self._rpm is None:
+            raise RuntimeError("reset() must be called before observation()")
+        return {"screen": np.concatenate(tuple(entry[2] for entry in self._selected), axis=0),
+                "fuel": self._fuel.copy(), "rpm": self._rpm.copy()}
+
+
+__all__ = ["FUEL_SHAPE", "RPM_SHAPE", "SCREEN_SHAPE", "HudCalibration", "HudObservationBuilder",
+           "FreshHeadHudObservationBuilder"]

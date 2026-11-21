@@ -229,6 +229,10 @@ pass behind the pause icon. A verified local alternative uses opaque pause-bar
 regions `(1101,26,1114,55)` and `(1118,26,1131,55)` together with the fuel-icon
 region `(118,5,153,40)`, at 1200×540. It retains bar-edge contrast and requires
 all three patches; the existing overlay precedence still applies.
+The results screen also needs a stable anchor: its `TOUCH TO CONTINUE` text
+blinks. Opaque postcard-footer regions `(340,304,377,335)` and
+`(478,296,568,326)` provide a reviewed alternative across fuel and crash
+results, independent of the text pulse and scenery behind the screen.
 
 The glyph reader uses connected white character interiors and labelled shape
 templates. It avoids launching OCR for every frame and rejects ambiguous matches.
@@ -254,6 +258,12 @@ clicks this close button once, then waits for a fresh recognized stopped screen
 before allowing the optimizer to run. Repeated revive frames do not confirm
 dismissal, and an unknown screen is never tapped. Reset retains the same close
 handling for a prompt already present when the environment starts.
+Results can be recognized while their counting animation still ignores input.
+Reset may retry only the calibrated ordinary-results continuation control,
+with at least one second between confirmed post-command observations and at
+most five attempts across the reset. The original reset deadline still applies;
+unknown frames do not refresh this budget or receive a tap. Revive dismissal
+does not use this timed retry.
 Hold stage, vehicle, upgrades, game version, and display
 layout fixed for the experiment.
 

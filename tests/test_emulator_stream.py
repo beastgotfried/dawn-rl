@@ -1,6 +1,7 @@
 """Transport tests use a local protocol fake, never an Android device."""
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+import ctypes
 import json
 from types import SimpleNamespace
 import threading
@@ -16,10 +17,10 @@ from google.protobuf.empty_pb2 import Empty
 from dawn_rl.emulator_proto import Image, ImageFormat, RGB888, SERVICE, TouchEvent
 from dawn_rl.emulator_stream import (
     EmulatorStreamConfig, EmulatorStreamTransport, FrameDecoder, HeldPedals, native_touch_point,
-    _stream_failure_details, sanitize_stream_failure,
+    _stream_failure_details, sanitize_stream_failure, _STREAM_FAILURE_BYTES,
 )
 from dawn_rl.hcr import HCRAction
-from dawn_rl.stream_frames import ClockSample
+from dawn_rl.stream_frames import ClockMappingError, ClockSample
 
 
 def config(**kwargs):
@@ -143,6 +144,62 @@ def test_stream_failure_sanitizer_drops_unknown_fields_and_non_enums():
     assert sanitize_stream_failure({"stage": "receive", "reason": "grpc_error",
                                     "grpc_status": "private-session-token"}) == {
         "stage": "receive", "reason": "grpc_error"}
+    assert sanitize_stream_failure({"stage": "decode", "reason": []}) == {
+        "stage": "decode", "reason": "unknown_exception"}
+
+
+def clock_diagnostics():
+    return {"anchor_span_seconds": 0.000001, "receipt_span_seconds": 0.003001,
+            "offset_low_change_seconds": -0.003, "offset_high_change_seconds": 0.0,
+            "anchor_age_seconds": 12.003}
+
+
+def test_actual_clock_failure_crosses_shared_diagnostics_without_arbitrary_text():
+    decoder = FrameDecoder(config(), anchor=ClockSample(1000, 10, 10.000001))
+    with pytest.raises(ClockMappingError) as caught:
+        decoder.decode(wire_frame(), receipt=ClockSample(1001.013, 11.01, 11.010001))
+    assert decoder._last is None
+    caught.value.clock_diagnostics["secret"] = "private-session-token"
+    details = _stream_failure_details("decode", caught.value)
+    assert details["reason"] == "clock_offset_changed"
+    assert set(details["clock"]) == set(clock_diagnostics())
+    assert details["clock"]["offset_low_change_seconds"] == pytest.approx(-0.003)
+    assert "private-session-token" not in json.dumps(details)
+    transport = EmulatorStreamTransport.__new__(EmulatorStreamTransport)
+    transport._closed, transport._error = True, None
+    transport._errors = SimpleNamespace(value=b"frame_stream_failed")
+    transport._stop = SimpleNamespace(is_set=lambda: True)
+    transport._bridge = transport._guardian = SimpleNamespace(is_alive=lambda: False)
+    transport._stream_failure = ctypes.create_string_buffer(_STREAM_FAILURE_BYTES)
+    transport._stream_failure.value = json.dumps(details).encode("ascii")
+    assert transport.diagnostics()["stream_failure"] == details
+
+
+@pytest.mark.parametrize("field,bad", [
+    ("anchor_age_seconds", True), ("anchor_age_seconds", float("nan")),
+    ("offset_low_change_seconds", float("inf")),
+    ("receipt_span_seconds", -0.001), ("anchor_span_seconds", "private-session-token"),
+    ("anchor_age_seconds", 10 ** 1000),
+])
+def test_clock_diagnostics_require_all_finite_numeric_fields(field, bad):
+    clock = clock_diagnostics()
+    clock[field] = bad
+    assert sanitize_stream_failure({"stage": "decode", "reason": "clock_offset_changed",
+                                    "clock": clock}) == {
+        "stage": "decode", "reason": "clock_offset_changed"}
+
+
+def test_clock_diagnostics_are_allowlisted_and_fit_shared_failure_buffer():
+    clock = {key: 1.7976931348623157e308 for key in clock_diagnostics()}
+    clock["offset_low_change_seconds"] *= -1
+    clock["secret"] = "private-session-token"
+    clean = sanitize_stream_failure({"stage": "decode", "reason": "clock_offset_changed",
+                                     "clock": clock})
+    assert set(clean["clock"]) == set(clock_diagnostics())
+    assert len(json.dumps(clean).encode("ascii")) < _STREAM_FAILURE_BYTES
+    assert "private-session-token" not in json.dumps(clean)
+    assert "clock" not in sanitize_stream_failure({"stage": "decode", "reason": "geometry_changed",
+                                                   "clock": clock})
 
 
 def test_decoder_uses_source_clock_and_explicit_row_order():

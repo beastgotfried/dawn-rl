@@ -31,7 +31,7 @@ from typing import Any
 import numpy as np
 
 from .hcr import HCRAction
-from .stream_frames import ClockSample, SameHostClockMapper
+from .stream_frames import ClockMappingError, ClockSample, SameHostClockMapper
 
 
 TRANSPORT_FAILURE_CODES = frozenset({
@@ -66,6 +66,34 @@ _STREAM_VALIDATION_REASONS = {
     (ValueError, "source timestamp must be an integer >= 1"): "source_timestamp_invalid",
     (RuntimeError, "shared frame lock unavailable"): "shared_frame_lock_timeout",
 }
+_CLOCK_DIAGNOSTIC_FIELDS = frozenset({
+    "anchor_span_seconds", "receipt_span_seconds", "offset_low_change_seconds",
+    "offset_high_change_seconds", "anchor_age_seconds",
+})
+_CLOCK_FAILURE_REASONS = frozenset({
+    "clock_sample_uncertain", "receipt_before_anchor", "clock_offset_changed",
+    "source_timestamp_out_of_range",
+})
+_STREAM_FAILURE_BYTES = 1024
+
+
+def _sanitize_clock_diagnostics(raw: Any) -> dict | None:
+    if not isinstance(raw, dict):
+        return None
+    result = {}
+    for name in sorted(_CLOCK_DIAGNOSTIC_FIELDS):
+        value = raw.get(name)
+        if type(value) not in (int, float):
+            return None
+        try:
+            if not math.isfinite(value):
+                return None
+        except OverflowError:
+            return None
+        if name.endswith("span_seconds") and value < 0:
+            return None
+        result[name] = float(value)
+    return result
 
 
 def sanitize_stream_failure(raw: Any) -> dict | None:
@@ -80,6 +108,10 @@ def sanitize_stream_failure(raw: Any) -> dict | None:
     status = raw.get("grpc_status")
     if reason == "grpc_error" and isinstance(status, str) and status in STREAM_GRPC_STATUSES:
         result["grpc_status"] = status
+    if result["reason"] in _CLOCK_FAILURE_REASONS:
+        clock = _sanitize_clock_diagnostics(raw.get("clock"))
+        if clock is not None:
+            result["clock"] = clock
     return result
 
 
@@ -87,9 +119,12 @@ def _stream_failure_details(stage: str, error: BaseException) -> dict:
     reason = "unknown_exception"
     # Match exact built-in type and a single literal argument. Calling str(error)
     # or serializing arbitrary args could expose RPC metadata or credentials.
-    if type(error) in (ValueError, RuntimeError) and len(error.args) == 1 and type(error.args[0]) is str:
-        reason = _STREAM_VALIDATION_REASONS.get((type(error), error.args[0]), reason)
+    if type(error) in (ValueError, RuntimeError, ClockMappingError) and len(error.args) == 1 and type(error.args[0]) is str:
+        category = ValueError if type(error) is ClockMappingError else type(error)
+        reason = _STREAM_VALIDATION_REASONS.get((category, error.args[0]), reason)
     details = {"stage": stage, "reason": reason}
+    if type(error) is ClockMappingError and reason in _CLOCK_FAILURE_REASONS:
+        details["clock"] = error.clock_diagnostics
     try:
         import grpc
         if isinstance(error, grpc.RpcError):
@@ -615,7 +650,7 @@ class EmulatorStreamTransport:
         self._shared = _SharedFrame(ctx, config.width, config.height)
         self._stop = _Flag(ctx)
         self._errors = ctx.RawArray(ctypes.c_char, 128)
-        self._stream_failure = ctx.RawArray(ctypes.c_char, 256)
+        self._stream_failure = ctx.RawArray(ctypes.c_char, _STREAM_FAILURE_BYTES)
         self._bridge_beat, self._guardian_beat = ctx.RawValue("d", 0), ctx.RawValue("d", 0)
         guardian_ready = _Flag(ctx)
         self._command, child_command = ctx.Pipe(duplex=True)

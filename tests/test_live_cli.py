@@ -568,6 +568,14 @@ def test_diagnostics_failure_does_not_mask_original_error_or_leak_details(tmp_pa
 
 
 @pytest.mark.parametrize("detail,expected", [
+    ({"stage": "decode", "reason": "clock_offset_changed", "clock": {
+        "anchor_span_seconds": 0.000001, "receipt_span_seconds": 0.003001,
+        "offset_low_change_seconds": -0.003, "offset_high_change_seconds": 0.0,
+        "anchor_age_seconds": 12.003, "secret": "private-session-token"}},
+     {"stage": "decode", "reason": "clock_offset_changed", "clock": {
+        "anchor_span_seconds": 0.000001, "receipt_span_seconds": 0.003001,
+        "offset_low_change_seconds": -0.003, "offset_high_change_seconds": 0.0,
+        "anchor_age_seconds": 12.003}}),
     ({"stage": "decode", "reason": "clock_offset_changed", "secret": "private-session-token"},
      {"stage": "decode", "reason": "clock_offset_changed"}),
     ({"stage": "receive", "reason": "grpc_error", "grpc_status": "UNAVAILABLE",

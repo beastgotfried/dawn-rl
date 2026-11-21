@@ -58,6 +58,22 @@ class ClockSample:
         return self.monotonic_before - self.unix_seconds, self.monotonic_after - self.unix_seconds
 
 
+class ClockMappingError(ValueError):
+    """Existing clock rejection plus numeric evidence, without wall timestamps."""
+
+    def __init__(self, message: str, *, anchor: ClockSample, receipt: ClockSample):
+        super().__init__(message)
+        anchor_low, anchor_high = anchor.offset_bounds
+        receipt_low, receipt_high = receipt.offset_bounds
+        self.clock_diagnostics = {
+            "anchor_span_seconds": anchor.monotonic_after - anchor.monotonic_before,
+            "receipt_span_seconds": receipt.monotonic_after - receipt.monotonic_before,
+            "offset_low_change_seconds": receipt_low - anchor_low,
+            "offset_high_change_seconds": receipt_high - anchor_high,
+            "anchor_age_seconds": receipt.monotonic_after - anchor.monotonic_after,
+        }
+
+
 class SameHostClockMapper:
     """Map source Unix microseconds to conservative local monotonic seconds.
 
@@ -86,7 +102,8 @@ class SameHostClockMapper:
 
     def _check_span(self, sample: ClockSample):
         if sample.monotonic_after - sample.monotonic_before > self.max_sample_span_seconds:
-            raise ValueError("clock sample has excessive uncertainty")
+            raise ClockMappingError("clock sample has excessive uncertainty",
+                                    anchor=self.anchor, receipt=sample)
 
     def map_timestamp(self, source_timestamp_us: int, *, receipt: ClockSample) -> float:
         _integer(source_timestamp_us, "source timestamp", minimum=1)
@@ -94,16 +111,18 @@ class SameHostClockMapper:
             raise TypeError("receipt must be a ClockSample")
         self._check_span(receipt)
         if receipt.monotonic_before < self.anchor.monotonic_after:
-            raise ValueError("receipt predates clock anchor")
+            raise ClockMappingError("receipt predates clock anchor", anchor=self.anchor, receipt=receipt)
         anchor_low, anchor_high = self.anchor.offset_bounds
         current_low, current_high = receipt.offset_bounds
         tolerance = self.max_offset_change_seconds
         if current_low < anchor_low - tolerance or current_high > anchor_high + tolerance:
-            raise ValueError("host wall clock changed; restart stream and history")
+            raise ClockMappingError("host wall clock changed; restart stream and history",
+                                    anchor=self.anchor, receipt=receipt)
         captured_at = (source_timestamp_us / 1_000_000 + anchor_low
                        - tolerance - self.source_uncertainty_seconds)
         if not math.isfinite(captured_at) or not 0 <= captured_at <= receipt.monotonic_after:
-            raise ValueError("source timestamp is outside the compatible monotonic clock range")
+            raise ClockMappingError("source timestamp is outside the compatible monotonic clock range",
+                                    anchor=self.anchor, receipt=receipt)
         return captured_at
 
 

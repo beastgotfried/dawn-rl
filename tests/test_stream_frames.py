@@ -4,7 +4,7 @@ import time
 import numpy as np
 import pytest
 
-from dawn_rl.stream_frames import ClockSample, LatestRgbFrameSource, SameHostClockMapper
+from dawn_rl.stream_frames import ClockMappingError, ClockSample, LatestRgbFrameSource, SameHostClockMapper
 
 
 def sample(at=10.0, *, wall_shift=0.0, span=0.0002):
@@ -56,6 +56,30 @@ def test_receipt_interval_must_fit_conservative_clock_bounds():
     with pytest.raises(ValueError, match="wall clock changed"):
         mapper().map_timestamp(1_000_020_000,
                                receipt=ClockSample(1000.033, 10.03, 10.034))
+
+
+@pytest.mark.parametrize("receipt,expected_span,expected_low,expected_high", [
+    # Both narrow offset bounds move: genuine clock movement evidence.
+    (ClockSample(1012.003, 22.0, 22.000001), 0.000001, -0.003, -0.003),
+    # A broad receipt bracket can trigger the same guard with constant offset.
+    (ClockSample(1012.003, 22.0, 22.003001), 0.003001, -0.003, 0.0),
+])
+def test_clock_rejection_retains_evidence_distinguishing_movement_from_uncertainty(
+        receipt, expected_span, expected_low, expected_high):
+    anchor = ClockSample(1000.0, 10.0, 10.000001)
+    clock = SameHostClockMapper(anchor, source_uncertainty_seconds=0.001)
+    with pytest.raises(ClockMappingError, match="wall clock changed") as caught:
+        clock.map_timestamp(1_011_980_000, receipt=receipt)
+    assert caught.value.clock_diagnostics == pytest.approx({
+        "anchor_span_seconds": 0.000001,
+        "receipt_span_seconds": expected_span,
+        "offset_low_change_seconds": expected_low,
+        "offset_high_change_seconds": expected_high,
+        "anchor_age_seconds": receipt.monotonic_after - anchor.monotonic_after,
+    }, abs=1e-10)
+    assert clock.anchor is anchor
+    assert clock.max_offset_change_seconds == 0.002
+    assert clock.max_sample_span_seconds == 0.005
 
 
 @pytest.mark.parametrize("timestamp", [0, -1, True, 1.5, float("nan"), "1000020000"])

@@ -66,7 +66,8 @@ configuration. Both request:
 
 - 30 fresh observations per second and 20 control decisions per second;
 - four actual chronological frames, spanning about 100 ms at steady 30 Hz;
-- newest-source-frame age at most 50 ms before inference;
+- newest-source-frame age at most 50 ms before inference by default (the live
+  HCR1 profile tightens this to 40 ms to reserve action-lease renewal time);
 - source-bound action deadlines no later than 100 ms after capture;
 - history reset after a gap over 75 ms.
 

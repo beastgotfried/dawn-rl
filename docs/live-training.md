@@ -61,6 +61,12 @@ contact. Switching releases the old contact before pressing the new one; coast
 releases contacts. Menu taps are used only in the observed start/pause/reset
 flow, not to simulate driving holds.
 
+The live profile requires an inference input younger than 40 ms, while the
+source-bound action lease remains 100 ms. This reserves more time for inference
+and renewal at the next 50 ms control boundary than the generic 50 ms input
+limit. It is additional scheduling headroom, not a hard real-time guarantee;
+the individual lease and slot checks still stop unsafe collection.
+
 A touch RPC receipt means the emulator **scheduled** input. It does not prove
 when the game applied that input. The command expiry worker is independent of
 the learner process, and a separate guardian attempts release after bridge
@@ -333,7 +339,24 @@ policy version 7, 304 cumulative optimizer steps, and 2,432 cumulative training
 transitions remain in its latest checkpoint. Inspection confirmed the game was
 paused. This exposed the extra frame age caused by an independent host polling
 phase, motivating the source-timestamp sampling schedule described above. The
-50 ms inference-input and 100 ms action-source limits remain unchanged.
+50 ms inference-input and 100 ms action-source limits were unchanged for that
+run.
+
+The next resumed run completed two additional 512-transition updates, reaching
+policy version 9, 432 cumulative optimizer steps, and 3,456 cumulative training
+transitions. It then exhausted its three timing-retry attempts. Four incomplete
+rollouts were discarded, with no learner update from their partial transitions.
+Lease expiry and missed control slots exposed insufficient renewal headroom
+when inference began near the 50 ms input-age limit.
+
+The current live configuration tightens that input limit to 40 ms. A separate
+400-transition validation at policy version 9 passed with 30.0001 Hz prepared
+observations, 19.9977 Hz scheduled actions, 41.6924 ms p95 source age at
+scheduling, and 54.4830 ms p95 action interval. It performed no optimizer
+updates. Scheduling includes inference after the input-age check, so scheduled
+source age can exceed 40 ms while remaining subject to the 100 ms action limit.
+This short gate establishes that the stricter profile can collect valid live
+transitions; sustained training must still be monitored.
 
 ## Start a bounded run
 

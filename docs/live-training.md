@@ -280,6 +280,32 @@ does not use this timed retry.
 Hold stage, vehicle, upgrades, game version, and display
 layout fixed for the experiment.
 
+A level-bonus celebration can occur while the race continues; it is not itself
+a terminal. In the local 400 m investigation, the HUD later announced the next
+600 m objective, while the post-result menu had Seasons selected and Countryside
+showed 2/2 objectives completed. The exact selection transition was not captured.
+Menu recognition checks generic artwork, not the selected course: a valid menu
+and a near-zero reset do not establish that the intended course is selected.
+After an unlock or course change, inspect and restore Countryside, the original
+Hill Climber, and unchanged upgrades, then verify the terminal-to-menu-to-race
+route as well as pause/restart. Do not treat changed scenery as training progress.
+
+A separate retained 22 m race frame exposed a gray pause-icon variant missing
+from the local template bank. Its fuel anchor and distance OCR still matched;
+the bright pause references did not. Additive calibration must use explicitly
+reviewed source pixels at the existing threshold, preserve overlay precedence,
+and pass archived negative-state checks and native lifecycle checks. A gray
+pause icon or an overturned car alone does not establish a terminal or prove
+that controls remain effective. Unseen transitions still fail closed.
+
+On a live action, halt, or stream-renewal failure, the environment now retains
+up to four immutable source RGB references, limited to 4 MiB per frame. After
+successful pedal release and environment cleanup, the CLI exports available
+frames and sanitized metadata to `failure-frames/manifest.json` and references
+them from `launch-error.json`. Native capture adds no image copy or encoding;
+PNG export occurs after cleanup. Evidence-export errors never replace the
+original fault, and a failed cleanup does not authorize export.
+
 Use the game's offline play mode for unattended training. In this device
 session, the bound interface enabled airplane mode and disabled Wi-Fi and
 mobile data before relaunching HCR1. An online interstitial was observed to

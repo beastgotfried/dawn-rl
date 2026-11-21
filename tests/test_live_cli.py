@@ -162,7 +162,7 @@ def test_check_reports_missing_protobuf_namespace_without_import_crash(tmp_path,
 
 
 def fake_cli_launch(tmp_path, monkeypatch, *, fail_start=False, fail_close=False, fresh_head=False,
-                    transport_diagnostics=None, control_hz=20):
+                    transport_diagnostics=None, control_hz=20, environment_diagnostics=None):
     """Only test CLI lifecycle/reporting; absolutely no real backend is opened."""
     import torch
     from dawn_rl import emulator_stream, live_cli, live_env, live_training, ppo, race_vision
@@ -229,6 +229,11 @@ def fake_cli_launch(tmp_path, monkeypatch, *, fail_start=False, fail_close=False
         def metrics(self):
             return {"observed_source_hz": 60 if fresh_head else 30, "scheduled_action_hz": control_hz,
                     "source_age_at_schedule_p95_ms": 40, "action_interval_p95_ms": 1000 / control_hz}
+
+        def diagnostics(self):
+            if isinstance(environment_diagnostics, Exception):
+                raise environment_diagnostics
+            return environment_diagnostics or {"failure_latched": False}
 
         def close(self):
             if fail_close:
@@ -480,4 +485,42 @@ def test_diagnostics_failure_does_not_mask_original_error_or_leak_details(tmp_pa
     assert report["transport_diagnostics"] == {"diagnostics_unavailable": True}
     assert report["cleanup_transport_diagnostics"] == {"diagnostics_unavailable": True}
     assert "private-session-token" not in json.dumps(report)
+    assert "private-session-token" not in capsys.readouterr().out
+
+
+def test_cli_records_bounded_environment_metadata_without_pixels_or_unknown_text(tmp_path, monkeypatch, capsys):
+    from dawn_rl import live_training
+    raw = {"failure_latched": True, "failure_kind": "private-session-token",
+           "exception": "private-session-token", "pixels": b"private-session-token",
+           "current": {"state": "private-session-token", "terminal_reason": "private-session-token",
+                       "distance_m": float("nan"), "valid_frames": 3, "invalidations": 0},
+           "recent_frames": [{"state": "gameplay", "sequence_id": i, "captured_at": i / 60,
+                              "pixels": b"private-session-token", "detail": "private-session-token"}
+                             for i in range(40)]}
+    args, directory, _, _ = fake_cli_launch(tmp_path, monkeypatch, environment_diagnostics=raw)
+    monkeypatch.setattr(live_training, "collect_rollout",
+                        lambda *a, **kw: (_ for _ in ()).throw(ConnectionError("private-session-token")))
+    assert main(args) == 1
+    report = json.loads((directory / "launch-error.json").read_text())
+    diagnostics = report["environment_diagnostics"]
+    assert diagnostics["failure_latched"] and diagnostics["failure_kind"] == "external"
+    assert diagnostics["current"]["state"] == "unknown"
+    assert diagnostics["current"]["terminal_reason"] == "other"
+    assert diagnostics["current"]["distance_m"] is None
+    assert diagnostics["current"]["valid_frames"] == 3
+    assert [frame["sequence_id"] for frame in diagnostics["recent_frames"]] == list(range(8, 40))
+    assert "private-session-token" not in json.dumps(report, allow_nan=False)
+    assert "private-session-token" not in capsys.readouterr().out
+
+
+def test_environment_diagnostics_failure_never_masks_primary_failure(tmp_path, monkeypatch, capsys):
+    from dawn_rl import live_training
+    args, directory, _, _ = fake_cli_launch(
+        tmp_path, monkeypatch, environment_diagnostics=RuntimeError("private-session-token"))
+    monkeypatch.setattr(live_training, "collect_rollout",
+                        lambda *a, **kw: (_ for _ in ()).throw(ConnectionError("private-session-token")))
+    assert main(args) == 1
+    report = json.loads((directory / "launch-error.json").read_text())
+    assert report["error_type"] == "ConnectionError"
+    assert report["environment_diagnostics"] == {"diagnostics_unavailable": True}
     assert "private-session-token" not in capsys.readouterr().out

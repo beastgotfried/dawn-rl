@@ -2,6 +2,7 @@
 from types import SimpleNamespace
 from collections import deque
 from dataclasses import replace
+import json
 import math
 import threading
 import time
@@ -406,6 +407,67 @@ def test_healthy_hold_renewal_keeps_receipts_and_lease_boundaries(clocked_env):
     assert env.transport.releases == 0
 
 
+def test_step_failure_latches_offending_frame_before_release_mutates_capture(clocked_env):
+    env, now, snapshot = clocked_env
+    previous = env._decision
+    trace = []
+    original_latest, original_release = env.capture.latest, env.transport.release
+
+    def latest(*, after_sequence=-1, timeout=0.25):
+        if after_sequence < 0:
+            return original_latest(after_sequence=after_sequence, timeout=timeout)
+        sample = replace(snapshot(2, now[0] - 0.005), valid_frames=3, invalidations=1)
+        env.capture.sample = sample
+        trace.append({"state": "gameplay", "sequence_id": 2, "captured_at": sample.captured_at,
+                      "generation": 1, "invalidations": 1, "valid_frames": 3})
+        return sample
+
+    def release():
+        original_release()
+        env.capture.sample.reading.state = "paused"
+        env.capture.sample.reading.distance_m = None
+        trace.clear()
+
+    env.capture.latest = latest
+    env.capture.recent_metadata = lambda: trace
+    env.transport.release = release
+    env._last_outcome_capture = 99.9
+    with pytest.raises(LiveEnvironmentError, match="invalid screen or source gap"):
+        env.step(HCRAction.ACCELERATE)
+    diagnostics = env.diagnostics()
+    assert diagnostics["failure_latched"] and diagnostics["failure_kind"] == "environment"
+    assert diagnostics["previous"]["captured_at"] == previous.captured_at
+    assert diagnostics["current"]["state"] == "gameplay"
+    assert diagnostics["current"]["distance_m"] == 2
+    assert diagnostics["current"]["valid_frames"] == 3
+    assert diagnostics["current"]["invalidations"] == 1
+    assert diagnostics["recent_frames"][-1]["captured_at"] > env._last_outcome_capture
+    assert diagnostics["held_action"] == int(HCRAction.ACCELERATE)
+    assert env._held_action == HCRAction.COAST and env.transport.releases == 1
+    diagnostics["current"]["state"] = "private-session-token"
+    diagnostics["recent_frames"].clear()
+    assert env.diagnostics()["current"]["state"] == "gameplay"
+    assert len(env.diagnostics()["recent_frames"]) == 1
+    assert "images" not in json.dumps(env.diagnostics())
+
+
+def test_diagnostic_trace_failure_keeps_snapshots_and_never_masks_control_error(clocked_env):
+    env, _, _ = clocked_env
+
+    def fail_trace():
+        raise RuntimeError("private-session-token")
+
+    env.capture.recent_metadata = fail_trace
+    env.transport.bad_action = True
+    with pytest.raises(LiveEnvironmentError, match="acknowledged"):
+        env.step(HCRAction.ACCELERATE)
+    diagnostics = env.diagnostics()
+    assert diagnostics["diagnostics_unavailable"]
+    assert diagnostics["previous"]["valid_frames"] == diagnostics["current"]["valid_frames"] == 4
+    assert env.transport.releases == 1
+    assert "private-session-token" not in json.dumps(diagnostics)
+
+
 def test_ten_hz_decisions_hold_for_a_hundred_ms_with_explicit_source_bound(clocked_env):
     env, now, _ = clocked_env
     env.timing = TimingConfig(capture_hz=60, history_hz=30, control_hz=10,
@@ -569,6 +631,23 @@ def test_fresh_head_processes_native_arrivals_with_thirty_hz_history(run_capture
     assert capture._latest.frame_timestamps == pytest.approx(tuple(captures[i] for i in (54, 56, 58, 60)))
     assert capture._latest.valid_frames == 4
     assert capture.metrics()["publication_age_p95_ms"] == pytest.approx(5)
+
+
+def test_recent_metadata_is_bounded_and_retains_history_holes_beyond_metric_reset(run_capture_synchronously):
+    captures = [100.0 + i / 60 for i in range(61) if i not in (50, 51, 52)]
+    capture, _ = run_capture_synchronously(captures, timing=TimingConfig(capture_hz=60, history_hz=30))
+    trace = capture.recent_metadata()
+    assert len(trace) == 32
+    assert trace[-1]["captured_at"] == captures[-1]
+    assert any(frame["valid_frames"] < 4 and frame["invalidations"] == 0 for frame in trace)
+    assert max(right["captured_at"] - left["captured_at"] for left, right in zip(trace, trace[1:])) > 0.05
+    assert all(len(frame["frame_timestamps"]) <= 4 for frame in trace)
+    capture.reset_metrics()
+    capture.invalidate()
+    assert capture.recent_metadata() == trace
+    trace[-1]["frame_timestamps"].clear()
+    assert len(capture.recent_metadata()[-1]["frame_timestamps"]) == 4
+    json.dumps(capture.recent_metadata(), allow_nan=False)
 
 
 def test_fresh_head_does_not_discard_arrival_after_missing_native_frame(run_capture_synchronously):

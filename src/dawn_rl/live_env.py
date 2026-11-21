@@ -102,6 +102,77 @@ class RaceSnapshot:
     frame_sequence_ids: tuple[int, ...] = ()
 
 
+def _diagnostic_number(value):
+    if type(value) not in (int, float):
+        return None
+    try:
+        return value if math.isfinite(value) else None
+    except OverflowError:
+        return None
+
+
+def _diagnostic_integer(value):
+    return value if type(value) is int and 0 <= value < 2 ** 63 else None
+
+
+def _safe_frame_metadata(value):
+    if not isinstance(value, dict):
+        return None
+    state = value.get("state")
+    reason = value.get("terminal_reason")
+    result = {
+        "state": state if state in ("gameplay", "terminal", "menu", "promotion", "paused", "bonus", "unknown") else "unknown",
+        "terminal_reason": reason if reason in (None, "terminal", "crash", "out_of_fuel", "revive_prompt", "driver_down") else "other",
+    }
+    for name in ("captured_at", "received_at", "published_at", "distance_m", "distance_confidence", "state_confidence"):
+        result[name] = _diagnostic_number(value.get(name))
+    for name in ("sequence_id", "generation", "invalidations", "valid_frames"):
+        result[name] = _diagnostic_integer(value.get(name))
+    for name, clean in (("frame_timestamps", _diagnostic_number), ("frame_sequence_ids", _diagnostic_integer)):
+        values = value.get(name)
+        result[name] = [clean(item) for item in values[-4:]] if isinstance(values, (list, tuple)) else []
+    return result
+
+
+def _snapshot_metadata(sample: RaceSnapshot | None) -> dict | None:
+    if sample is None:
+        return None
+    reading = sample.reading
+    return _safe_frame_metadata({
+        "state": reading.state, "terminal_reason": reading.terminal_reason,
+        "distance_m": reading.distance_m, "distance_confidence": reading.confidence,
+        "state_confidence": getattr(reading, "state_confidence", None),
+        **{name: getattr(sample, name) for name in (
+            "captured_at", "received_at", "published_at", "sequence_id", "generation",
+            "invalidations", "valid_frames", "frame_timestamps", "frame_sequence_ids")},
+    })
+
+
+def sanitize_environment_diagnostics(value: dict) -> dict:
+    """Bound and allowlist diagnostic metadata before any external reporting."""
+    if not isinstance(value, dict):
+        raise ValueError("environment diagnostics must be a metadata dictionary")
+    result = {"schema_version": 1, "scope": "live_race_environment",
+              "failure_latched": value.get("failure_latched") is True,
+              "previous": _safe_frame_metadata(value.get("previous")),
+              "current": _safe_frame_metadata(value.get("current"))}
+    if value.get("diagnostics_unavailable") is True:
+        result["diagnostics_unavailable"] = True
+    kind = value.get("failure_kind")
+    if kind is not None:
+        result["failure_kind"] = kind if kind in ("timing", "environment", "external") else "external"
+    for name in ("failed_at", "held_until", "next_control_tick"):
+        if name in value:
+            result[name] = _diagnostic_number(value[name])
+    for name in ("episode_id", "sampled_action", "held_action"):
+        if name in value:
+            result[name] = _diagnostic_integer(value[name])
+    trace = value.get("recent_frames")
+    result["recent_frames"] = [_safe_frame_metadata(row) for row in trace[-32:]
+                               if isinstance(row, dict)] if isinstance(trace, (list, tuple)) else []
+    return result
+
+
 class _SourceCadence:
     """Choose arrival frames against source-time slots, never a host poll phase.
 
@@ -164,6 +235,7 @@ class RaceCapture:
         self._last_processed_capture: float | None = None
         self._last_gameplay_capture: float | None = None
         self._metrics = deque(maxlen=18000)
+        self._recent_frames = deque(maxlen=32)
         self._thread = threading.Thread(target=self._run, name="dawn-race-perception", daemon=True)
         self._thread.start()
 
@@ -226,6 +298,7 @@ class RaceCapture:
                                                 self.builder.timestamps if images is not None else (),
                                                 self.builder.sequence_ids if images is not None else ())
                     self._metrics.append((frame.captured_at, published, reading.state))
+                    self._recent_frames.append(_snapshot_metadata(self._latest))
                     self._condition.notify_all()
         except BaseException as exc:
             with self._condition:
@@ -281,6 +354,15 @@ class RaceCapture:
         with self._condition:
             self._metrics.clear()
 
+    def recent_metadata(self) -> list[dict]:
+        """Latest bounded frame trace, including frames after the last good action."""
+        if not self._condition.acquire(timeout=0.005):
+            raise LiveEnvironmentError("recent frame metadata lock is unavailable")
+        try:
+            return [_safe_frame_metadata(row) for row in self._recent_frames]
+        finally:
+            self._condition.release()
+
     def close(self):
         self._stop.set()
         with self._condition:
@@ -317,6 +399,7 @@ class LiveRaceEnv:
         self._held_action = HCRAction.COAST
         self._held_until = 0.0
         self._lease_expirations: int | None = None
+        self._failure_diagnostics: dict | None = None
 
     def _info(self, sample: RaceSnapshot) -> dict:
         return {"episode_id": self._episode, "source_sequence_id": sample.sequence_id,
@@ -439,6 +522,7 @@ class LiveRaceEnv:
         previous = self._decision
         if self._closed or self._halted or previous is None:
             raise LiveEnvironmentError("reset must establish gameplay before step")
+        current = sample = None
         try:
             self._fresh(previous, limit=self.timing.max_action_age_seconds)
             current = self.capture.latest(timeout=self.config.frame_timeout_seconds)
@@ -553,10 +637,45 @@ class LiveRaceEnv:
             return observation, reward, terminal, truncated, info
         except TerminalBeforeDispatch:
             raise
-        except BaseException:
+        except BaseException as exc:
+            self._latch_step_failure(previous, sample if sample is not None else current, action, exc)
             self._decision = None
             self._release()
             raise
+
+    def _latch_step_failure(self, previous, current, action, error):
+        # Preserve evidence BEFORE release/halt/reset changes the current frame.
+        # Diagnostics must never replace the original exception or delay release
+        # with device calls, image serialization, or unbounded history copying.
+        try:
+            recent = getattr(self.capture, "recent_metadata", None)
+            record = {
+                "failure_latched": True, "episode_id": self._episode,
+                "failure_kind": ("timing" if isinstance(error, LiveTimingError) else
+                                 "environment" if isinstance(error, LiveEnvironmentError) else "external"),
+                "failed_at": time.monotonic(), "sampled_action": int(action),
+                "held_action": int(self._held_action), "held_until": self._held_until,
+                "next_control_tick": self._next_tick,
+                "previous": _snapshot_metadata(previous), "current": _snapshot_metadata(current),
+                "recent_frames": [],
+            }
+            try:
+                record["recent_frames"] = recent() if callable(recent) else []
+            except Exception:
+                record["diagnostics_unavailable"] = True
+            self._failure_diagnostics = sanitize_environment_diagnostics(record)
+        except Exception:
+            self._failure_diagnostics = {"failure_latched": True, "diagnostics_unavailable": True}
+
+    def diagnostics(self) -> dict:
+        """Return an owned, sanitized copy of the most recent step failure."""
+        latched = getattr(self, "_failure_diagnostics", None)
+        if latched is not None:
+            return sanitize_environment_diagnostics(latched)
+        return sanitize_environment_diagnostics({
+            "failure_latched": False, "previous": _snapshot_metadata(self._decision),
+            "recent_frames": self.capture.recent_metadata(),
+        })
 
     def halt(self):
         self._release()

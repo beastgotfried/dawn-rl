@@ -26,7 +26,7 @@ import threading
 
 from .emulator_stream import EmulatorStreamConfig, TRANSPORT_FAILURE_CODES
 from .hud_observations import HudCalibration
-from .live_env import LiveEnvConfig, RaceControls
+from .live_env import LiveEnvConfig, RaceControls, sanitize_environment_diagnostics
 from .race_vision import RaceCalibration
 from .realtime import TimingConfig
 
@@ -166,6 +166,16 @@ def _transport_diagnostics(transport) -> dict | None:
     return result
 
 
+def _environment_diagnostics(env) -> dict | None:
+    diagnostic = getattr(env, "diagnostics", None)
+    if not callable(diagnostic):
+        return None
+    try:
+        return sanitize_environment_diagnostics(diagnostic())
+    except Exception:
+        return {"diagnostics_unavailable": True}
+
+
 def parser():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("mode", choices=("check", "validate", "train"))
@@ -303,6 +313,9 @@ def main(argv=None) -> int:
         # transport credentials. Keep unknown third-party messages private.
         if isinstance(exc, (LiveEnvironmentError, CollectionError, RewardUnavailable)):
             failure["diagnostic"] = str(exc)
+        diagnostics = _environment_diagnostics(env)
+        if diagnostics is not None:
+            failure["environment_diagnostics"] = diagnostics
         diagnostics = _transport_diagnostics(transport)
         if diagnostics is not None:
             failure["transport_diagnostics"] = diagnostics
@@ -322,6 +335,10 @@ def main(argv=None) -> int:
                        "environment_closed": False, "message": "Environment cleanup could not be confirmed."}
         finally:
             if failure is not None:
+                if "environment_diagnostics" not in failure:
+                    diagnostics = _environment_diagnostics(env)
+                    if diagnostics is not None:
+                        failure["environment_diagnostics"] = diagnostics
                 diagnostics = _transport_diagnostics(transport)
                 if diagnostics is not None:
                     failure["cleanup_transport_diagnostics"] = diagnostics

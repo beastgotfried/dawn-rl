@@ -31,6 +31,13 @@ Inference access does not train or update Astra's weights.
   decisions, with freshness checks and expiring held controls. Live Android
   rates and persistent controls remain unverified; see
   [the realtime setup](docs/hcr-realtime.md).
+- Project-side continuous RGB ingestion now handles source-clock conversion,
+  explicit row orientation, and latest-frame buffering. The current bound device
+  interface still needs a streaming/held-input extension; the exact proposed
+  transport and verification steps are in [the streaming design](docs/hcr-streaming-transport.md).
+- The HUD PPO learner and advisory between-episode Parsewave reviewer are
+  implemented and tested independently. A live rollout collector, verified
+  rewards/resets, and persistent device transport remain outstanding.
 
 Training has not started. The mock uses synthetic physics and zero image frames;
 its rewards cannot demonstrate real-game performance. The live recorder provides
@@ -70,8 +77,11 @@ checkpoint. It neither drives the emulator nor runs HCR training.
 
 The policy uses a 16/32/32-channel residual CNN, a 256-feature projection, a
 128-unit decision MLP, and policy/value heads. Frame history is RGB uint8 at
-160×72, stacked chronologically as 12 channels. PPO is the intended first
-training algorithm; its live collector and training loop remain to be built.
+160×72, stacked chronologically as 12 channels. The HUD-aware model now has a
+clipped PPO/GAE learner in `dawn_rl.ppo`, including policy-version checks and
+resumable optimizer checkpoints. Its live collector and training loop remain
+to be built. Training must sample actions from one frozen rollout policy;
+the current timed acting diagnostic uses argmax for evaluation only.
 See [visual policy setup](docs/visual-policy.md) for the API, input timing rules,
 benchmark scope, and how gameplay performance will be evaluated.
 

@@ -1,9 +1,12 @@
 # HUD-aware policy and timed controller
 
-The new model and offline control runtime are implemented. **Live 30 FPS / 20 Hz
+The model, offline control runtime, stream-frame receiver, and PPO learner are
+implemented. **Live 30 FPS / 20 Hz
 Android operation is not established, and gameplay training has not started.**
 The current device recorder is still a serial screenshot/longpress utility;
 it cannot be substituted for the streaming and persistent-control interfaces.
+See [the continuous transport design](hcr-streaming-transport.md) for the
+emulator APIs, proposed device integration, and current integration gap.
 
 ## Observation and network
 
@@ -45,7 +48,7 @@ Every 50 ms control tick normalizes the **three current action scores** using
 softmax and chooses argmax. There is no vote or maximum over twenty different
 moments, no one-second wait, and no claim that a softmax score is calibrated
 driving confidence. Repeated decisions may retain the same held pedal. For
-future PPO learning, the network also supports categorical action sampling,
+PPO learning, the network also supports categorical action sampling,
 log probabilities, entropy, and values; always taking argmax during collection
 would remove that intended exploration.
 
@@ -74,6 +77,8 @@ The controller checks age before inference and again before dispatch, releases
 on stale/invalid data, and never extends an action based on a repeated source
 frame. Missed deadlines are skipped, rather than sending catch-up bursts.
 The setup is an acting diagnostic: it has no optimizer or gameplay trainer.
+The separate `ppo.py` learner performs clipped updates on supplied rollouts;
+it does not turn this deterministic controller into a training collector.
 
 `ExpiringControlSink` preserves held state across repeated actions and has an
 independent expiry thread. It attempts release on errors and shutdown, including
@@ -145,9 +150,15 @@ Before any unattended gameplay training:
    input delay during gameplay, including hills and landings.
 4. Validate screen-state/terminal detection, rewards, HUD layout, and repeatable
    resets. A `gameplay=True` flag is an interface contract, not a classifier.
-5. Add PPO rollout storage and learning with a defined timing protocol. Learning
-   updates must not leave a real-time game running unobserved with held controls.
+5. Connect the implemented PPO learner to a live sampling collector with a
+   defined timing protocol. Learning updates must not leave a real-time game
+   running unobserved with held controls.
 
-The user requested notification before training. This setup starts no gameplay
-training and exposes no CLI that silently substitutes the slow recorder for
-the required live backend.
+Gameplay training is authorized once these live gates pass. The optional
+`episode_review.py` adapter accepts measured episode summaries and up to four
+saved images through the existing Parsewave/Pi route. Its output is advisory
+text; it cannot change actions, rewards, hyperparameters, or weights. Halt the
+game and release pedals before updates or LLM review.
+
+This setup starts no gameplay training and exposes no CLI that silently
+substitutes the slow recorder for the required live backend.

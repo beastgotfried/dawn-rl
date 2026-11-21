@@ -5,7 +5,9 @@
 ``train`` requires the same live rate/age checks before its first PPO update.
 The legacy profile prepares 30 Hz observations for 20 Hz decisions. The
 fresh-head profile prepares native 60 Hz heads with four frames spaced at
-30 Hz, retaining the same 20 Hz decisions and model input shapes.
+30 Hz and explicitly selects either 20 Hz or 10 Hz decisions. Model input
+shapes stay unchanged. Resumed discount changes require --override-discounts;
+all other configured PPO parameters must match the saved learner.
 The caller must supply a supported session-owned emulator endpoint. This CLI
 does not discover endpoints, read device-session credentials, launch an AVD,
 or silently fall back to screenshots/longpresses.
@@ -13,7 +15,7 @@ or silently fall back to screenshots/longpresses.
 from __future__ import annotations
 
 import argparse
-from dataclasses import asdict
+from dataclasses import asdict, replace
 import hashlib
 import importlib.util
 import json
@@ -40,11 +42,14 @@ def read_configuration(path: Path) -> dict:
         raise ValueError("credentials must be supplied by the owning integration, never committed in config")
     transport = EmulatorStreamConfig(**payload["transport"])
     timing = TimingConfig(**payload["timing"])
-    if (timing.capture_hz, timing.history_hz, timing.control_hz) not in ((30, None, 20), (60, 30, 20)):
-        raise ValueError("this HCR1 experiment requires 20 Hz control and either 30 Hz observations "
-                         "with default history, or 60 Hz fresh heads with 30 Hz history")
+    if (timing.capture_hz, timing.history_hz, timing.control_hz) not in (
+            (30, None, 20), (60, 30, 20), (60, 30, 10)):
+        raise ValueError("this HCR1 experiment requires 20 Hz control with 30 Hz observations/default history, "
+                         "or 10/20 Hz control with 60 Hz fresh heads and 30 Hz history")
     if timing.max_action_age_seconds != transport.max_action_age_seconds:
         raise ValueError("transport and actor action-age bounds must match")
+    if timing.max_action_age_seconds + 1e-9 < 1.0 / timing.control_hz + timing.max_frame_age_seconds:
+        raise ValueError("action-age bound must cover one control period plus maximum input-frame age")
     hud = HudCalibration(**payload["hud_calibration"])
     if (transport.width, transport.height) != (hud.screen_width, hud.screen_height):
         raise ValueError("HUD geometry must match streamed pixels")
@@ -111,13 +116,34 @@ def validate_measurements(metrics: dict, *, min_transitions: int = 100,
         if (isinstance(value, bool) or not isinstance(value, (int, float))
                 or not math.isfinite(value) or not minimum <= value <= maximum):
             failures.append(f"{name} must be within {minimum}–{maximum}")
-    for name, maximum in (("source_age_at_schedule_p95_ms", 100.0), ("action_interval_p95_ms", 60.0)):
+    for name, maximum in (("source_age_at_schedule_p95_ms", 100.0),
+                          ("action_interval_p95_ms", 1.2 * 1000 / timing.control_hz)):
         value = metrics.get(name)
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value >= maximum:
             failures.append(f"{name} exceeded or lacked the {maximum} ms bound")
     if metrics.get("transitions", 0) < min_transitions:
         failures.append(f"validation needs at least {min_transitions} consecutive valid race transitions")
     return failures
+
+
+def _configure_resumed_ppo(trainer, configured, *, override_discounts: bool = False) -> dict:
+    """Require explicit discount migration; preserve the loaded learner state."""
+    previous, requested = asdict(trainer.config), asdict(configured)
+    changed = {name for name in previous if previous[name] != requested[name]}
+    forbidden = changed - {"gamma", "gae_lambda"}
+    if forbidden:
+        raise ValueError("resumed PPO configuration differs in " + ", ".join(sorted(forbidden))
+                         + "; --override-discounts permits only gamma and gae_lambda")
+    if changed and not override_discounts:
+        raise ValueError("resumed PPO discounts differ from configuration; use --override-discounts "
+                         "to explicitly change gamma/gae_lambda while retaining learner state")
+    if changed:
+        trainer.config = replace(trainer.config, gamma=configured.gamma, gae_lambda=configured.gae_lambda)
+    effective = asdict(trainer.config)
+    return {"resumed": True, "discount_override_requested": override_discounts,
+            "checkpoint_ppo": previous, "effective_ppo": effective,
+            "discount_overrides": {name: {"previous": previous[name], "effective": effective[name]}
+                                   for name in sorted(changed)}}
 
 
 def _transport_diagnostics(transport) -> dict | None:
@@ -148,6 +174,8 @@ def parser():
     models = p.add_mutually_exclusive_group()
     models.add_argument("--checkpoint", type=Path)
     models.add_argument("--resume", type=Path)
+    p.add_argument("--override-discounts", action="store_true",
+                   help="On resume, explicitly replace only gamma/gae_lambda with configured values; other PPO settings must match.")
     p.add_argument("--device", choices=("cpu", "mps"), default="cpu")
     p.add_argument("--max-updates", type=int, default=10)
     p.add_argument("--max-transitions", type=int, default=5120)
@@ -182,6 +210,8 @@ def main(argv=None) -> int:
         return 2
     if args.run_dir is None or (args.checkpoint is None and args.resume is None):
         p.error("validate/train require --run-dir and --checkpoint or --resume")
+    if args.override_discounts and args.resume is None:
+        p.error("--override-discounts requires --resume")
     if args.run_dir.exists():
         p.error("use a new run directory; existing runs are never overwritten")
     if not 100 <= args.validation_steps <= 2000:
@@ -209,6 +239,13 @@ def main(argv=None) -> int:
     trainer = (PPOTrainer.load_checkpoint(args.resume, device=args.device) if args.resume else
                PPOTrainer(HudImpalaActorCritic.load_checkpoint(args.checkpoint), config,
                           device=args.device, seed=args.seed))
+    try:
+        report["learner_configuration"] = (
+            _configure_resumed_ppo(trainer, config, override_discounts=args.override_discounts) if args.resume else
+            {"resumed": False, "discount_override_requested": False, "checkpoint_ppo": None,
+             "effective_ppo": asdict(trainer.config), "discount_overrides": {}})
+    except (ValueError, TypeError) as exc:
+        p.error(str(exc))
     # Finish warmup before opening controls or starting a race.
     with torch.inference_mode():
         warmup = {name: torch.zeros((1, *shape), dtype=torch.uint8, device=trainer.device)

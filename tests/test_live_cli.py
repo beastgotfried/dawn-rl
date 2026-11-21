@@ -1,10 +1,12 @@
 import json
+from dataclasses import asdict, replace
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from dawn_rl.live_cli import check_configuration, main, read_configuration, validate_measurements
+from dawn_rl.live_cli import (_configure_resumed_ppo, check_configuration, main,
+                             read_configuration, validate_measurements)
 from dawn_rl.realtime import TimingConfig
 
 
@@ -50,16 +52,18 @@ def test_live_config_rejects_silent_rate_downgrade(tmp_path):
         read_configuration(path)
 
 
-@pytest.mark.parametrize("capture,history", [(30, None), (60, 30)])
-def test_explicit_profiles_report_distinct_capture_history_and_action_targets(tmp_path, capture, history):
+@pytest.mark.parametrize("capture,history,control", [(30, None, 20), (60, 30, 20), (60, 30, 10)])
+def test_explicit_profiles_report_distinct_capture_history_and_action_targets(tmp_path, capture, history, control):
     path, value = configuration(tmp_path)
-    value["timing"].update(capture_hz=capture, history_hz=history)
+    value["timing"].update(capture_hz=capture, history_hz=history, control_hz=control)
+    if control == 10:
+        value["timing"]["max_action_age_seconds"] = value["transport"]["max_action_age_seconds"] = 0.2
     path.write_text(json.dumps(value))
     loaded = read_configuration(path)
     report = check_configuration(loaded)
     assert report["capture_hz_target"] == capture
     assert report["history_hz_target"] == 30
-    assert report["control_hz_target"] == 20
+    assert report["control_hz_target"] == control
     assert report["device_contacted"] is False
 
 
@@ -71,6 +75,15 @@ def test_other_rate_combinations_are_not_silently_treated_as_supported_profiles(
     value["timing"].update(capture_hz=capture, history_hz=history, control_hz=control)
     path.write_text(json.dumps(value))
     with pytest.raises(ValueError, match="20 Hz control"):
+        read_configuration(path)
+
+
+def test_ten_hz_profile_rejects_the_old_short_action_lease(tmp_path):
+    path, value = configuration(tmp_path)
+    value["timing"].update(capture_hz=60, history_hz=30, control_hz=10)
+    value["timing"]["max_action_age_seconds"] = value["transport"]["max_action_age_seconds"] = 0.1
+    path.write_text(json.dumps(value))
+    with pytest.raises(ValueError, match="one control period plus maximum input-frame age"):
         read_configuration(path)
 
 
@@ -119,6 +132,19 @@ def test_fresh_head_measurements_require_sixty_hz_without_relaxing_control_or_ag
         assert validate_measurements({**good, "observed_source_hz": capture}, timing=timing) == []
 
 
+def test_ten_hz_gate_scales_action_interval_but_keeps_source_freshness_bound():
+    timing = TimingConfig(capture_hz=60, history_hz=30, control_hz=10, max_action_age_seconds=0.2)
+    good = {"observed_source_hz": 59.8, "scheduled_action_hz": 9.95,
+            "source_age_at_schedule_p95_ms": 28, "action_interval_p95_ms": 103,
+            "transitions": 200}
+    assert validate_measurements(good, timing=timing) == []
+    for key, bad in [("scheduled_action_hz", 8.9), ("scheduled_action_hz", 11.1),
+                     ("scheduled_action_hz", 20), ("action_interval_p95_ms", 120),
+                     ("source_age_at_schedule_p95_ms", 100)]:
+        assert validate_measurements({**good, key: bad}, timing=timing)
+    assert validate_measurements({**good, "action_interval_p95_ms": 119.9}, timing=timing) == []
+
+
 def test_check_reports_missing_protobuf_namespace_without_import_crash(tmp_path, monkeypatch):
     from dawn_rl import live_cli
     _, value = configuration(tmp_path)
@@ -136,14 +162,16 @@ def test_check_reports_missing_protobuf_namespace_without_import_crash(tmp_path,
 
 
 def fake_cli_launch(tmp_path, monkeypatch, *, fail_start=False, fail_close=False, fresh_head=False,
-                    transport_diagnostics=None):
+                    transport_diagnostics=None, control_hz=20):
     """Only test CLI lifecycle/reporting; absolutely no real backend is opened."""
     import torch
     from dawn_rl import emulator_stream, live_cli, live_env, live_training, ppo, race_vision
 
     path, payload = configuration(tmp_path)
     if fresh_head:
-        payload["timing"].update(capture_hz=60, history_hz=30)
+        payload["timing"].update(capture_hz=60, history_hz=30, control_hz=control_hz)
+        if control_hz == 10:
+            payload["timing"]["max_action_age_seconds"] = payload["transport"]["max_action_age_seconds"] = 0.2
         path.write_text(json.dumps(payload))
     monkeypatch.setattr(live_cli, "check_configuration", lambda _: {
         "configuration_complete": True, "live_validated": False,
@@ -162,7 +190,8 @@ def fake_cli_launch(tmp_path, monkeypatch, *, fail_start=False, fail_close=False
             self.sampled_warmups += 1
 
     trainer = SimpleNamespace(model=FakeModel(), device="cpu", optimizer_steps=7,
-                              policy_version=3, rollouts_processed=3, transitions_processed=24)
+                              policy_version=3, rollouts_processed=3, transitions_processed=24,
+                              config=ppo.PPOConfig(**payload["ppo"]))
     monkeypatch.setattr(ppo, "PPOTrainer", SimpleNamespace(load_checkpoint=lambda *a, **kw: trainer))
     monkeypatch.setattr(torch, "set_num_threads", lambda _: None)
     monkeypatch.setattr(torch, "manual_seed", lambda _: None)
@@ -198,8 +227,8 @@ def fake_cli_launch(tmp_path, monkeypatch, *, fail_start=False, fail_close=False
             pass
 
         def metrics(self):
-            return {"observed_source_hz": 60 if fresh_head else 30, "scheduled_action_hz": 20,
-                    "source_age_at_schedule_p95_ms": 40, "action_interval_p95_ms": 50}
+            return {"observed_source_hz": 60 if fresh_head else 30, "scheduled_action_hz": control_hz,
+                    "source_age_at_schedule_p95_ms": 40, "action_interval_p95_ms": 1000 / control_hz}
 
         def close(self):
             if fail_close:
@@ -222,6 +251,99 @@ def test_cli_passes_fresh_head_profile_to_live_measurement_gate(tmp_path, monkey
     assert validation["measurements"]["observed_source_hz"] == 60
     assert validation["optimizer_updates"] == 0
     assert handlers == original
+
+
+@pytest.mark.parametrize("override", [False, True])
+def test_resume_discount_migration_is_explicit_and_recorded_before_device_start(tmp_path, monkeypatch, capsys, override):
+    args, directory, _, _ = fake_cli_launch(tmp_path, monkeypatch, fresh_head=True, control_hz=10)
+    path = Path(args[args.index("--config") + 1])
+    payload = json.loads(path.read_text())
+    previous = dict(payload["ppo"])
+    payload["ppo"].update(gamma=0.9801, gae_lambda=0.9025)
+    path.write_text(json.dumps(payload))
+    if not override:
+        with pytest.raises(SystemExit) as failed:
+            main(args)
+        assert failed.value.code == 2
+        assert "--override-discounts" in capsys.readouterr().err
+        assert not directory.exists()
+        return
+    assert main([*args, "--override-discounts"]) == 0
+    provenance = json.loads((directory / "readiness.json").read_text())["learner_configuration"]
+    assert provenance["checkpoint_ppo"] == previous
+    assert provenance["effective_ppo"] == payload["ppo"]
+    assert provenance["discount_override_requested"] is True
+    assert provenance["discount_overrides"] == {
+        "gamma": {"previous": 0.99, "effective": 0.9801},
+        "gae_lambda": {"previous": 0.95, "effective": 0.9025},
+    }
+    validation = json.loads((directory / "validation.json").read_text())
+    assert validation["passed"] and validation["measurements"]["scheduled_action_hz"] == 10
+    assert validation["optimizer_updates"] == 0
+
+
+@pytest.mark.parametrize("field,value", [("learning_rate", 1e-4), ("entropy_coef", 0.02), ("epochs", 2)])
+@pytest.mark.parametrize("override", [False, True])
+def test_resume_never_silently_overrides_other_ppo_settings(field, value, override):
+    from dawn_rl.ppo import PPOConfig
+    original = PPOConfig()
+    trainer = SimpleNamespace(config=original)
+    requested = replace(original, gamma=0.9801, gae_lambda=0.9025, **{field: value})
+    with pytest.raises(ValueError, match=field):
+        _configure_resumed_ppo(trainer, requested, override_discounts=override)
+    assert trainer.config is original
+
+
+def test_discount_override_requires_a_resumed_learner(tmp_path, monkeypatch, capsys):
+    args, directory, _, _ = fake_cli_launch(tmp_path, monkeypatch)
+    args[args.index("--resume")] = "--checkpoint"
+    with pytest.raises(SystemExit) as failed:
+        main([*args, "--override-discounts"])
+    assert failed.value.code == 2
+    assert "requires --resume" in capsys.readouterr().err
+    assert not directory.exists()
+
+
+def test_discount_migration_preserves_loaded_weights_optimizer_counters_and_rng(tmp_path):
+    import copy
+    import torch
+    from dawn_rl.hud_policy import HudImpalaActorCritic, HudPolicyConfig
+    from dawn_rl.ppo import PPOTrainer
+
+    original = PPOTrainer(HudImpalaActorCritic(HudPolicyConfig(
+        image_height=16, image_width=32, depths=(4, 8, 8), embedding_dim=32,
+        hidden_dim=16, hud_embedding_dim=8, fuel_height=8, fuel_width=32,
+        rpm_height=16, rpm_width=16)))
+    # Populate real Adam moments in this synthetic checkpoint, without any device.
+    for parameter in original.model.parameters():
+        parameter.grad = torch.full_like(parameter, 0.001)
+    original.optimizer.step()
+    original.optimizer.zero_grad(set_to_none=True)
+    original.policy_version = original.optimizer_steps = original.rollouts_processed = 1
+    original.transitions_processed = 4
+    original.save_checkpoint(tmp_path / "old.pt")
+    resumed = PPOTrainer.load_checkpoint(tmp_path / "old.pt")
+    model, optimizer = resumed.model, resumed.optimizer
+    weights = copy.deepcopy(model.state_dict())
+    optimizer_state = copy.deepcopy(optimizer.state_dict())
+    shuffle_state, torch_state = resumed.shuffle_generator.get_state(), torch.get_rng_state()
+    requested = replace(resumed.config, gamma=0.99 ** 2, gae_lambda=0.95 ** 2)
+    provenance = _configure_resumed_ppo(resumed, requested, override_discounts=True)
+    assert resumed.model is model and resumed.optimizer is optimizer
+    assert resumed.policy_version == resumed.optimizer_steps == resumed.rollouts_processed == 1
+    assert resumed.transitions_processed == 4
+    assert torch.equal(resumed.shuffle_generator.get_state(), shuffle_state)
+    assert torch.equal(torch.get_rng_state(), torch_state)
+    assert all(torch.equal(weights[name], value) for name, value in resumed.model.state_dict().items())
+    assert resumed.optimizer.state_dict()["param_groups"] == optimizer_state["param_groups"]
+    for parameter, values in resumed.optimizer.state_dict()["state"].items():
+        assert all(torch.equal(value, optimizer_state["state"][parameter][name]) for name, value in values.items())
+    assert provenance["effective_ppo"] == asdict(requested)
+    resumed.save_checkpoint(tmp_path / "new.pt")
+    future = PPOTrainer.load_checkpoint(tmp_path / "new.pt")
+    matching = _configure_resumed_ppo(future, requested)
+    assert matching["discount_overrides"] == {} and not matching["discount_override_requested"]
+    assert future.config == requested and future.optimizer_steps == 1 and future.transitions_processed == 4
 
 
 def test_failed_resumed_launch_does_not_claim_new_optimizer_steps(tmp_path, monkeypatch, capsys):

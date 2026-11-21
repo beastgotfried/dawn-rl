@@ -1,0 +1,108 @@
+{
+  "schema_version": 1,
+  "transport": {
+    "endpoint": "127.0.0.1:8554",
+    "row_order": "top_down",
+    "rotate_quarter_turns": 0,
+    "touch_rotation_quarter_turns": 1,
+    "expected_rotation": 1,
+    "source_uncertainty_seconds": 0.002,
+    "width": 1200,
+    "height": 540,
+    "display_width": 2400,
+    "display_height": 1080,
+    "accelerate": [
+      2140,
+      880
+    ],
+    "brake_reverse": [
+      388,
+      880
+    ],
+    "max_action_age_seconds": 0.2
+  },
+  "timing": {
+    "capture_hz": 60.0,
+    "history_hz": 30.0,
+    "control_hz": 10.0,
+    "max_frame_age_seconds": 0.04,
+    "max_action_age_seconds": 0.2,
+    "max_history_gap_seconds": 0.075
+  },
+  "hud_calibration": {
+    "screen_width": 1200,
+    "screen_height": 540,
+    "fuel_roi": [
+      170,
+      6,
+      314,
+      39
+    ],
+    "rpm_roi": [
+      460,
+      400,
+      615,
+      538
+    ]
+  },
+  "race_calibration": "artifacts/live-setup/race-calibration.json",
+  "controls": {
+    "start": [
+      1798,
+      730
+    ],
+    "start_regular": [
+      1260,
+      930
+    ],
+    "pause": [
+      2234,
+      80
+    ],
+    "restart": [
+      1260,
+      470
+    ],
+    "terminal_restart": [
+      1640,
+      690
+    ],
+    "bonus_dismiss": [
+      1578,
+      160
+    ],
+    "revive_dismiss": [
+      1670,
+      140
+    ]
+  },
+  "environment": {
+    "reset_timeout_seconds": 15.0,
+    "pause_timeout_seconds": 3.0,
+    "frame_timeout_seconds": 0.25,
+    "max_episode_seconds": 60.0,
+    "max_initial_distance_m": 2.0
+  },
+  "reward": {
+    "distance_scale": 0.1,
+    "terminal_penalty": -5.0,
+    "max_speed_mps": 100.0,
+    "quantization_slack_m": 1.0,
+    "min_confidence": 0.9,
+    "max_gap_seconds": 0.25,
+    "missing_grace_seconds": 4.0
+  },
+  "ppo": {
+    "learning_rate": 0.00025,
+    "gamma": 0.9801,
+    "gae_lambda": 0.9025,
+    "clip_coef": 0.2,
+    "entropy_coef": 0.01,
+    "value_coef": 0.5,
+    "max_grad_norm": 0.5,
+    "epochs": 4,
+    "minibatch_size": 32,
+    "normalize_advantages": true,
+    "target_kl": 0.03
+  }
+}

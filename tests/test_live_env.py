@@ -340,6 +340,7 @@ def clocked_env(monkeypatch):
 
     env = LiveRaceEnv.__new__(LiveRaceEnv)
     env.transport, env.capture = Pedals(), Capture()
+    env._transport_factory, env._stream_epoch, env._failure_diagnostics = None, 0, None
     env.reward, env.controls, env.config, env.timing = Reward(), RaceControls(), LiveEnvConfig(), TimingConfig()
     env._decision = env.capture.sample
     env.reward.reset(env._decision.reading, env._decision.captured_at)

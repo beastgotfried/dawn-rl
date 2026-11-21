@@ -1,10 +1,11 @@
 """Halting closes a recognized revive modal without starting another race."""
 from dataclasses import replace
+import json
 
 import pytest
 
 from dawn_rl.hcr import HCRAction
-from dawn_rl.live_env import LiveEnvironmentError
+from dawn_rl.live_env import LiveEnvironmentError, sanitize_environment_diagnostics
 from test_live_env import clocked_env
 
 
@@ -86,9 +87,104 @@ def test_failed_dismissal_command_prevents_halt_confirmation(clocked_env):
         env.halt()
     assert not env._halted and reads == ["revive"]
     assert events == [("release",), ("release",), ("tap", 1670, 140)]
+    diagnostics = env.diagnostics()
+    assert diagnostics["halt_stage"] == diagnostics["halt_menu_action"] == "revive_dismiss"
+    assert diagnostics["halt_entry"]["terminal_reason"] == "revive_prompt"
+    assert diagnostics["halt_menu_frame"]["sequence_id"] == diagnostics["current"]["sequence_id"]
 
 
 def test_normal_terminal_still_halts_without_menu_input(clocked_env):
     env, events, reads = scripted_halt(clocked_env, ["terminal"])
     env.halt()
     assert env._halted and reads == ["terminal"] and events == [("release",)]
+
+
+def test_unknown_result_after_revive_retains_entry_action_and_bounded_trace(clocked_env):
+    env, events, _ = scripted_halt(clocked_env, ["revive", "unknown"])
+    prior_sequence = env._decision.sequence_id
+    trace = [{"state": "unknown", "sequence_id": index, "authorization": "private-session-token"}
+             for index in range(64)]
+    env.capture.recent_metadata = lambda: trace
+    with pytest.raises(LiveEnvironmentError, match="could not verify stopped gameplay"):
+        env.halt()
+    diagnostics = env.diagnostics()
+    assert diagnostics["failure_latched"] and diagnostics["failure_kind"] == "halt"
+    assert diagnostics["halt_stage"] == "timeout"
+    assert diagnostics["previous"]["sequence_id"] == prior_sequence
+    assert diagnostics["halt_entry"]["state"] == "terminal"
+    assert diagnostics["halt_entry"]["terminal_reason"] == "revive_prompt"
+    assert diagnostics["halt_menu_action"] == "revive_dismiss"
+    assert diagnostics["halt_menu_frame"]["sequence_id"] == diagnostics["halt_entry"]["sequence_id"]
+    assert diagnostics["current"]["state"] == "unknown"
+    assert diagnostics["current"]["sequence_id"] > diagnostics["halt_entry"]["sequence_id"]
+    assert diagnostics["failed_at"] > diagnostics["halt_started_at"]
+    assert [row["sequence_id"] for row in diagnostics["recent_frames"]] == list(range(32, 64))
+    assert "private-session-token" not in json.dumps(diagnostics, allow_nan=False)
+    assert env._held_action == HCRAction.COAST and not env._halted
+    assert [event for event in events if event[0] == "tap"] == [("tap", 1670, 140)]
+    trace.clear()  # Subsequent capture cleanup cannot erase the failure record.
+    diagnostics["halt_entry"]["state"] = "gameplay"
+    assert len(env.diagnostics()["recent_frames"]) == 32
+    assert env.diagnostics()["halt_entry"]["state"] == "terminal"
+
+
+def test_missing_first_halt_frame_keeps_preceding_decision_and_release(clocked_env):
+    env, events, _ = scripted_halt(clocked_env, ["terminal"])
+    prior_sequence = env._decision.sequence_id
+
+    def no_frame(**kwargs):
+        raise LiveEnvironmentError("frame source failed")
+
+    env.capture.latest = no_frame
+    with pytest.raises(LiveEnvironmentError, match="frame source failed"):
+        env.halt()
+    diagnostics = env.diagnostics()
+    assert diagnostics["halt_stage"] == "initial_frame"
+    assert diagnostics["halt_entry"] is diagnostics["current"] is None
+    assert diagnostics["previous"]["sequence_id"] == prior_sequence
+    assert diagnostics["halt_menu_action"] is None
+    assert events == [("release",)] and env._decision is None
+
+
+def test_halt_failure_does_not_overwrite_a_latched_driving_failure(clocked_env):
+    env, _, _ = scripted_halt(clocked_env, ["unknown"])
+    original = {"failure_latched": True, "failure_kind": "timing", "failed_at": 99.0}
+    env._failure_diagnostics = original
+    with pytest.raises(LiveEnvironmentError, match="could not verify stopped gameplay"):
+        env.halt()
+    assert env._failure_diagnostics is original
+    assert env.diagnostics()["failure_kind"] == "timing"
+    assert "halt_stage" not in env.diagnostics()
+
+
+def test_failed_halt_trace_collection_does_not_mask_original_error(clocked_env):
+    env, _, _ = scripted_halt(clocked_env, ["unknown"])
+
+    def fail_trace():
+        raise RuntimeError("private-session-token")
+
+    env.capture.recent_metadata = fail_trace
+    with pytest.raises(LiveEnvironmentError, match="could not verify stopped gameplay"):
+        env.halt()
+    diagnostics = env.diagnostics()
+    assert diagnostics["diagnostics_unavailable"]
+    assert diagnostics["halt_entry"]["state"] == diagnostics["current"]["state"] == "unknown"
+    assert diagnostics["halt_menu_action"] is None
+    assert "private-session-token" not in json.dumps(diagnostics)
+
+
+def test_halt_metadata_sanitizer_rejects_arbitrary_stages_actions_and_frame_fields():
+    raw = {
+        "failure_kind": "halt", "halt_stage": "private-session-token",
+        "halt_menu_action": "private-session-token", "halt_started_at": float("nan"),
+        "halt_entry": {"state": "private-session-token", "pixels": "private-session-token"},
+        "halt_menu_frame": {"state": "gameplay", "terminal_reason": "private-session-token"},
+        "exception": "private-session-token",
+    }
+    diagnostics = sanitize_environment_diagnostics(raw)
+    assert diagnostics["failure_kind"] == "halt"
+    assert diagnostics["halt_stage"] == diagnostics["halt_menu_action"] == "unknown"
+    assert diagnostics["halt_started_at"] is None
+    assert diagnostics["halt_entry"]["state"] == "unknown"
+    assert diagnostics["halt_menu_frame"]["terminal_reason"] == "other"
+    assert "private-session-token" not in json.dumps(diagnostics, allow_nan=False)

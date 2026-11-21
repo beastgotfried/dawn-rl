@@ -160,14 +160,26 @@ def sanitize_environment_diagnostics(value: dict) -> dict:
         result["diagnostics_unavailable"] = True
     kind = value.get("failure_kind")
     if kind is not None:
-        result["failure_kind"] = kind if kind in ("timing", "environment", "external", "stream_renewal") else "external"
+        result["failure_kind"] = kind if kind in ("timing", "environment", "external", "stream_renewal", "halt") else "external"
     if "renewal_stage" in value:
         stage = value["renewal_stage"]
         result["renewal_stage"] = stage if stage in (
             "boundary_check", "stopped_frame", "capture_close", "transport_close",
             "cleanup_verification", "transport_create", "capture_create", "reset_budget",
         ) else "unknown"
-    for name in ("failed_at", "held_until", "next_control_tick"):
+    if "halt_stage" in value:
+        stage = value["halt_stage"]
+        result["halt_stage"] = stage if stage in (
+            "release", "initial_frame", "freshness", "revive_calibration",
+            "revive_dismiss", "pause", "next_frame", "timeout",
+        ) else "unknown"
+    if "halt_menu_action" in value:
+        action = value["halt_menu_action"]
+        result["halt_menu_action"] = action if action in (None, "pause", "revive_dismiss") else "unknown"
+    for name in ("halt_entry", "halt_menu_frame"):
+        if name in value:
+            result[name] = _safe_frame_metadata(value[name])
+    for name in ("failed_at", "held_until", "next_control_tick", "halt_started_at"):
         if name in value:
             result[name] = _diagnostic_number(value[name])
     for name in ("episode_id", "stream_epoch", "sampled_action", "held_action"):
@@ -805,7 +817,7 @@ class LiveRaceEnv:
             self._failure_diagnostics = {"failure_latched": True, "diagnostics_unavailable": True}
 
     def diagnostics(self) -> dict:
-        """Return an owned, sanitized copy of the most recent step failure."""
+        """Return an owned, sanitized copy of the latched lifecycle failure."""
         latched = getattr(self, "_failure_diagnostics", None)
         if latched is not None:
             return sanitize_environment_diagnostics(latched)
@@ -814,38 +826,84 @@ class LiveRaceEnv:
             "recent_frames": self.capture.recent_metadata(),
         })
 
+    def _latch_halt_failure(self, previous, entry, current, stage, menu_action, menu_frame, started):
+        # A later stop/cleanup failure must not erase the original driving or
+        # stream-renewal failure. Record only bounded metadata, never images,
+        # menu coordinates, or arbitrary exception/transport strings.
+        if getattr(self, "_failure_diagnostics", None) is not None:
+            return
+        try:
+            record = {
+                "failure_latched": True, "failure_kind": "halt", "halt_stage": stage,
+                "halt_menu_action": menu_action, "halt_started_at": started,
+                "failed_at": time.monotonic(), "episode_id": self._episode,
+                "stream_epoch": getattr(self, "_stream_epoch", None),
+                "previous": _snapshot_metadata(previous), "halt_entry": _snapshot_metadata(entry),
+                "current": _snapshot_metadata(current), "halt_menu_frame": _snapshot_metadata(menu_frame),
+                "recent_frames": [],
+            }
+            try:
+                recent = getattr(self.capture, "recent_metadata", None)
+                record["recent_frames"] = recent() if callable(recent) else []
+            except Exception:
+                record["diagnostics_unavailable"] = True
+            self._failure_diagnostics = sanitize_environment_diagnostics(record)
+        except Exception:
+            self._failure_diagnostics = sanitize_environment_diagnostics({
+                "failure_latched": True, "failure_kind": "halt", "halt_stage": stage,
+                "halt_menu_action": menu_action, "diagnostics_unavailable": True,
+            })
+
     def halt(self):
         self._halted = False
-        self._release()
-        self._decision = None
-        deadline = time.monotonic() + self.config.pause_timeout_seconds
-        sample = self.capture.latest(timeout=self.config.frame_timeout_seconds)
-        tapped = False
-        revive_dismissed = False
-        while time.monotonic() < deadline:
-            self._fresh(sample, limit=self.config.frame_timeout_seconds)
-            revive_prompt = (sample.reading.state == "terminal"
-                             and sample.reading.terminal_reason == "revive_prompt")
-            if revive_prompt:
-                if not revive_dismissed:
-                    if self.controls.revive_dismiss is None:
-                        raise LiveEnvironmentError("revive dismissal position has not been calibrated")
-                    # A successful click is not dismissal evidence. The menu
-                    # adapter waits for a post-command source frame, and this
-                    # loop must then recognize a stopped state without revive.
-                    revive_dismissed = True
-                    sample = self._menu_tap(self.controls.revive_dismiss, sample)
+        previous = self._decision
+        entry = sample = menu_frame = None
+        stage, menu_action = "release", None
+        started = time.monotonic()
+        try:
+            self._release()
+            self._decision = None
+            deadline = time.monotonic() + self.config.pause_timeout_seconds
+            stage = "initial_frame"
+            sample = self.capture.latest(timeout=self.config.frame_timeout_seconds)
+            entry = sample
+            tapped = False
+            revive_dismissed = False
+            while time.monotonic() < deadline:
+                stage = "freshness"
+                self._fresh(sample, limit=self.config.frame_timeout_seconds)
+                revive_prompt = (sample.reading.state == "terminal"
+                                 and sample.reading.terminal_reason == "revive_prompt")
+                if revive_prompt:
+                    if not revive_dismissed:
+                        stage = "revive_calibration"
+                        if self.controls.revive_dismiss is None:
+                            raise LiveEnvironmentError("revive dismissal position has not been calibrated")
+                        # A successful click is not dismissal evidence. The menu
+                        # adapter waits for a post-command source frame, and this
+                        # loop must then recognize a stopped state without revive.
+                        revive_dismissed = True
+                        stage = menu_action = "revive_dismiss"
+                        menu_frame = sample
+                        sample = self._menu_tap(self.controls.revive_dismiss, sample)
+                        continue
+                elif sample.reading.state in {"paused", "terminal", "menu", "promotion", "bonus"}:
+                    self._halted = True
+                    return
+                if sample.reading.state == "gameplay" and not tapped:
+                    stage = menu_action = "pause"
+                    menu_frame = sample
+                    sample = self._menu_tap(self.controls.pause, sample)
+                    tapped = True
                     continue
-            elif sample.reading.state in {"paused", "terminal", "menu", "promotion", "bonus"}:
-                self._halted = True
-                return
-            if sample.reading.state == "gameplay" and not tapped:
-                sample = self._menu_tap(self.controls.pause, sample)
-                tapped = True
-                continue
-            sample = self.capture.latest(after_sequence=sample.sequence_id,
-                                         timeout=self.config.frame_timeout_seconds)
-        raise LiveEnvironmentError("could not verify stopped gameplay; optimizer must not run")
+                stage = "next_frame"
+                sample = self.capture.latest(after_sequence=sample.sequence_id,
+                                             timeout=self.config.frame_timeout_seconds)
+            stage = "timeout"
+            raise LiveEnvironmentError("could not verify stopped gameplay; optimizer must not run")
+        except BaseException:
+            self._latch_halt_failure(previous, entry, sample, stage, menu_action, menu_frame, started)
+            raise
 
     def metrics(self):
         rows = list(self._actions)

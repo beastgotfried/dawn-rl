@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="description" content="Read-only observability for the dawn-rl HCR1 driving network.">
+  <title>dawn / network observatory</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#network">Skip to network</a>
+  <header class="app-header">
+    <a class="wordmark" href="/" aria-label="Dawn network observatory">dawn<span>/</span><span class="wordmark-sub">observatory</span></a>
+    <div class="header-right"><span class="readonly-label">READ ONLY</span><button id="helpButton" class="button quiet" type="button">About this view</button></div>
+  </header>
+  <main>
+    <section class="run-heading" aria-labelledby="pageTitle">
+      <div><div class="eyebrow">HILL CLIMB RACING 1 · HUD IMPALA</div><h1 id="pageTitle">Inside the driving network</h1><p id="runDescription">Waiting for a model snapshot. This page never starts training.</p></div>
+      <div class="run-status"><span id="statusBadge" class="status-badge waiting">WAITING FOR DATA</span><span id="connectionDetail">Connecting to the local observer…</span></div>
+    </section>
+
+    <div id="notice" class="notice" role="status" hidden></div>
+
+    <section class="model-facts" aria-label="Model and snapshot facts">
+      <div><span>Trainable parameters</span><strong id="parameterCount">—</strong></div>
+      <div><span>Captured activation values</span><strong id="activationCount">—</strong></div>
+      <div><span>Mapped operations</span><strong id="operationCount">—</strong></div>
+      <div><span>Policy version</span><strong id="policyVersion">—</strong></div>
+      <div><span>Optimizer updates</span><strong id="updateCount">—</strong></div>
+      <div><span>Weights</span><strong id="weightsStatus">—</strong></div>
+    </section>
+
+    <section id="network" class="network-workspace" aria-label="Network graph and tensor inspector">
+      <div class="graph-workbench">
+        <div class="panel-heading graph-heading"><div><h2>Computation graph</h2><span id="graphDescription" class="muted small">Every branch, layer and residual connection</span></div><div class="segmented" role="group" aria-label="Graph detail"><button type="button" id="overviewView" aria-pressed="true">Overview</button><button type="button" id="operationsView" aria-pressed="false">All operations</button></div></div>
+        <div class="graph-toolbar">
+          <button id="layerToggle" class="button" type="button" aria-expanded="false" aria-controls="layerDrawer">Layer index <span id="layerTotal"></span></button>
+          <div class="graph-tools"><button type="button" class="button quiet square" id="zoomOut" aria-label="Zoom graph out">−</button><output id="zoomLevel" aria-label="Graph zoom">100%</output><button type="button" class="button quiet square" id="zoomIn" aria-label="Zoom graph in">+</button><button type="button" class="button" id="fitGraph">Fit network</button></div>
+        </div>
+        <div id="graphViewport" class="graph-viewport">
+          <canvas id="graphCanvas" tabindex="0" role="img" aria-label="Interactive neural network graph. Drag to pan, scroll to zoom, or use the layer index for keyboard access. Arrow keys pan, plus and minus zoom, zero fits."></canvas>
+          <div id="graphEmpty" class="empty-state"><div class="empty-orbit" aria-hidden="true">∅</div><strong>No model connected</strong><span>The graph appears when a real snapshot is published.</span></div>
+          <div id="graphTooltip" class="graph-tooltip" hidden></div>
+          <aside id="layerDrawer" class="layer-drawer" aria-label="Searchable operation index" hidden>
+            <div class="drawer-heading"><label for="layerSearch">Find an operation</label><button class="button quiet square" id="closeLayers" type="button" aria-label="Close layer index">×</button></div>
+            <input id="layerSearch" class="text-input" type="search" placeholder="Layer, branch or operation…" autocomplete="off">
+            <div id="layerList" class="layer-list"></div><div id="layerEmpty" class="muted small" hidden>No matching operations.</div>
+          </aside>
+          <div class="graph-instructions">DRAG TO PAN <span>·</span> SCROLL TO ZOOM <span>·</span> SELECT TO INSPECT</div>
+        </div>
+        <div class="graph-legend"><span><i class="legend-dot scene"></i>Scene</span><span><i class="legend-dot fuel"></i>Fuel</span><span><i class="legend-dot rpm"></i>RPM</span><span><i class="legend-dot shared"></i>Shared / outputs</span><span><i class="legend-line"></i>Residual skip</span></div>
+        <div class="graph-footnote">Graph nodes are operations. Individual activation units and every parameter are available in the inspector.</div>
+        <section class="connections-panel" aria-labelledby="connectionsTitle">
+          <div class="panel-heading"><div><h2 id="connectionsTitle">Inside one neuron</h2><span id="connectionsDescription" class="muted small">Select an activation to trace its inputs</span></div><div class="stepper"><button id="prevConnections" class="button square" type="button" aria-label="Previous incoming connections" disabled>←</button><button id="nextConnections" class="button square" type="button" aria-label="Next incoming connections" disabled>→</button></div></div>
+          <div class="connections-visual"><canvas id="connectionsCanvas" tabindex="0" role="img" aria-label="Selected neuron and its real incoming connections. Click a source dot or use the connection selector to inspect input value, coefficient and contribution."></canvas><div id="connectionsEmpty" class="empty-state compact"><span>Select an activation to trace its inputs.</span></div></div>
+          <div id="connectionInspector" class="connection-inspector" hidden><div class="connection-controls"><label class="field-label" for="connectionSelect">Incoming connection</label><select id="connectionSelect" class="select-input"></select><button id="followConnection" class="button quiet" type="button">Inspect source neuron</button></div><div id="connectionSource" class="connection-source mono"></div><dl class="connection-values"><div><dt>Input activation</dt><dd id="connectionValue">—</dd></div><div><dt id="coefficientLabel">Weight</dt><dd id="connectionWeight">—</dd></div><div><dt id="contributionLabel">Input × weight</dt><dd id="connectionContribution">—</dd></div><div><dt>Output bias</dt><dd id="connectionBias">—</dd></div></dl><div class="connection-footnote"><span class="connection-key"><i></i><span id="positiveCoefficientLabel">Positive weight</span></span><span class="connection-key negative"><i></i><span id="negativeCoefficientLabel">Negative weight</span></span><span id="coefficientSemantics">Real connectivity; not a feature-importance score.</span></div></div>
+        </section>
+      </div>
+
+      <aside class="inspector" aria-labelledby="inspectorTitle">
+        <div class="panel-heading"><div><div class="eyebrow">TENSOR INSPECTOR</div><h2 id="inspectorTitle">Select a layer</h2></div><span id="selectedBranch" class="branch-tag">—</span></div>
+        <div id="inspectorEmpty" class="empty-state compact"><strong>Follow a signal</strong><span>Select a node or find an operation in the layer index.</span></div>
+        <div id="inspectorContent" hidden>
+          <div id="selectedId" class="layer-path"></div>
+          <div class="selected-meta"><span id="selectedOp"></span><span id="selectedParams"></span></div>
+          <label class="field-label" for="tensorKind">Inspect</label>
+          <select id="tensorKind" class="select-input"><option value="activation">Activations / neurons</option><option value="weight">Weights</option><option value="bias">Biases</option><option value="weight_gradient">Weight gradients</option><option value="bias_gradient">Bias gradients</option></select>
+          <div id="tensorMissing" class="tensor-message" hidden></div>
+          <div id="tensorContent" hidden>
+            <div class="tensor-shape"><code id="tensorShape"></code><span id="tensorDtype"></span></div>
+            <div id="channelControls" class="tensor-controls" hidden><label for="channelIndex">Channel <span id="channelCount"></span></label><div class="stepper"><button id="prevChannel" type="button" class="button square" aria-label="Previous channel">−</button><input type="number" id="channelIndex" min="0" value="0" class="number-input" aria-label="Activation channel index"><button id="nextChannel" type="button" class="button square" aria-label="Next channel">+</button></div></div>
+            <div id="pageControls" class="tensor-controls"><span id="pageRange">—</span><div class="stepper"><button id="prevPage" type="button" class="button square" aria-label="Previous tensor page">←</button><button id="nextPage" type="button" class="button square" aria-label="Next tensor page">→</button></div></div>
+            <div class="tensor-visual"><canvas id="tensorCanvas" tabindex="0" role="img" aria-label="Tensor values as a heatmap. Click a cell to inspect its exact value. Use arrow keys to inspect neighbouring values."></canvas><div id="tensorLoading" class="tensor-loading" hidden>Reading tensor…</div></div>
+            <div class="color-scale"><span id="scaleMin">—</span><span id="scaleLabel">Tensor range</span><span id="scaleMax">—</span></div>
+            <div class="color-ramp" id="colorRamp" aria-hidden="true"></div>
+            <div class="neuron-inspect"><label for="unitIndex">Scalar / neuron index</label><input id="unitIndex" class="number-input" type="number" min="0" value="0"><div id="unitCoordinates" class="mono muted small">—</div><output id="unitValue" class="unit-value">—</output></div>
+            <div class="distribution"><div class="distribution-heading"><span>Distribution · full tensor</span><span id="nonfiniteCount"></span></div><canvas id="histogramCanvas" role="img" aria-label="Histogram of all values in the selected tensor"></canvas></div>
+            <dl class="tensor-statistics"><div><dt>Mean</dt><dd id="tensorMean">—</dd></div><div><dt>Std dev</dt><dd id="tensorStd">—</dd></div><div><dt>Zero values</dt><dd id="tensorZeros">—</dd></div><div><dt>Values</dt><dd id="tensorCount">—</dd></div></dl>
+            <p id="tensorProvenance" class="inspector-note"></p>
+          </div>
+        </div>
+      </aside>
+    </section>
+
+    <section class="lower-grid" aria-label="Model inputs and decisions">
+      <article class="input-panel"><div class="panel-heading"><div><h2>What the network sees</h2><span id="inputDescription" class="muted small">Synchronized model inputs</span></div></div><div id="inputEmpty" class="empty-state compact"><span>No input images received.</span></div><div id="inputImages" hidden><figure class="scene-image"><img id="screenImage" alt="Newest scene frame actually supplied to the model"><figcaption>Latest scene · 160 × 72 · 4 RGB history slots</figcaption></figure><div class="hud-images"><figure><img id="fuelImage" alt="Actual fuel crop supplied to the model"><figcaption>Fuel · 96 × 16</figcaption></figure><figure><img id="rpmImage" alt="Actual RPM crop supplied to the model"><figcaption>RPM · 64 × 48</figcaption></figure></div></div></article>
+      <article class="action-panel"><div class="panel-heading"><div><h2>Policy & value</h2><span class="muted small">Measured from this forward pass</span></div></div><div id="policyEmpty" class="empty-state compact"><span>No policy output received.</span></div><div id="policyOutput" hidden><div id="actionBars" class="action-bars"></div><div class="value-output"><span>Critic · expected return</span><strong id="criticValue">—</strong></div><p id="policyNote" class="inspector-note"></p></div></article>
+      <article class="snapshot-panel"><div class="panel-heading"><div><h2>Snapshot record</h2><span class="muted small">Provenance, not a playback</span></div></div><dl class="snapshot-record"><div><dt>Captured</dt><dd id="snapshotTime">—</dd></div><div><dt>Source</dt><dd id="snapshotSource">—</dd></div><div><dt>Snapshot</dt><dd id="snapshotId">—</dd></div></dl><div class="export-controls"><a id="downloadArrays" class="button" aria-disabled="true">Download tensors</a><button id="downloadManifest" class="button quiet" type="button" disabled>Manifest</button></div><ul id="snapshotNotes" class="snapshot-notes"></ul></article>
+    </section>
+
+    <section class="metrics-panel" aria-labelledby="metricsTitle"><div class="panel-heading"><div><h2 id="metricsTitle">Training telemetry</h2><span id="metricsDescription" class="muted small">Only measured history is plotted</span></div><label class="metric-selector">Metric<select id="metricSelect" class="select-input"><option value="">Awaiting training data</option></select></label></div><div class="metrics-plot"><canvas id="metricsCanvas" role="img" aria-label="Training metric history"></canvas><div id="metricsEmpty" class="empty-state"><strong>No training history yet</strong><span>Loss, reward, entropy and timing appear when the producer records them.</span></div></div><div id="metricsSummary" class="metrics-summary"></div></section>
+    <footer class="app-footer"><span>dawn-rl / network observability</span><span>Snapshot capture is decoupled from the 20 Hz driving loop.</span><span id="lastFetch">No snapshot received</span></footer>
+  </main>
+
+  <dialog id="helpDialog"><form method="dialog"><div class="dialog-top"><h2>A map of the actual model</h2><button class="button quiet square" aria-label="Close explanation">×</button></div></form><p>The graph maps the executed computation, including residual additions and the three input branches. An operation node is not one neuron.</p><p>For convolutional layers, each channel contains a grid of activation values. Select a channel and any cell to inspect that unit. Dense layers expose every output unit. Weights and gradients are fully inspectable in pages; download the tensors for the complete arrays.</p><p>Trainable parameters are shared weights and biases. They are different from the number of activation values generated for one observation.</p><p>This is a read-only observer. It cannot start training, change a model or drive the emulator. Offline snapshots are labelled; missing metrics and gradients are never simulated.</p><p>Training snapshots are taken at optimizer boundaries. Parameter gradients, if present, belong to the last minibatch before the update. Activations and weights show the post-update representative observation.</p><form method="dialog"><button class="button primary">Understood</button></form></dialog>
+  <div id="announcer" class="sr-only" aria-live="polite"></div>
+</body>
+</html>

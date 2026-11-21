@@ -146,7 +146,8 @@ class Reward:
         return delta
 
 
-def test_reset_declines_revive_then_dismisses_bonus_before_new_race():
+@pytest.mark.parametrize("halt_first", [False, True])
+def test_reset_declines_revive_then_dismisses_bonus_before_new_race(halt_first):
     class LifecycleTransport(Transport):
         def _state_code(self):
             if self.state in {"revive", "bonus"}:
@@ -187,6 +188,10 @@ def test_reset_declines_revive_then_dismisses_bonus_before_new_race():
                       controls=RaceControls(terminal_restart=(1640, 690), bonus_dismiss=(1578, 160),
                                             revive_dismiss=(1670, 140)))
     try:
+        if halt_first:
+            env.halt()
+            assert transport.state == "terminal" and env._halted
+            assert [event for event in transport.events if event[0] == "tap"] == [("tap", 1670, 140)]
         _, info = env.reset()
         assert info["distance_m"] == 0 and info["history_valid_frames"] == 4
         assert [event for event in transport.events if event[0] == "tap"] == [

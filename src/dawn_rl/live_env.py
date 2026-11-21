@@ -689,14 +689,28 @@ class LiveRaceEnv:
         })
 
     def halt(self):
+        self._halted = False
         self._release()
         self._decision = None
         deadline = time.monotonic() + self.config.pause_timeout_seconds
         sample = self.capture.latest(timeout=self.config.frame_timeout_seconds)
         tapped = False
+        revive_dismissed = False
         while time.monotonic() < deadline:
             self._fresh(sample, limit=self.config.frame_timeout_seconds)
-            if sample.reading.state in {"paused", "terminal", "menu", "promotion", "bonus"}:
+            revive_prompt = (sample.reading.state == "terminal"
+                             and sample.reading.terminal_reason == "revive_prompt")
+            if revive_prompt:
+                if not revive_dismissed:
+                    if self.controls.revive_dismiss is None:
+                        raise LiveEnvironmentError("revive dismissal position has not been calibrated")
+                    # A successful click is not dismissal evidence. The menu
+                    # adapter waits for a post-command source frame, and this
+                    # loop must then recognize a stopped state without revive.
+                    revive_dismissed = True
+                    sample = self._menu_tap(self.controls.revive_dismiss, sample)
+                    continue
+            elif sample.reading.state in {"paused", "terminal", "menu", "promotion", "bonus"}:
                 self._halted = True
                 return
             if sample.reading.state == "gameplay" and not tapped:

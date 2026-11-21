@@ -1,0 +1,294 @@
+"""Transport tests use a local protocol fake, never an Android device."""
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+import threading
+import time
+
+import numpy as np
+import pytest
+
+grpc = pytest.importorskip("grpc")
+pytest.importorskip("google.protobuf")
+from google.protobuf.empty_pb2 import Empty
+
+from dawn_rl.emulator_proto import Image, ImageFormat, RGB888, SERVICE, TouchEvent
+from dawn_rl.emulator_stream import (
+    EmulatorStreamConfig, EmulatorStreamTransport, FrameDecoder, HeldPedals,
+)
+from dawn_rl.hcr import HCRAction
+from dawn_rl.stream_frames import ClockSample
+
+
+def config(**kwargs):
+    return EmulatorStreamConfig("127.0.0.1:12345", "bottom_up", 0.001,
+                                width=4, height=2, **kwargs)
+
+
+def wire_frame(seq=0, timestamp=1_001_000_000, data=None):
+    return Image(format=ImageFormat(format=RGB888, width=4, height=2),
+                 image=data if data is not None else bytes(range(24)),
+                 seq=seq, timestampUs=timestamp)
+
+
+def test_wire_field_numbers_match_shipped_protocol():
+    assert {f.name: f.number for f in Image.DESCRIPTOR.fields} == {
+        "format": 1, "width": 2, "height": 3, "image": 4, "seq": 5, "timestampUs": 6}
+    assert ImageFormat(format=2, width=4, height=2).SerializeToString() == b"\x08\x02\x18\x04\x20\x02"
+    touch = TouchEvent()
+    touch.touches.add(x=10, y=20, identifier=1, pressure=1)
+    assert TouchEvent.FromString(touch.SerializeToString()).touches[0].identifier == 1
+
+
+@pytest.mark.parametrize("endpoint", ["10.0.0.1:8554", "https://localhost:8554", "localhost", "localhost:0", "[::1]:99999"])
+def test_endpoint_must_be_explicit_loopback(endpoint):
+    with pytest.raises(ValueError, match="loopback"):
+        replace(config(), endpoint=endpoint)
+
+
+def test_credentials_not_exposed_in_config_repr():
+    assert "secret" not in repr(replace(config(), authorization="Bearer secret", tls_root_certificates=b"secret"))
+
+
+def test_decoder_uses_source_clock_and_explicit_row_order():
+    decoder = FrameDecoder(config(), anchor=ClockSample(1000, 10, 10.001))
+    raw = decoder.decode(wire_frame(), receipt=ClockSample(1001.01, 11.01, 11.011))
+    assert raw.sequence_id == 0
+    assert raw.captured_at == pytest.approx(10.997)
+    assert raw.received_at == 11.011
+    np.testing.assert_array_equal(raw.pixels[0].reshape(-1), np.arange(12, 24))
+    assert not raw.pixels.flags.writeable
+    assert raw.pixels.flags.c_contiguous
+
+
+@pytest.mark.parametrize("change", ["duplicate", "backward_timestamp", "future_clock", "wrong_geometry", "missing_pixels", "wrong_format", "rotation"])
+def test_decoder_rejects_bad_or_replayed_sources(change):
+    decoder = FrameDecoder(config(), anchor=ClockSample(1000, 10, 10.001))
+    decoder.decode(wire_frame(seq=10), receipt=ClockSample(1001.01, 11.01, 11.011))
+    msg = wire_frame(seq=11, timestamp=1_001_020_000)
+    if change == "duplicate":
+        msg.seq = 10
+    elif change == "backward_timestamp":
+        msg.timestampUs = 1_000_000_000
+    elif change == "future_clock":
+        msg.timestampUs = 1_002_000_000
+    elif change == "wrong_geometry":
+        msg.format.width = 8
+    elif change == "missing_pixels":
+        msg.image = b""
+    elif change == "wrong_format":
+        msg.format.format = 0
+    elif change == "rotation":
+        msg.format.rotation.rotation = 1
+    with pytest.raises(ValueError):
+        decoder.decode(msg, receipt=ClockSample(1001.03, 11.03, 11.031))
+
+
+class FakeTouch:
+    def __init__(self):
+        self.events = []
+        self.fail_next = False
+
+    def release_all(self):
+        self.events.append("release")
+
+    def touch(self, events):
+        self.events.append(events)
+        if self.fail_next:
+            self.fail_next = False
+            raise RuntimeError("lost acknowledgement")
+
+
+def test_held_pedal_refresh_does_not_retap_and_switch_releases_first():
+    now = [10.0]
+    client = FakeTouch()
+    pedals = HeldPedals(client, config(), clock=lambda: now[0])
+    for seq in range(3):
+        now[0] = 10 + seq * .02
+        result = pedals.apply(HCRAction.ACCELERATE, expires_at=now[0] + .08,
+                              source_sequence_id=seq, source_captured_at=now[0] - .01)
+        assert result["accepted"] and result["acknowledgement"] == "scheduling"
+    assert client.events.count([(0, 2140, 880, 1)]) == 1
+    pedals.apply(HCRAction.BRAKE_REVERSE, expires_at=now[0] + .08,
+                 source_sequence_id=3, source_captured_at=now[0] - .01)
+    assert client.events[-2:] == ["release", [(1, 388, 880, 1)]]
+    now[0] += .081
+    pedals.tick()
+    assert client.events[-1] == "release"
+    assert pedals.action == HCRAction.COAST
+    assert pedals.lease_expirations == 1
+
+
+def test_expired_repeated_and_unknown_age_commands_release():
+    now = [10.0]
+    client = FakeTouch()
+    pedals = HeldPedals(client, config(), clock=lambda: now[0])
+    good = dict(expires_at=10.08, source_sequence_id=5, source_captured_at=9.99)
+    assert pedals.apply(HCRAction.ACCELERATE, **good)["accepted"]
+    assert not pedals.apply(HCRAction.ACCELERATE, **good)["accepted"]
+    assert pedals.action == HCRAction.COAST
+    for expiry, captured in [(9.99, 9.98), (10.5, 10), (10.08, 10.01)]:
+        assert not pedals.apply(HCRAction.ACCELERATE, expires_at=expiry,
+                                source_sequence_id=6, source_captured_at=captured)["accepted"]
+
+
+def test_lost_touch_ack_and_menu_tap_release_every_contact():
+    client = FakeTouch()
+    pedals = HeldPedals(client, config(), clock=lambda: 10)
+    client.fail_next = True
+    with pytest.raises(RuntimeError, match="lost acknowledgement"):
+        pedals.apply(HCRAction.ACCELERATE, expires_at=10.08,
+                     source_sequence_id=1, source_captured_at=9.99)
+    assert client.events[-1] == "release"
+    pedals.tap(123, 456)
+    assert client.events[-3:] == [[(2, 123, 456, 1)], [(2, 123, 456, 0)], "release"]
+
+
+class FakeController:
+    def __init__(self):
+        self.stream_calls = 0
+        self.touches = []
+        self.stop = threading.Event()
+        self.pause_stream = threading.Event()
+        self.drop_stream = threading.Event()
+        self.server = grpc.server(ThreadPoolExecutor(max_workers=8))
+        handlers = {
+            "streamScreenshot": grpc.unary_stream_rpc_method_handler(
+                self.frames, request_deserializer=ImageFormat.FromString,
+                response_serializer=Image.SerializeToString),
+            "sendTouch": grpc.unary_unary_rpc_method_handler(
+                self.touch, request_deserializer=TouchEvent.FromString,
+                response_serializer=Empty.SerializeToString),
+        }
+        self.server.add_generic_rpc_handlers((grpc.method_handlers_generic_handler(SERVICE.strip("/"), handlers),))
+        self.port = self.server.add_insecure_port("127.0.0.1:0")
+        self.server.start()
+
+    def frames(self, request, context):
+        self.stream_calls += 1
+        assert request.format == RGB888
+        seq = 0
+        while not self.stop.is_set() and context.is_active() and not self.drop_stream.is_set():
+            if not self.pause_stream.is_set():
+                yield Image(format=request, image=bytes([seq % 256]) * (request.width * request.height * 3),
+                            seq=seq, timestampUs=time.time_ns() // 1000)
+                seq += 1
+            self.stop.wait(.01)
+
+    def touch(self, event, context):
+        self.touches.append((time.monotonic(), [(v.identifier, v.x, v.y, v.pressure) for v in event.touches]))
+        return Empty()
+
+    def close(self):
+        self.stop.set()
+        self.server.stop(0).wait(timeout=2)
+
+
+@pytest.fixture
+def service():
+    server = FakeController()
+    try:
+        yield server
+    finally:
+        server.close()
+
+
+def transport_for(service):
+    return EmulatorStreamTransport(replace(config(), endpoint=f"127.0.0.1:{service.port}",
+                                           guardian_timeout_seconds=.07))
+
+
+def wait_until(predicate, timeout=3):
+    deadline = time.monotonic() + timeout
+    while not predicate():
+        if time.monotonic() >= deadline:
+            raise AssertionError("condition did not arrive before timeout")
+        time.sleep(.01)
+
+
+def test_real_grpc_stream_and_ipc_return_latest_complete_frame(service):
+    with transport_for(service) as transport:
+        first = transport.read_latest(2)
+        assert first is not None
+        time.sleep(.09)  # Consumer falls behind; transport must overwrite, not queue.
+        second = transport.read_latest(2)
+        assert second.sequence_id > first.sequence_id + 1
+        assert np.all(second.pixels == second.sequence_id % 256)
+        assert second.captured_at <= second.received_at <= time.monotonic()
+        assert service.stream_calls == 1
+        assert transport.safety_capabilities["continuous_frame_stream"]
+        assert not transport.safety_capabilities["effective_input_timing_verified"]
+
+
+def test_bridge_holds_then_expires_while_learner_stops_sending(service):
+    with transport_for(service) as transport:
+        frame = transport.read_latest(2)
+        receipt = transport.apply(HCRAction.ACCELERATE, expires_at=frame.captured_at + .1,
+                                  source_sequence_id=frame.sequence_id)
+        assert receipt["accepted"] and receipt["applied_action"] == 1
+        wait_until(lambda: any(any(v[3] == 1 for v in touches) for _, touches in service.touches))
+        press_index = next(i for i, (_, contacts) in enumerate(service.touches) if any(v[3] == 1 for v in contacts))
+        wait_until(lambda: len(service.touches) > press_index + 1)
+        assert all(v[3] == 0 for v in service.touches[press_index + 1][1])
+        assert transport._bridge.is_alive()
+        assert transport._guardian.is_alive()
+
+
+def test_unknown_source_rejected_and_stream_end_fails_closed(service):
+    with transport_for(service) as transport:
+        frame = transport.read_latest(2)
+        receipt = transport.apply(HCRAction.ACCELERATE, expires_at=frame.captured_at + .1,
+                                  source_sequence_id=frame.sequence_id + 100000)
+        assert not receipt["accepted"]
+        service.drop_stream.set()
+        wait_until(lambda: transport._stop.is_set())
+        with pytest.raises(RuntimeError, match="failed"):
+            transport.read_latest(.1)
+
+
+def test_bridge_process_death_triggers_independent_release(service):
+    transport = transport_for(service)
+    try:
+        frame = transport.read_latest(2)
+        receipt = transport.apply(HCRAction.ACCELERATE, expires_at=frame.captured_at + .1,
+                                  source_sequence_id=frame.sequence_id)
+        assert receipt["accepted"]
+        count = len(service.touches)
+        transport._bridge.kill()
+        transport._bridge.join(timeout=2)
+        wait_until(lambda: len(service.touches) > count)
+        assert all(v[3] == 0 for v in service.touches[-1][1])
+        with pytest.raises(RuntimeError):
+            transport.read_latest(.1)
+    finally:
+        transport.close()
+
+
+def test_release_guard_process_death_stops_bridge_and_releases(service):
+    transport = transport_for(service)
+    try:
+        transport.read_latest(2)
+        count = len(service.touches)
+        transport._guardian.kill()
+        transport._guardian.join(timeout=2)
+        wait_until(lambda: len(service.touches) > count)
+        assert all(v[3] == 0 for v in service.touches[-1][1])
+        wait_until(lambda: transport._stop.is_set())
+    finally:
+        transport.close()
+
+
+def test_learner_command_connection_loss_releases_and_stops_bridge(service):
+    transport = transport_for(service)
+    try:
+        frame = transport.read_latest(2)
+        receipt = transport.apply(HCRAction.ACCELERATE, expires_at=frame.captured_at + .1,
+                                  source_sequence_id=frame.sequence_id)
+        assert receipt["accepted"]
+        count = len(service.touches)
+        # Closing this endpoint is the exact EOF observed when the learner exits.
+        transport._command.close()
+        wait_until(lambda: len(service.touches) > count)
+        assert all(v[3] == 0 for v in service.touches[-1][1])
+        wait_until(lambda: transport._stop.is_set())
+    finally:
+        transport.close()

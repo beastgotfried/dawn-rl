@@ -1,0 +1,646 @@
+"""Continuous RGB / held-touch backend for a supported emulator integration.
+
+This module never discovers sessions, endpoints, credentials, or devices. An
+integration must explicitly supply a loopback gRPC endpoint and authorization.
+The installed T3 bound-device command currently cannot host this operation;
+having this backend does not grant permission to bypass that command.
+
+One spawned bridge drains streamScreenshot continuously into a single coherent
+shared-memory slot. A separate command loop in that process owns pedal state and
+expires leases independently of the learner. A second process watches bridge
+heartbeats and independently attempts release on bridge loss. Both use bounded
+RPC deadlines. Scheduling acknowledgements are NOT proof of effective input;
+neither host supervision nor the emulator's 120-second touch expiry proves a
+100-ms device-side release guarantee during device/host failure.
+"""
+from __future__ import annotations
+
+import atexit
+from collections import deque
+import ctypes
+from dataclasses import dataclass, field
+import math
+import multiprocessing as mp
+import re
+import threading
+import time
+from typing import Any
+
+import numpy as np
+
+from .hcr import HCRAction
+from .stream_frames import ClockSample, SameHostClockMapper
+
+
+@dataclass(frozen=True)
+class EmulatorStreamConfig:
+    endpoint: str
+    row_order: str
+    source_uncertainty_seconds: float
+    width: int = 1200
+    height: int = 540
+    display_width: int = 2400
+    display_height: int = 1080
+    accelerate: tuple[int, int] = (2140, 880)
+    brake_reverse: tuple[int, int] = (388, 880)
+    display: int = 0
+    expected_rotation: int | None = None
+    max_action_age_seconds: float = 0.1
+    rpc_timeout_seconds: float = 0.02
+    command_timeout_seconds: float = 1.0
+    startup_timeout_seconds: float = 10.0
+    guardian_timeout_seconds: float = 0.05
+    tls_root_certificates: bytes | None = field(default=None, repr=False)
+    authorization: str | None = field(default=None, repr=False)
+
+    def __post_init__(self):
+        match = re.fullmatch(r"(?:127\.0\.0\.1|localhost|\[::1\]):([0-9]+)", self.endpoint)
+        if not match or not 1 <= int(match.group(1)) <= 65535:
+            raise ValueError("endpoint must explicitly name a loopback host and TCP port")
+        if self.row_order not in {"top_down", "bottom_up"}:
+            raise ValueError("row_order must explicitly be top_down or bottom_up")
+        for name in ("width", "height", "display_width", "display_height"):
+            value = getattr(self, name)
+            if type(value) is not int or value <= 0:
+                raise ValueError(f"{name} must be a positive integer")
+        if self.width * self.height > 16_777_216:
+            raise ValueError("stream exceeds 16 megapixels")
+        if type(self.display) is not int or self.display < 0:
+            raise ValueError("display must be a nonnegative integer")
+        if self.expected_rotation is not None and (type(self.expected_rotation) is not int
+                                                    or not 0 <= self.expected_rotation <= 3):
+            raise ValueError("expected_rotation must be an emulator rotation enum in [0, 3]")
+        for name in ("accelerate", "brake_reverse"):
+            point = getattr(self, name)
+            if (not isinstance(point, (tuple, list)) or len(point) != 2
+                    or any(type(v) is not int for v in point)
+                    or not 0 <= point[0] < self.display_width
+                    or not 0 <= point[1] < self.display_height):
+                raise ValueError(f"{name} must be inside the original display")
+            object.__setattr__(self, name, tuple(point))
+        if self.accelerate == self.brake_reverse:
+            raise ValueError("pedal coordinates must be distinct")
+        for name in ("source_uncertainty_seconds", "max_action_age_seconds",
+                     "rpc_timeout_seconds", "command_timeout_seconds",
+                     "startup_timeout_seconds", "guardian_timeout_seconds"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+                raise ValueError(f"{name} must be finite")
+            if value < 0 or (value == 0 and name != "source_uncertainty_seconds"):
+                raise ValueError(f"{name} is out of range")
+        if self.max_action_age_seconds > 0.1:
+            raise ValueError("action freshness must not exceed 100 ms")
+        if self.rpc_timeout_seconds >= self.max_action_age_seconds:
+            raise ValueError("RPC timeout must be shorter than the action freshness bound")
+        if self.guardian_timeout_seconds <= self.rpc_timeout_seconds:
+            raise ValueError("guardian timeout must exceed one bounded touch RPC")
+        if self.guardian_timeout_seconds + self.rpc_timeout_seconds + 0.005 > self.max_action_age_seconds:
+            raise ValueError("guardian detection plus release RPC budget exceeds action freshness")
+        if self.authorization is not None and (
+            not isinstance(self.authorization, str) or not self.authorization
+            or any(ord(c) < 32 or ord(c) > 126 for c in self.authorization)
+        ):
+            raise ValueError("authorization must be printable ASCII metadata")
+        if self.tls_root_certificates is not None and not isinstance(self.tls_root_certificates, bytes):
+            raise ValueError("TLS root certificates must be bytes")
+
+
+@dataclass(frozen=True)
+class RawFrame:
+    pixels: np.ndarray
+    captured_at: float
+    received_at: float
+    sequence_id: int
+
+
+class FrameDecoder:
+    """Validate real source metadata; convert bottom-up raw rows explicitly."""
+
+    def __init__(self, config: EmulatorStreamConfig, *, anchor: ClockSample | None = None):
+        self.config = config
+        self.mapper = SameHostClockMapper(
+            anchor or ClockSample.now(),
+            source_uncertainty_seconds=config.source_uncertainty_seconds,
+        )
+        self._last: tuple[int, int] | None = None
+        self._rotation = config.expected_rotation
+
+    def decode(self, message: Any, *, receipt: ClockSample | None = None) -> RawFrame:
+        from .emulator_proto import RGB888
+        cfg = self.config
+        if (message.format.format != RGB888 or message.format.width != cfg.width
+                or message.format.height != cfg.height or message.format.display != cfg.display):
+            raise ValueError("stream image format or geometry changed")
+        if len(message.image) != cfg.width * cfg.height * 3:
+            raise ValueError("RGB888 frame has an invalid complete-payload length")
+        rotation = int(message.format.rotation.rotation)
+        if rotation not in range(4) or (self._rotation is not None and rotation != self._rotation):
+            raise ValueError("source rotation changed or differs from calibration")
+        seq, timestamp = int(message.seq), int(message.timestampUs)
+        if self._last is not None and (seq <= self._last[0] or timestamp <= self._last[1]):
+            raise ValueError("source sequence and timestamp must increase")
+        sample = receipt or ClockSample.now()
+        captured = self.mapper.map_timestamp(timestamp, receipt=sample)
+        pixels = np.frombuffer(message.image, dtype=np.uint8).reshape(cfg.height, cfg.width, 3)
+        if cfg.row_order == "bottom_up":
+            pixels = pixels[::-1]
+        pixels = pixels.copy(order="C")
+        pixels.flags.writeable = False
+        self._last = seq, timestamp
+        self._rotation = rotation
+        return RawFrame(pixels, captured, sample.monotonic_after, seq)
+
+
+class _GrpcClient:
+    def __init__(self, config: EmulatorStreamConfig):
+        try:
+            import grpc
+            from google.protobuf.empty_pb2 import Empty
+            from .emulator_proto import Image, ImageFormat, SERVICE, TouchEvent
+        except ImportError as exc:
+            raise RuntimeError("continuous transport requires the streaming extra (grpcio, protobuf)") from exc
+        self.config = config
+        options = [("grpc.max_receive_message_length", config.width * config.height * 3 + 65536)]
+        if config.tls_root_certificates is None:
+            self.channel = grpc.insecure_channel(config.endpoint, options=options)
+        else:
+            self.channel = grpc.secure_channel(
+                config.endpoint, grpc.ssl_channel_credentials(config.tls_root_certificates), options=options)
+        self.metadata = (() if config.authorization is None
+                         else (("authorization", config.authorization),))
+        self._stream = self.channel.unary_stream(
+            SERVICE + "streamScreenshot", request_serializer=ImageFormat.SerializeToString,
+            response_deserializer=Image.FromString)
+        self._touch = self.channel.unary_unary(
+            SERVICE + "sendTouch", request_serializer=TouchEvent.SerializeToString,
+            response_deserializer=Empty.FromString)
+        self.call = None
+        try:
+            grpc.channel_ready_future(self.channel).result(timeout=config.startup_timeout_seconds)
+        except BaseException:
+            self.channel.close()
+            raise
+
+    def frames(self):
+        from .emulator_proto import ImageFormat, RGB888
+        cfg = self.config
+        self.call = self._stream(ImageFormat(format=RGB888, width=cfg.width, height=cfg.height,
+                                             display=cfg.display), metadata=self.metadata)
+        yield from self.call
+
+    def touch(self, contacts: list[tuple[int, int, int, int]]):
+        from .emulator_proto import TouchEvent
+        event = TouchEvent(display=self.config.display)
+        for identifier, x, y, pressure in contacts:
+            # Leave expiration at the emulator default, never NEVER_EXPIRE.
+            event.touches.add(identifier=identifier, x=x, y=y, pressure=pressure)
+        self._touch(event, timeout=self.config.rpc_timeout_seconds, metadata=self.metadata)
+
+    def release_all(self):
+        a, b = self.config.accelerate, self.config.brake_reverse
+        self.touch([(0, *a, 0), (1, *b, 0), (2, 0, 0, 0)])
+
+    def close(self):
+        if self.call is not None:
+            self.call.cancel()
+        self.channel.close()
+
+
+class HeldPedals:
+    """Process-local held contact state; caller runs tick even if learner dies."""
+
+    def __init__(self, client, config: EmulatorStreamConfig, *, clock=time.monotonic):
+        self.client, self.config, self.clock = client, config, clock
+        self.action = HCRAction.COAST
+        self.expires_at = 0.0
+        self._last_sent = 0.0
+        self._last_sequence = -1
+        self.lease_expirations = 0
+        self.release()
+
+    def release(self):
+        # Unconditional: a lost acknowledgement can hide a successfully pressed pedal.
+        self.client.release_all()
+        self.action, self.expires_at = HCRAction.COAST, 0.0
+
+    def tick(self):
+        if self.action != HCRAction.COAST and self.clock() >= self.expires_at:
+            self.lease_expirations += 1
+            self.release()
+
+    def apply(self, action: HCRAction, *, expires_at: float, source_sequence_id: int,
+              source_captured_at: float) -> dict:
+        now = self.clock()
+        if not isinstance(action, HCRAction):
+            raise ValueError("action must be HCRAction")
+        if (type(source_sequence_id) is not int or source_sequence_id <= self._last_sequence
+                or not math.isfinite(expires_at) or not math.isfinite(source_captured_at)
+                or source_captured_at > now or expires_at <= now
+                or expires_at > source_captured_at + self.config.max_action_age_seconds + 1e-9):
+            self.release()
+            return {"accepted": False, "applied_action": 0, "accepted_at": self.clock(),
+                    "acknowledgement": "scheduling", "reason": "stale_or_invalid_source",
+                    "lease_expirations": self.lease_expirations}
+        self._last_sequence = source_sequence_id
+        self.tick()
+        try:
+            if action != self.action:
+                self.release()
+                if action != HCRAction.COAST:
+                    identifier, point = ((0, self.config.accelerate) if action == HCRAction.ACCELERATE
+                                         else (1, self.config.brake_reverse))
+                    # Record intent before dispatch to clean up after lost acknowledgements.
+                    self.action = action
+                    self.client.touch([(identifier, *point, 1)])
+                    self._last_sent = self.clock()
+            elif action != HCRAction.COAST and now - self._last_sent >= 60:
+                # Refresh the same tracking ID before the emulator's 120-second expiry.
+                identifier, point = ((0, self.config.accelerate) if action == HCRAction.ACCELERATE
+                                     else (1, self.config.brake_reverse))
+                self.client.touch([(identifier, *point, 1)])
+                self._last_sent = self.clock()
+            if self.clock() >= expires_at:
+                self.release()
+                return {"accepted": False, "applied_action": 0, "accepted_at": self.clock(),
+                        "acknowledgement": "scheduling", "reason": "expired_during_dispatch",
+                        "lease_expirations": self.lease_expirations}
+            self.expires_at = expires_at if action != HCRAction.COAST else 0.0
+            return {"accepted": True, "applied_action": int(action), "accepted_at": self.clock(),
+                    "acknowledgement": "scheduling", "lease_expirations": self.lease_expirations}
+        except BaseException:
+            self.release()
+            raise
+
+    def tap(self, x: int, y: int):
+        if (type(x) is not int or type(y) is not int or not 0 <= x < self.config.display_width
+                or not 0 <= y < self.config.display_height):
+            raise ValueError("menu tap must be inside original display coordinates")
+        self.release()
+        try:
+            self.client.touch([(2, x, y, 1)])
+            # A menu tap, never used for driving. Its release is a distinct event.
+            self.client.touch([(2, x, y, 0)])
+        finally:
+            self.release()
+
+
+class _SharedFrame:
+    def __init__(self, ctx, width, height):
+        self.width, self.height = width, height
+        self.data = ctx.RawArray("B", width * height * 3)
+        # Capture, receipt, uint32 sequence, publication count, first capture, sequence gaps.
+        self.meta = ctx.RawArray("d", 6)
+        self.lock = ctx.Lock()
+        self.ready = _Flag(ctx)
+
+    def publish(self, frame: RawFrame):
+        if not self.lock.acquire(timeout=0.05):
+            raise RuntimeError("shared frame lock unavailable")
+        try:
+            np.frombuffer(self.data, dtype=np.uint8)[:] = frame.pixels.reshape(-1)
+            if self.meta[3] == 0:
+                self.meta[4] = frame.captured_at
+            else:
+                self.meta[5] += max(0, frame.sequence_id - int(self.meta[2]) - 1)
+            self.meta[0:3] = frame.captured_at, frame.received_at, frame.sequence_id
+            self.meta[3] += 1
+            self.ready.set()
+        finally:
+            self.lock.release()
+
+    def take(self, previous_count: int) -> tuple[RawFrame, int] | None:
+        if not self.lock.acquire(timeout=0.05):
+            raise RuntimeError("shared frame owner stalled or exited")
+        try:
+            count = int(self.meta[3])
+            if count == previous_count:
+                self.ready.clear()
+                return None
+            pixels = np.frombuffer(self.data, dtype=np.uint8).reshape(self.height, self.width, 3).copy()
+            pixels.flags.writeable = False
+            frame = RawFrame(pixels, self.meta[0], self.meta[1], int(self.meta[2]))
+            self.ready.clear()
+            return frame, count
+        finally:
+            self.lock.release()
+
+
+class _Flag:
+    """A crash-tolerant shared flag without a lock a killed worker can strand.
+
+    Multiprocessing Event uses an internal condition lock. Killing a process in
+    set()/wait() can permanently strand that lock, including its supervisor.
+    These byte flags are advisory wakeups only; frame coherence has a separately
+    timed lock and lifecycle checks. Polling is bounded to two milliseconds.
+    """
+
+    def __init__(self, ctx):
+        self.value = ctx.RawValue(ctypes.c_byte, 0)
+
+    def set(self):
+        self.value.value = 1
+
+    def clear(self):
+        self.value.value = 0
+
+    def is_set(self):
+        return bool(self.value.value)
+
+    def wait(self, timeout):
+        deadline = time.monotonic() + timeout
+        while not self.is_set():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return False
+            time.sleep(min(0.002, remaining))
+        return True
+
+
+def _fail(errors, stop, category):
+    if not errors.value:
+        errors.value = category.encode("ascii")[:127]
+    stop.set()
+
+
+def _guardian(config, stop, errors, bridge_beat, guardian_beat, ready):
+    client = None
+    try:
+        client = _GrpcClient(config)
+        guardian_beat.value = time.monotonic()
+        ready.set()
+        started = time.monotonic()
+        while not stop.is_set():
+            now = time.monotonic()
+            guardian_beat.value = now
+            beat = bridge_beat.value
+            if ((beat and now - beat > config.guardian_timeout_seconds)
+                    or (not beat and now - started > config.startup_timeout_seconds)):
+                _fail(errors, stop, "bridge_heartbeat_lost")
+                break
+            stop.wait(0.005)
+    except BaseException:
+        _fail(errors, stop, "release_guard_failed")
+    finally:
+        if client is not None:
+            # Repeated releases catch a touch RPC already in flight on the bridge channel.
+            # They cannot guarantee ordering during a stalled/disconnected emulator.
+            for _ in range(3):
+                try:
+                    client.release_all()
+                except Exception:
+                    _fail(errors, stop, "independent_release_unconfirmed")
+                time.sleep(config.rpc_timeout_seconds)
+            client.close()
+
+
+def _bridge(config, command, shared, stop, errors, bridge_beat, guardian_beat, guardian_ready):
+    client = pedals = None
+    stream_thread = None
+    try:
+        client = _GrpcClient(config)
+        if not guardian_ready.wait(config.startup_timeout_seconds):
+            raise RuntimeError("release guard did not become ready")
+        if stop.is_set():
+            raise RuntimeError("release guard failed during startup")
+        pedals = HeldPedals(client, config)
+        recent = deque(maxlen=256)
+        recent_lock = threading.Lock()
+
+        def receive():
+            decoder = FrameDecoder(config)
+            try:
+                for message in client.frames():
+                    if stop.is_set():
+                        break
+                    frame = decoder.decode(message)
+                    with recent_lock:
+                        recent.append((frame.sequence_id, frame.captured_at))
+                    shared.publish(frame)
+                if not stop.is_set():
+                    _fail(errors, stop, "frame_stream_ended")
+            except BaseException:
+                if not stop.is_set():
+                    _fail(errors, stop, "frame_stream_failed")
+            finally:
+                shared.ready.set()
+
+        stream_thread = threading.Thread(target=receive, name="emulator-rgb-stream", daemon=True)
+        stream_thread.start()
+        bridge_beat.value = time.monotonic()
+        command.send({"ready": True})
+        last_id = 0
+        while not stop.is_set():
+            now = time.monotonic()
+            bridge_beat.value = now
+            if now - guardian_beat.value > config.guardian_timeout_seconds:
+                _fail(errors, stop, "release_guard_heartbeat_lost")
+                break
+            pedals.tick()
+            if not command.poll(0.002):
+                continue
+            try:
+                request = command.recv()
+            except EOFError:
+                break  # Learner died: release in finally.
+            if not isinstance(request, dict) or type(request.get("id")) is not int or request["id"] <= last_id:
+                raise ValueError("invalid or out-of-order bridge command")
+            last_id = request["id"]
+            operation = request.get("operation")
+            if operation == "close":
+                pedals.release()
+                command.send({"id": last_id, "ok": True})
+                break
+            if operation == "release":
+                pedals.release()
+                result = {"accepted": True, "applied_action": 0, "accepted_at": time.monotonic(),
+                          "acknowledgement": "scheduling", "lease_expirations": pedals.lease_expirations}
+            elif operation == "tap":
+                pedals.tap(request["x"], request["y"])
+                result = {"accepted": True, "accepted_at": time.monotonic(), "acknowledgement": "scheduling"}
+            elif operation == "apply":
+                seq = request["source_sequence_id"]
+                with recent_lock:
+                    captured_at = dict(recent).get(seq)
+                if captured_at is None:
+                    pedals.release()
+                    result = {"accepted": False, "applied_action": 0,
+                              "accepted_at": time.monotonic(), "reason": "unknown_source_frame",
+                              "acknowledgement": "scheduling", "lease_expirations": pedals.lease_expirations}
+                else:
+                    result = pedals.apply(HCRAction(request["action"]), expires_at=request["expires_at"],
+                                          source_sequence_id=seq, source_captured_at=captured_at)
+            else:
+                raise ValueError("unknown bridge operation")
+            command.send({"id": last_id, "ok": True, "result": result})
+    except BaseException:
+        _fail(errors, stop, "bridge_failed")
+    finally:
+        stop.set()
+        shared.ready.set()
+        if client is not None:
+            try:
+                client.release_all()
+            except Exception:
+                _fail(errors, stop, "bridge_release_unconfirmed")
+            client.close()
+        if stream_thread is not None:
+            stream_thread.join(timeout=1)
+        command.close()
+
+
+class EmulatorStreamTransport:
+    """Explicitly configured process-isolated transport. No screenshot polling.
+
+    Construct only from a supported, session-owned integration. Unit and IPC
+    integration tests use a loopback fake service; they establish no device FPS.
+    Call close() on every exit path. A receipt acknowledges emulator scheduling,
+    not Android execution. Separate live validation must prove useful timing.
+    """
+
+    def __init__(self, config: EmulatorStreamConfig):
+        if not isinstance(config, EmulatorStreamConfig):
+            raise TypeError("config must be EmulatorStreamConfig")
+        self.config = config
+        ctx = mp.get_context("spawn")
+        self._shared = _SharedFrame(ctx, config.width, config.height)
+        self._stop = _Flag(ctx)
+        self._errors = ctx.RawArray(ctypes.c_char, 128)
+        self._bridge_beat, self._guardian_beat = ctx.RawValue("d", 0), ctx.RawValue("d", 0)
+        guardian_ready = _Flag(ctx)
+        self._command, child_command = ctx.Pipe(duplex=True)
+        self._lock = threading.Lock()
+        self._command_id, self._publication_count = 0, 0
+        self._delivered_frames = 0
+        self._closed = False
+        self._error: str | None = None
+        self._guardian = ctx.Process(
+            target=_guardian, args=(config, self._stop, self._errors, self._bridge_beat,
+                                    self._guardian_beat, guardian_ready),
+            name="dawn-input-release-guard", daemon=True)
+        self._bridge = ctx.Process(
+            target=_bridge, args=(config, child_command, self._shared, self._stop, self._errors,
+                                  self._bridge_beat, self._guardian_beat, guardian_ready),
+            name="dawn-emulator-stream", daemon=True)
+        try:
+            self._guardian.start()
+            self._bridge.start()
+            child_command.close()
+            if not self._command.poll(config.startup_timeout_seconds + 2):
+                raise RuntimeError("continuous bridge startup timed out")
+            if self._command.recv() != {"ready": True}:
+                raise RuntimeError("continuous bridge startup rejected")
+            self._check()
+        except BaseException:
+            child_command.close()
+            self.close()
+            raise
+        atexit.register(self.close)
+
+    @property
+    def safety_capabilities(self):
+        return {"continuous_frame_stream": True, "persistent_held_contacts": True,
+                "learner_independent_expiry": True, "independent_bridge_release_guard": True,
+                "device_side_short_lease": False, "effective_input_timing_verified": False,
+                "acknowledgement": "emulator_scheduling_only"}
+
+    def _check(self):
+        if self._closed:
+            raise RuntimeError("continuous transport is closed")
+        if self._errors.value:
+            self._error = self._errors.value.decode("ascii", errors="replace")
+        if self._error is not None or self._stop.is_set() or not self._bridge.is_alive() or not self._guardian.is_alive():
+            raise RuntimeError("continuous transport failed: " + (self._error or "worker_stopped"))
+
+    def read_latest(self, timeout_seconds: float) -> RawFrame | None:
+        if isinstance(timeout_seconds, bool) or not math.isfinite(timeout_seconds) or timeout_seconds < 0:
+            raise ValueError("frame timeout must be finite and nonnegative")
+        deadline = time.monotonic() + timeout_seconds
+        while True:
+            self._check()
+            value = self._shared.take(self._publication_count)
+            if value is not None:
+                frame, self._publication_count = value
+                self._check()
+                self._delivered_frames += 1
+                return frame
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return None
+            self._shared.ready.wait(min(remaining, 0.02))
+
+    def _request(self, operation, **fields):
+        with self._lock:
+            self._check()
+            self._command_id += 1
+            try:
+                self._command.send({"id": self._command_id, "operation": operation, **fields})
+                if not self._command.poll(self.config.command_timeout_seconds):
+                    raise RuntimeError("bridge acknowledgement timed out")
+                reply = self._command.recv()
+                if not reply.get("ok") or reply.get("id") != self._command_id:
+                    raise RuntimeError("bridge acknowledgement mismatch")
+                self._check()
+                return reply.get("result")
+            except BaseException:
+                self._stop.set()
+                raise
+
+    def apply(self, action: HCRAction, *, expires_at: float, source_sequence_id: int) -> dict:
+        if not isinstance(action, HCRAction):
+            raise ValueError("action must be HCRAction")
+        if (isinstance(expires_at, bool) or not isinstance(expires_at, (int, float))
+                or not math.isfinite(expires_at) or type(source_sequence_id) is not int
+                or source_sequence_id < 0):
+            raise ValueError("action requires finite expiry and a nonnegative source sequence")
+        return self._request("apply", action=int(action), expires_at=float(expires_at),
+                             source_sequence_id=source_sequence_id)
+
+    def release(self):
+        return self._request("release")
+
+    def stats(self) -> dict:
+        """Source messages and consumer deliveries, never invented display FPS."""
+        if not self._shared.lock.acquire(timeout=0.05):
+            raise RuntimeError("shared frame owner stalled or exited")
+        try:
+            count = int(self._shared.meta[3])
+            span = self._shared.meta[0] - self._shared.meta[4] if count else 0.0
+            return {
+                "source_frames_received": count,
+                "delivered_frames": self._delivered_frames,
+                "source_sequence_gaps": int(self._shared.meta[5]),
+                "source_span_seconds": span,
+                "source_message_hz": (count - 1) / span if count > 1 and span > 0 else None,
+                "latest_source_sequence_id": int(self._shared.meta[2]) if count else None,
+                "consumer_overwritten_frames": max(
+                    0, count - self._delivered_frames - int(count > self._publication_count)),
+            }
+        finally:
+            self._shared.lock.release()
+
+    def tap(self, x: int, y: int):
+        return self._request("tap", x=x, y=y)
+
+    def close(self):
+        if self._closed:
+            return
+        self._closed = True
+        self._stop.set()
+        self._shared.ready.set()
+        self._command.close()  # EOF also releases if the learner disappears.
+        for process in (self._bridge, self._guardian):
+            if process.pid is not None:
+                process.join(timeout=2)
+                if process.is_alive():
+                    process.terminate()
+                    process.join(timeout=1)
+        atexit.unregister(self.close)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.close()
+
+
+__all__ = ["EmulatorStreamConfig", "EmulatorStreamTransport", "FrameDecoder", "HeldPedals", "RawFrame"]

@@ -952,6 +952,8 @@ def test_episode_renewal_never_masks_a_failed_or_unverified_boundary(problem):
             env._failure_diagnostics = {"failure_latched": True}
         elif problem in {"gameplay", "unknown"}:
             old.state = problem
+            if problem == "unknown":
+                env.config = replace(env.config, reset_timeout_seconds=.1)
         else:
             old.failed = True
         with pytest.raises(RuntimeError):
@@ -961,6 +963,93 @@ def test_episode_renewal_never_masks_a_failed_or_unverified_boundary(problem):
     finally:
         old.failed = False
         env.close()
+
+
+def scripted_stopped_boundary(clocked_env, monkeypatch, states, *, stale=False, fail_read=None):
+    """Exercise boundary confirmation with a clock, without threads or menus."""
+    import dawn_rl.live_env as module
+    env, now, snapshot = clocked_env
+    old, capture = env.transport, env.capture
+    env._halted = True
+    env._vision, env._calibration = object(), CALIBRATION
+    reads, events = [], []
+    capture._error = None
+    capture.close = lambda: events.append("capture_closed")
+    old.close = lambda: events.append("transport_closed")
+    old.diagnostics = lambda: {"failure_code": None, "closed": "transport_closed" in events,
+                              "stop_requested": True, "bridge_alive": False, "guardian_alive": False}
+    replacement = SimpleNamespace(close=lambda: events.append("replacement_closed"))
+
+    def latest(*, after_sequence=-1, timeout=.25):
+        assert not events  # No close or new transport while the screen is unverified.
+        now[0] += min(.01, timeout)
+        if fail_read is not None and reads:
+            raise fail_read
+        state = states[min(len(reads), len(states) - 1)]
+        reads.append(state)
+        sample = snapshot(len(reads), now[0] - (.5 if stale else .001))
+        sample.reading.state = "terminal" if state == "revive" else state
+        sample.reading.terminal_reason = "revive_prompt" if state == "revive" else None
+        return sample
+
+    def factory():
+        assert reads[-1] == "paused"
+        assert events == ["capture_closed", "transport_closed"]
+        events.append("replacement_created")
+        return replacement
+
+    capture.latest = latest
+    env._transport_factory = factory
+    monkeypatch.setattr(module, "RaceCapture", lambda *args: SimpleNamespace())
+    return env, now, reads, events, old, replacement
+
+
+def test_episode_renewal_waits_for_fresh_stopped_frame_after_transient_unknown(clocked_env, monkeypatch):
+    env, now, reads, events, old, replacement = scripted_stopped_boundary(
+        clocked_env, monkeypatch, ["unknown", "unknown", "paused"])
+    deadline = now[0] + .1
+    env._renew_episode_stream(deadline)
+    assert reads == ["unknown", "unknown", "paused"]
+    assert events == ["capture_closed", "transport_closed", "replacement_created"]
+    assert env.transport is replacement and env._stream_epoch == 1
+    assert now[0] < deadline and old.applied == []
+
+
+def test_permanent_unknown_boundary_uses_original_deadline_without_replacement(clocked_env, monkeypatch):
+    env, now, reads, events, old, _ = scripted_stopped_boundary(clocked_env, monkeypatch, ["unknown"])
+    deadline = now[0] + .035
+    with pytest.raises(LiveEnvironmentError, match="reset deadline reached while verifying stopped stream"):
+        env._renew_episode_stream(deadline)
+    assert now[0] == pytest.approx(deadline) and len(reads) >= 3
+    assert events == [] and old.applied == [] and env._stream_epoch == 0
+    assert env.diagnostics()["renewal_stage"] == "stopped_frame"
+    assert env.diagnostics()["current"]["state"] == "unknown"
+
+
+@pytest.mark.parametrize("state", ["gameplay", "revive"])
+def test_active_or_revive_boundary_is_rejected_without_settling_wait(clocked_env, monkeypatch, state):
+    env, now, reads, events, old, _ = scripted_stopped_boundary(clocked_env, monkeypatch, [state, "paused"])
+    with pytest.raises(LiveEnvironmentError, match="currently verified stopped gameplay"):
+        env._renew_episode_stream(now[0] + 1)
+    assert reads == [state] and events == [] and old.applied == []
+
+
+def test_stale_unknown_boundary_fails_instead_of_waiting_for_a_later_good_frame(clocked_env, monkeypatch):
+    env, now, reads, events, old, _ = scripted_stopped_boundary(
+        clocked_env, monkeypatch, ["unknown", "paused"], stale=True)
+    with pytest.raises(LiveEnvironmentError, match="stale"):
+        env._renew_episode_stream(now[0] + 1)
+    assert reads == ["unknown"] and events == [] and old.applied == []
+
+
+def test_capture_failure_during_boundary_settling_is_not_retried(clocked_env, monkeypatch):
+    failure = LiveEnvironmentError("capture failed during stopped-frame wait")
+    env, now, reads, events, old, _ = scripted_stopped_boundary(
+        clocked_env, monkeypatch, ["unknown", "paused"], fail_read=failure)
+    with pytest.raises(LiveEnvironmentError, match="capture failed") as caught:
+        env._renew_episode_stream(now[0] + 1)
+    assert caught.value is failure
+    assert reads == ["unknown"] and events == [] and old.applied == []
 
 
 @pytest.mark.parametrize("problem", ["failure_code", "bridge_alive", "guardian_alive", "missing_diagnostics"])

@@ -573,15 +573,25 @@ class LiveRaceEnv:
             stage = "stopped_frame"
             verified_after = time.monotonic()
             sample = old_capture.latest(timeout=self.config.frame_timeout_seconds)
-            while sample.captured_at <= verified_after:
+            while True:
+                if time.monotonic() >= deadline:
+                    raise LiveEnvironmentError("reset deadline reached while verifying stopped stream")
+                self._fresh(sample, limit=self.config.frame_timeout_seconds)
+                if sample.captured_at > verified_after:
+                    if (sample.reading.state in {"paused", "terminal", "menu", "promotion", "bonus"}
+                            and sample.reading.terminal_reason != "revive_prompt"):
+                        break
+                    if (sample.reading.state != "unknown"
+                            or sample.reading.terminal_reason == "revive_prompt"):
+                        raise LiveEnvironmentError("stream renewal requires currently verified stopped gameplay")
+                    # A pause/result animation can briefly leave its calibrated
+                    # region after halt first recognized it. Keep the existing
+                    # released transport while it settles; unknown frames never
+                    # authorize renewal, menu input, or a new clock mapping.
                 remaining = min(deadline - time.monotonic(), self.config.frame_timeout_seconds)
                 if remaining <= 0:
                     raise LiveEnvironmentError("reset deadline reached while verifying stopped stream")
                 sample = old_capture.latest(after_sequence=sample.sequence_id, timeout=remaining)
-            self._fresh(sample, limit=self.config.frame_timeout_seconds)
-            if (sample.reading.state not in {"paused", "terminal", "menu", "promotion", "bonus"}
-                    or sample.reading.terminal_reason == "revive_prompt"):
-                raise LiveEnvironmentError("stream renewal requires currently verified stopped gameplay")
 
             stage = "capture_close"
             old_capture.close()

@@ -560,6 +560,15 @@ rollout metrics and decision/outcome audits identifies each stream; sequence
 numbers may restart only across episodes. A transition crossing streams is
 rejected.
 
+An immediate halt/reset probe exposed a pause-dialog animation that briefly
+returned to `unknown` after one recognized paused frame. At a clean released
+boundary, renewal now waits through fresh unknown frames within the original
+reset deadline. It does not close the old transport, create a new clock
+mapping, or send input until a fresh stopped frame is positively recognized.
+Active gameplay, revive prompts, stale frames and capture errors still fail.
+Three subsequent native pause/reset cycles passed with fresh four-frame
+histories, distinct stream epochs and clean worker shutdown.
+
 A stopped-game native probe on 2026-11-21 reproduced a clock-mapping failure
 after 300.035 seconds and 18,001 accepted frames: normal host offset drift
 crossed the mapper's 2 ms limit. This establishes a long-stream failure mode

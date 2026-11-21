@@ -275,7 +275,9 @@ class LiveRaceEnv:
     def _fresh(self, sample, *, limit=None):
         age = time.monotonic() - sample.captured_at
         if not 0 <= age < (limit or self.timing.max_frame_age_seconds):
-            raise LiveEnvironmentError("source image is stale")
+            raise LiveEnvironmentError(
+                f"source image is stale: age={age * 1000:.1f}ms, "
+                f"limit={(limit or self.timing.max_frame_age_seconds) * 1000:.1f}ms")
 
     def _release(self):
         self.transport.release()
@@ -434,10 +436,14 @@ class LiveRaceEnv:
                 if remaining <= 0:
                     raise LiveEnvironmentError("no post-action observation before the control/lease deadline")
                 sample = self.capture.latest(after_sequence=after_sequence, timeout=remaining)
-                if sample.captured_at > accepted_at:
+                age = time.monotonic() - sample.captured_at
+                if (sample.captured_at > accepted_at
+                        and 0 <= age < self.timing.max_frame_age_seconds):
                     break
-                # A newer sequence can still be an in-flight pre-command frame.
-                # Wait for its successor, without extending the held lease.
+                # A newer sequence can still be in-flight before the command,
+                # or too old at this control boundary. Wait for its successor
+                # within the ORIGINAL slot/lease deadline; never feed it to
+                # inference or extend a held action based on stale pixels.
                 after_sequence = sample.sequence_id
             self._fresh(sample)
             if action != HCRAction.COAST and sample.captured_at >= expires_at:

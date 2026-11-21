@@ -473,6 +473,30 @@ def test_missing_post_action_frame_cannot_extend_lease(clocked_env):
     assert env.transport.releases == 1
 
 
+def test_stale_post_action_frame_waits_for_fresh_successor_within_original_lease(clocked_env):
+    env, now, snapshot = clocked_env
+    original_latest = env.capture.latest
+    waits = []
+
+    def latest(*, after_sequence=-1, timeout=0.25):
+        if after_sequence < 0:
+            return original_latest(after_sequence=after_sequence, timeout=timeout)
+        waits.append((after_sequence, timeout))
+        if len(waits) == 1:
+            now[0] = 100.060
+            return snapshot(2, 100.002)  # Post-ack but now58ms old.
+        now[0] = 100.065
+        return snapshot(3, 100.055)
+
+    env.capture.latest = latest
+    _, _, _, _, info = env.step(HCRAction.ACCELERATE)
+    assert info["source_sequence_id"] == 3
+    assert [sequence for sequence, _ in waits] == [1, 2]
+    assert waits[1][1] == pytest.approx(0.020)  # Original lease still ends100.080.
+    assert info["action_lease_expires_at"] == pytest.approx(100.080)
+    assert len(env.transport.applied) == 1 and env.transport.releases == 0
+
+
 def test_unknown_screen_is_never_tapped_or_given_reward():
     transport = Transport("unknown")
     env = LiveRaceEnv(transport, Vision(), Reward(), CALIBRATION,

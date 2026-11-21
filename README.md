@@ -47,6 +47,18 @@ and the remaining gates before unattended training.
 
 ## IMPALA-CNN + MLP policy
 
+The [network dashboard](docs/network-dashboard.md) maps the model's computation
+graph and exposes individual activations, weights, and available gradients.
+It can follow opt-in PPO telemetry, or inspect the saved untrained model without
+starting training. Run the local viewer with:
+
+```bash
+.venv/bin/python -m dawn_rl.dashboard --run-dir artifacts/network-dashboard --port 8765
+```
+
+The setup guide includes the archived-frame snapshot command for its initial
+data. Missing gradients and training metrics stay explicitly unavailable.
+
 For the newer fuel/RPM model and timed runtime, use:
 
 ```bash

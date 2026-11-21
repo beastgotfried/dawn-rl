@@ -596,6 +596,17 @@ class LiveRaceEnv:
                 age = time.monotonic() - sample.captured_at
                 if (sample.captured_at > accepted_at
                         and 0 <= age < self.timing.max_frame_age_seconds):
+                    if (sample.reading.state == "gameplay"
+                            and sample.generation == previous.generation
+                            and sample.invalidations == previous.invalidations
+                            and sample.valid_frames < 4):
+                        # A brief source hole below the discontinuity limit
+                        # can leave one history target without a real frame.
+                        # A later native head may regain four genuine slots.
+                        # Wait only inside the ORIGINAL slot/lease deadline;
+                        # do not pad history, extend input, or advance reward.
+                        after_sequence = sample.sequence_id
+                        continue
                     break
                 # A newer sequence can still be in-flight before the command,
                 # or too old at this control boundary. Wait for its successor

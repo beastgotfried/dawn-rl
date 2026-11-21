@@ -1,0 +1,124 @@
+"""A missing history slot may recover; invalid provenance never does."""
+from dataclasses import replace
+
+import numpy as np
+import pytest
+
+from dawn_rl.hcr import HCRAction
+from dawn_rl.hud_observations import FreshHeadHudObservationBuilder
+from dawn_rl.live_env import LiveEnvironmentError, LiveTimingError
+from dawn_rl.realtime import TimingConfig
+from test_live_env import CALIBRATION, clocked_env  # Shared deterministic clock fixture.
+
+
+def test_real_frame_hole_recovers_inside_original_lease(clocked_env):
+    env, now, snapshot = clocked_env
+    builder = FreshHeadHudObservationBuilder(CALIBRATION, history_hz=30)
+    pixels = np.zeros((16, 32, 3), dtype=np.uint8)
+    prepared = {}
+    for index in range(13):
+        if index in {8, 9, 10}:
+            continue
+        captured = 99.98 + (index - 7) / 60
+        images = (builder.reset if index == 0 else builder.append)(
+            pixels, timestamp_seconds=captured, sequence_id=index)
+        prepared[index] = replace(snapshot(index, captured), images=images,
+                                  valid_frames=builder.valid_frames,
+                                  frame_timestamps=builder.timestamps,
+                                  frame_sequence_ids=builder.sequence_ids)
+    assert prepared[7].valid_frames == 4
+    assert prepared[11].valid_frames < 4
+    assert prepared[12].valid_frames == 4
+    env._decision = env.capture.sample = prepared[7]
+    env.reward.reset(prepared[7].reading, prepared[7].captured_at)
+    reads = []
+
+    def latest(*, after_sequence=-1, timeout=.25):
+        if after_sequence < 0:
+            return prepared[7]
+        reads.append((after_sequence, timeout))
+        sample = prepared[11 if after_sequence == 7 else 12]
+        now[0] = max(now[0], sample.published_at)
+        return sample
+
+    env.capture.latest = latest
+    _, reward, terminal, truncated, info = env.step(HCRAction.ACCELERATE)
+    assert not terminal and not truncated
+    assert reward == 5  # One advance from7 directly to12, no padded outcome.
+    assert info['source_sequence_id'] == 12
+    assert info['history_valid_frames'] == 4
+    assert len(set(info['history_frame_sequence_ids'])) == 4
+    assert info['action_source_sequence_id'] == 7
+    assert info['action_lease_expires_at'] == pytest.approx(100.08)
+    assert env._next_tick == pytest.approx(100.1)
+    assert now[0] < info['action_lease_expires_at']
+    assert len(env.transport.applied) == 1 and env.transport.releases == 0
+    assert [seq for seq, _ in reads] == [7, 11]
+    assert reads[1][1] <= reads[0][1]
+
+
+@pytest.mark.parametrize('action', [HCRAction.ACCELERATE, HCRAction.COAST])
+def test_unready_history_cannot_extend_control_or_lease_deadline(clocked_env, action):
+    env, now, snapshot = clocked_env
+    env.timing = TimingConfig(capture_hz=60, history_hz=30, control_hz=10,
+                              max_frame_age_seconds=.04, max_action_age_seconds=.2)
+    env._next_tick = 100.1
+    calls = []
+
+    def latest(*, after_sequence=-1, timeout=.25):
+        if after_sequence < 0:
+            return env.capture.sample
+        calls.append((now[0], timeout))
+        now[0] += min(.016, timeout)
+        return replace(snapshot(after_sequence + 1, now[0] - .002), valid_frames=2)
+
+    env.capture.latest = latest
+    with pytest.raises(LiveTimingError, match='no post-action observation'):
+        env.step(action)
+    expected_deadline = 100.18 if action == HCRAction.ACCELERATE else 100.2
+    assert now[0] == pytest.approx(expected_deadline)
+    assert all(start + timeout == pytest.approx(expected_deadline) for start, timeout in calls)
+    assert len(env.transport.applied) == 1 and env.transport.releases == 1
+    assert env.reward.previous == 1  # Rejected history never becomes a reward.
+
+
+@pytest.mark.parametrize('change', ['invalidations', 'generation', 'unknown'])
+def test_history_wait_does_not_mask_discontinuity(clocked_env, change):
+    env, now, snapshot = clocked_env
+    calls = []
+
+    def latest(*, after_sequence=-1, timeout=.25):
+        if after_sequence < 0:
+            return env.capture.sample
+        calls.append(after_sequence)
+        sample = replace(snapshot(2, now[0] - .005), valid_frames=1)
+        if change == 'unknown':
+            sample.reading.state = 'unknown'
+        else:
+            sample = replace(sample, **{change: getattr(sample, change) + 1})
+        return sample
+
+    env.capture.latest = latest
+    with pytest.raises(LiveEnvironmentError, match='invalid screen'):
+        env.step(HCRAction.ACCELERATE)
+    assert len(calls) == 1
+    assert env.transport.releases == 1
+    assert env.reward.previous == 1
+
+
+def test_true_terminal_is_accepted_without_history_warmup(clocked_env):
+    env, now, snapshot = clocked_env
+
+    def latest(*, after_sequence=-1, timeout=.25):
+        if after_sequence < 0:
+            return env.capture.sample
+        sample = replace(snapshot(2, now[0] - .005), valid_frames=0, generation=2)
+        sample.reading.state = 'terminal'
+        sample.reading.distance_m = None
+        return sample
+
+    env.capture.latest = latest
+    _, reward, terminal, truncated, info = env.step(HCRAction.ACCELERATE)
+    assert terminal and not truncated and reward == -1
+    assert info['history_valid_frames'] == 0
+    assert env.transport.releases == 1

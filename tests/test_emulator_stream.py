@@ -50,6 +50,13 @@ def test_credentials_not_exposed_in_config_repr():
     assert "secret" not in repr(replace(config(), authorization="Bearer secret", tls_root_certificates=b"secret"))
 
 
+def test_slower_decision_profile_keeps_an_explicit_bounded_source_lease():
+    assert config().max_action_age_seconds == .1
+    assert config(max_action_age_seconds=.2).max_action_age_seconds == .2
+    with pytest.raises(ValueError, match="200 ms"):
+        config(max_action_age_seconds=.20001)
+
+
 @pytest.mark.parametrize("code,expected", [
     (b"frame_stream_failed", "frame_stream_failed"),
     (b"bridge_release_unconfirmed", "bridge_release_unconfirmed"),

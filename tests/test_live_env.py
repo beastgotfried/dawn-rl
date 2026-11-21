@@ -406,6 +406,22 @@ def test_healthy_hold_renewal_keeps_receipts_and_lease_boundaries(clocked_env):
     assert env.transport.releases == 0
 
 
+def test_ten_hz_decisions_hold_for_a_hundred_ms_with_explicit_source_bound(clocked_env):
+    env, now, _ = clocked_env
+    env.timing = TimingConfig(capture_hz=60, history_hz=30, control_hz=10,
+                              max_frame_age_seconds=.04, max_action_age_seconds=.2)
+    env._next_tick = 100.1
+    _, _, _, _, first = env.step(HCRAction.ACCELERATE)
+    assert now[0] == pytest.approx(100.1)
+    assert first["action_lease_expires_at"] == pytest.approx(100.18)
+    _, _, _, _, second = env.step(HCRAction.ACCELERATE)
+    assert now[0] == pytest.approx(100.2)
+    assert second["action_interval_ms"] == pytest.approx(100)
+    assert second["action_source_sequence_id"] == first["source_sequence_id"]
+    assert second["action_lease_expires_at"] == pytest.approx(first["observation_captured_at"] + .2)
+    assert env.transport.releases == 0
+
+
 def test_uncertain_distance_is_logged_as_candidate_not_measurement(clocked_env):
     from dawn_rl.race_vision import ProgressReward
 

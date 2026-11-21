@@ -466,7 +466,7 @@ class LiveRaceEnv:
             # Every action is tied to the observation the policy actually saw.
             dispatched = time.monotonic()
             if dispatched >= self._next_tick:
-                raise LiveTimingError("policy missed its 20 Hz action slot")
+                raise LiveTimingError(f"policy missed its {self.timing.control_hz:g} Hz action slot")
             prior_lease = self._held_until if self._held_action != HCRAction.COAST else None
             if prior_lease is not None and dispatched >= prior_lease:
                 raise LiveTimingError("previous held-action lease expired between decisions")

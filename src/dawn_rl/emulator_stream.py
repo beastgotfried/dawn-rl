@@ -12,7 +12,7 @@ expires leases independently of the learner. A second process watches bridge
 heartbeats and independently attempts release on bridge loss. Both use bounded
 RPC deadlines. Scheduling acknowledgements are NOT proof of effective input;
 neither host supervision nor the emulator's touch-expiry bookkeeping proves a
-100-ms device-side release guarantee during device/host failure.
+device-side release guarantee during device/host failure.
 """
 from __future__ import annotations
 
@@ -107,8 +107,8 @@ class EmulatorStreamConfig:
                 raise ValueError(f"{name} must be finite")
             if value < 0 or (value == 0 and name != "source_uncertainty_seconds"):
                 raise ValueError(f"{name} is out of range")
-        if self.max_action_age_seconds > 0.1:
-            raise ValueError("action freshness must not exceed 100 ms")
+        if self.max_action_age_seconds > 0.2:
+            raise ValueError("action freshness must not exceed 200 ms")
         if self.rpc_timeout_seconds >= self.max_action_age_seconds:
             raise ValueError("RPC timeout must be shorter than the action freshness bound")
         if self.guardian_timeout_seconds <= self.rpc_timeout_seconds:

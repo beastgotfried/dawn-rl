@@ -44,7 +44,7 @@ spawned bridge: drain complete messages continuously
              ↓
 one coherent latest-frame shared-memory slot
              ↓
-30 Hz RaceCapture worker: state + travelled distance + image history
+native 60 Hz RaceCapture worker: state + distance + history spaced at 30 Hz
              ↓
 4 scene frames, newest-frame fuel and RPM crops
              ↓
@@ -57,12 +57,12 @@ sendTouch over persistent gRPC channel; scheduling acknowledgement
 observed next frame / reward → chronological PPO transition
 ```
 
-The source may render faster than 30 FPS. Its reader drains continuously and
-replaces superseded complete frames. The 30 Hz observation worker selects
-fresh arrivals against source-timestamp slots instead of an independent host
-polling timer, with at most 1 ms cadence tolerance. Missed sampling slots are
-skipped; the worker never consumes an unbounded old-frame FIFO or emits a
-catch-up burst. Conversely, repeated consumption of one frame is
+The current native source targets 60 FPS. Its reader drains continuously and
+replaces superseded complete frames. The fresh-head worker processes each
+native arrival and selects four genuine scenes spaced about 33 ms apart,
+ending at that newest frame. The legacy 30 Hz profile selects source-time slots
+with at most 1 ms cadence tolerance. Neither mode consumes an unbounded
+old-frame FIFO or emits a catch-up burst. Repeated consumption of one frame is
 not counted as new capture. Source sequence gaps are recorded rather than
 invented away. A static menu is not a sustained gameplay-rate test.
 
@@ -190,7 +190,7 @@ continuation and bonus-dismiss coordinates must be supplied separately.
 
 `live_env.py` runs the start/promotion/pause/restart/bonus-dismiss flow against
 observed screen states. It waits for a real race at near-zero distance and four fresh history
-frames. Its 30 Hz worker crops scene, fuel, and RPM from synchronized frames;
+frames. Its worker crops scene, fuel, and RPM from synchronized native heads;
 its 20 Hz step protocol ties held input and measured reward to those frames.
 Known terminal overlays may hide the distance; in that case only the configured
 terminal penalty is applied and no unobserved progress is added. The live reward
@@ -237,7 +237,8 @@ acceptance still needs longer runs and failure verification under the fixed
 vehicle/stage/game-version configuration:
 
 - Distinct source frame rate, prepared observation rate, and scheduled action
-  rate, including gaps and stalls. Target 30 observations/s and 20 decisions/s.
+  rate, including gaps and stalls. The fresh-head profile targets 60 prepared
+  observations/s, roughly 30 Hz temporal spacing within history, and 20 decisions/s.
 - Source/frame age and action-interval distributions, inference time, and
   source-to-scheduling latency. Keep effective-input timing separate.
 - Hold continuity, gas-to-brake transitions, coast, stale data, cancellation,

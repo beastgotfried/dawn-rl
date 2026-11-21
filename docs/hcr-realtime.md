@@ -62,9 +62,11 @@ act. Softmax scores are not calibrated driving-confidence probabilities.
 
 The live configuration is [`hcr-live.json`](../configs/hcr-live.json). The older
 [`hcr-realtime.json`](../configs/hcr-realtime.json) remains the offline replay
-configuration. Both request:
+configuration. The live profile now uses native 60 Hz fresh heads with 30 Hz
+temporal history; the offline profile retains consecutive 30 Hz observations.
+Both request:
 
-- 30 fresh observations per second and 20 control decisions per second;
+- 20 control decisions per second;
 - four actual chronological frames, spanning about 100 ms at steady 30 Hz;
 - newest-source-frame age at most 50 ms before inference by default (the live
   HCR1 profile tightens this to 40 ms to reserve action-lease renewal time);
@@ -74,9 +76,9 @@ configuration. Both request:
 These are targets and enforced age bounds, not hard real-time OS guarantees.
 The live source streams RGB continuously. It does not spawn one screenshot
 command per frame. A coherent latest-frame slot replaces old pending images;
-a separate worker selects native arrivals on 30 Hz source-timestamp slots and
-prepares scene/HUD observations immediately. Intermediate arrivals are skipped,
-and missed slots never produce catch-up bursts. Source timestamps and
+a separate worker processes each native arrival and prepares a fresh head with
+four genuine history frames nearest 0/33/67/100 ms behind it. The legacy 30 Hz
+profile selects source-time slots. Neither mode emits catch-up bursts. Source timestamps and
 sequence IDs must increase. Receipt time is logged separately and is not
 substituted for an old image's creation time. Same-host wall-to-monotonic clock
 mapping rejects incompatible clocks or clock steps.
@@ -155,8 +157,9 @@ is not overwritten.
 
 The initial live gate measures observed source frequency, scheduled action
 frequency, source age at scheduling, and action-interval p95 across at least 100
-valid transitions. Its acceptance bands are 27–33 observations/s and 18–22
-actions/s around the 30/20 targets, with p95 bounds below 100 ms for source age at
+valid transitions. Its acceptance bands are 54–66 prepared observations/s for
+the fresh-head profile (27–33 for legacy) and 18–22 actions/s, with p95 bounds
+below 100 ms for source age at
 scheduling and 60 ms for action intervals. Source-to-effective-input latency
 requires separate game/guest evidence and is not inferred from an RPC receipt.
 

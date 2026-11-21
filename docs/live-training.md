@@ -33,7 +33,7 @@ Session-owned Android Emulator endpoint
        ↓
   emulator_stream.py: bridge process + coherent shared-memory latest-frame slot
        ↓                         separate release guardian process
-  live_env.py: 30 Hz race perception and four-frame history
+  live_env.py: native 60 Hz fresh heads, four-frame history spaced at 30 Hz
        ↓
   live_training.py: 20 Hz categorical policy decisions
        ↓
@@ -51,11 +51,14 @@ Session-owned Android Emulator endpoint
 ```
 
 The bridge continuously drains complete RGB messages. Superseded frames are
-replaced, rather than accumulated into an old-frame queue. The independent
-perception worker selects fresh native arrivals on a 30 Hz source-timestamp
-schedule, with at most 1 ms of cadence tolerance. It drops intermediate native
-frames and skips missed sampling slots without catch-up bursts. This avoids
-adding an independent polling phase to already delayed images. The collector requests
+replaced, rather than accumulated into an old-frame queue. The current live
+profile processes every native arrival, targeting 60 Hz prepared observations.
+Each observation uses the newest real head with historical scenes nearest
+33, 67, and 100 ms behind it; both HUD crops come from that head. The temporal
+history therefore retains approximately 30 Hz spacing while using intervening
+native frames for freshness. This avoids discarding a useful native arrival
+when a selected 30 Hz frame is missing. The legacy profile still supports
+source-timestamp selection at 30 Hz. The collector requests
 one sampled action every 50 ms. Repeating an action retains the same pedal
 contact. Switching releases the old contact before pressing the new one; coast
 releases contacts. Menu taps are used only in the observed start/pause/reset
@@ -66,6 +69,19 @@ source-bound action lease remains 100 ms. This reserves more time for inference
 and renewal at the next 50 ms control boundary than the generic 50 ms input
 limit. It is additional scheduling headroom, not a hard real-time guarantee;
 the individual lease and slot checks still stop unsafe collection.
+
+The actor uses a coarse wait followed by sleeps of at most 1 ms during the
+last 12 ms before each boundary. A local macOS timer probe found that a single
+sleep woke 8.58 ms late at p95, whereas this bounded short-sleep approach woke
+0.47 ms late at p95 without busy spinning. Those are isolated host measurements,
+not game latency. Per-rollout telemetry records actual wakeup lateness and
+action interval tails; freshness and lease checks remain authoritative.
+
+The glyph reader batches exact mask comparisons against its cached template
+bank. On 234 archived frames its complete readings matched the prior scalar
+implementation exactly; an interleaved offline benchmark reduced vision p95
+from 2.06 to 1.41 ms. This preserves labels and acceptance thresholds and does
+not independently establish live stability.
 
 A touch RPC receipt means the emulator **scheduled** input. It does not prove
 when the game applied that input. The command expiry worker is independent of
@@ -98,6 +114,14 @@ model. Four actual frames are required before the first policy decision; reset
 padding alone does not satisfy warmup. Invalid screens, reset, and history gaps
 discard the previous history. Fuel and RPM remain image inputs; no fuel
 percentage, speed, or numerical RPM is fabricated.
+
+Fresh-head history requires 100 ms of real elapsed source history. Each older
+slot must be within 18 ms of its target and use a distinct, chronological source
+frame; missing coverage makes the observation unready. A bounded buffer retains
+only downsampled scenes. Transition audits record all four real timestamps and
+sequence IDs, including the exact head used for action inference. Model shapes
+and weight compatibility are unchanged, but the observation-selection policy
+is recorded in each run's configuration and should be fixed for comparisons.
 
 Training samples a categorical action from the three current policy logits and
 records its log probability, value estimate, and acknowledged executed action.
@@ -275,12 +299,13 @@ Use a new run directory and the saved untrained HUD checkpoint:
 `validate` drives a bounded sampled-policy rollout and halts gameplay, but does
 not update the optimizer. It records configuration and calibration provenance,
 timing, valid transitions, and a `validation.json` result. Its initial gate
-requires at least 100 consecutive valid transitions, processed observation rate of
-27–33 Hz, scheduled action rate of 18–22 Hz, source age at scheduling
+requires at least 100 consecutive valid transitions, processed observation rate
+within 10% of the configured target (54–66 Hz for fresh heads; 27–33 Hz for the
+legacy profile), scheduled action rate of 18–22 Hz, source age at scheduling
 p95 below 100 ms, and action interval p95 below 60 ms. Every individual action
 also remains subject to the freshness/lease checks; these aggregate thresholds
 do not permit stale commands. They are acceptance tolerances around the
-requested 30/20 targets, not a declaration of hard real-time scheduling.
+configured observation/20 Hz action targets, not a declaration of hard real-time scheduling.
 
 Inspect actual race state, distance readings, resets, timing across hills and
 landings, and failure-release behavior. Effective input latency is explicitly
@@ -394,6 +419,17 @@ Initial validation still fails immediately rather than hiding a missed gate.
 failed partial transitions never enter learner counters or checkpoints.
 Report discard rates when comparing experiments, since timing-dependent
 discarding can affect which trajectories reach the learner.
+
+Completed and timing-discarded collections report action counts, switch
+fraction, observed run length, and inference p95/p99/max. Switches per second
+and completed run durations use acknowledged scheduling timestamps; missing
+timestamps remain missing, and the final open action run is excluded from
+duration means. These measurements allow evidence-based action-frequency
+experiments, but a high switch rate by an exploratory policy alone does not
+prove that 20 Hz harms learning. Keep the rate fixed until a controlled
+comparison shows a practical benefit. Sleep prevention (for example,
+`caffeinate -is -t 14400` on macOS) keeps the host awake; it does not replace
+the loop's timing checks.
 
 The default PPO settings are learning rate `2.5e-4`, gamma `0.99`, GAE lambda
 `0.95`, clip coefficient `0.2`, entropy coefficient `0.01`, value coefficient

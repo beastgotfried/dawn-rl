@@ -28,8 +28,9 @@ Inference access does not train or update Astra's weights.
   untrained starting checkpoint is preserved; a separate live checkpoint now
   contains PPO updates from actual HCR1 transitions.
 - The HUD-aware variant adds synchronized fuel and RPM crop encoders. Its
-  production training path uses four scene frames, 30 Hz observations, and
-  20 Hz categorical action sampling with freshness checks.
+  live path prepares fresh heads from the native 60 Hz stream, preserves
+  four scene frames spaced about 1/30 second apart, and samples actions at
+  20 Hz with freshness checks.
 - A continuous RGB gRPC backend now drains one emulator stream into a coherent
   shared-memory latest-frame slot. A separate bridge owns held pedals and
   action leases; an independent guardian attempts release after bridge loss.

@@ -402,6 +402,40 @@ transitions; sustained training must still be monitored.
 
 ## Start a bounded run
 
+### Lower action-frequency experiment
+
+The original 20 Hz setup remains in `configs/hcr-live.json`. A separate
+`configs/hcr-live-10hz.json` profile keeps native 60 Hz fresh heads and 30 Hz
+history spacing while choosing one categorical action every 100 ms. The held
+pedal persists between choices; repeated identical choices do not release it.
+The initial policy's measured switch rate was roughly 13.5 changes/s, with
+74 ms mean completed holds. The 10 Hz experiment targets reduced switching;
+improved driving still requires evaluation.
+
+Softmax already normalizes the categorical probabilities. This experiment
+changes the decision interval, not the action after sampling: the executed
+action and its probability remain aligned for PPO. It does not average votes
+and then train against a different sampled action. Fuel still drains with
+gameplay time during each held action.
+
+The inference input-age cap remains 40 ms. A 100 ms held decision requires
+a longer source-bound lease than the original 50 ms decisions, so this explicit
+profile caps its lease at 200 ms (two decision periods). The independent bridge
+guardian retains its 50 ms heartbeat timeout. These are separate bounds;
+neither claims device-side release during a whole-host failure.
+
+To preserve the original discount horizons in gameplay time when the step
+duration doubles, the experiment uses `gamma = 0.99² = 0.9801` and
+`gae_lambda = 0.95² = 0.9025`. Resuming a 20 Hz checkpoint requires the explicit
+discount-override flag documented by `dawn_rl.live_cli --help`; weights,
+optimizer state, and counters are retained, and previous/effective discount
+parameters are recorded. Subsequent checkpoints contain the new values.
+
+For a long run that must stop on the first timing failure, set
+`--max-collection-retries 0`. Check the live gate at 9–11 decisions/s and
+action-interval p95 below 120 ms for this profile. Source age at scheduling
+p95 must still remain below 100 ms.
+
 With the native endpoint, owned-session authentication, bound menu command,
 and calibration ready:
 

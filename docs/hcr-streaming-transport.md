@@ -142,7 +142,11 @@ this same-host mapper.
 Each action carries its source sequence and deadline. The bridge verifies the
 sequence against observed source provenance, rejects old/out-of-order or expired
 commands, and never trusts a caller-supplied arbitrary freshness timestamp.
-The source-bound lease expires at most 100 ms after the relevant capture.
+The original 20 Hz profile's source-bound lease expires at most 100 ms after
+the relevant capture. The explicit 10 Hz experiment uses a 200 ms ceiling so
+its 100 ms held decisions fit without silently renewing from unseen pixels.
+Both profiles keep the 40 ms pre-inference input-age limit and the same
+independent guardian timeout.
 The environment additionally verifies that the previous held lease remains
 valid until replacement acknowledgement and that the outcome frame was captured
 after command scheduling. It aborts a rollout on an expired lease or missed
@@ -173,7 +177,7 @@ service; passing it is not a guarantee about game/guest behavior.
 The upstream touch implementation records a default 120-second expiry, but
 checks expired slots when processing subsequent touch requests. That code does
 not establish an independent device timer that releases during complete input
-silence, and does not supply this project's 100 ms expiry. Host watchdogs and bounded RPCs
+silence, and does not supply this project's short source-bound expiry. Host watchdogs and bounded RPCs
 reduce failure exposure while the device remains reachable, but cannot prove
 release within 100 ms if the entire host, connection, or emulator fails. A
 verified device-side expiry or independent device supervisor would be required

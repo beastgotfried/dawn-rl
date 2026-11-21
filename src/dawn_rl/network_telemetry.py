@@ -1,7 +1,7 @@
 """Exact, opt-in model snapshots for the read-only network dashboard.
 
 Capture runs an inference-only probe at a stopped-game optimizer boundary. It
-is deliberately not a hook in the 20 Hz driving loop. Every executed operation's
+is deliberately not a hook in the live driving loop. Every executed operation's
 activation values and every parameter are exported, while the webpage fetches
 small slices on demand. An activation scalar is not a trainable parameter.
 
@@ -320,7 +320,7 @@ class NetworkRecorder:
             notes = ["Activations are from one representative observation (the first batch item).",
                      "Snapshot mode describes the probe source; it does not verify live gameplay or capture rate.",
                      "Activation scalars and trainable parameters are different quantities.",
-                     "Inspection runs at an optimizer boundary, not every 20 Hz driving tick."]
+                     "Inspection runs at an optimizer boundary, not every driving tick."]
             if include_gradients:
                 notes.append("Gradients are existing parameter gradients, not gradients of the displayed inference activations.")
             manifest = {"schema_version": 1, "snapshot_id": snapshot_id,

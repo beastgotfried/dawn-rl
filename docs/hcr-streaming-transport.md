@@ -154,6 +154,17 @@ For stream failures, transport diagnostics now preserve an allowlisted stage
 (`receive`, `decode`, or `publish`) and reason, such as `clock_offset_changed`
 or `shared_frame_lock_timeout`. RPC failures expose only the gRPC status enum.
 Arbitrary exception text and authentication metadata are excluded.
+Clock failures additionally retain five finite numeric measurements: anchor
+and receipt sample spans, lower and upper offset changes, and anchor age. These
+distinguish a narrow sample showing clock movement from a wide sampling interval;
+the same rejection can arise from either. Diagnostics do not change the clock
+anchor, source timestamps, or rejection thresholds.
+
+Episode renewal cannot prevent an operating-system clock correction during an
+episode. Such a correction still fails the stream closed. Recovery requires
+discarding the incomplete rollout, preserving the last completed checkpoint,
+confirming input release and a fresh stopped state, and validating a fresh stream
+before a new run. Worker exit alone does not establish release acknowledgement.
 
 Each action carries its source sequence and deadline. The bridge verifies the
 sequence against observed source provenance, rejects old/out-of-order or expired

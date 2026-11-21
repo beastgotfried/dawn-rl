@@ -115,6 +115,15 @@ padding alone does not satisfy warmup. Invalid screens, reset, and history gaps
 discard the previous history. Fuel and RPM remain image inputs; no fuel
 percentage, speed, or numerical RPM is fabricated.
 
+HCR1 fuel depletion is time-based: coasting does not conserve fuel. The gauge
+is a deadline to reach the next refill while maintaining progress and avoiding
+a crash. There is no throttle-based fuel-consumption penalty in the live
+reward, nor an invented numerical fuel reading. Compare action-frequency
+experiments over equal real gameplay time so different step counts do not
+confound this deadline. The separate synthetic fixture also depletes fuel on
+every integration tick, but its numerical depletion rate is not calibrated to
+the Android game.
+
 Fresh-head history requires 100 ms of real elapsed source history. Each older
 slot must be within 18 ms of its target and use a distinct, chronological source
 frame; missing coverage makes the observation unready. A bounded buffer retains
@@ -232,6 +241,14 @@ the optional video-reward button. Promotion handling selects the observed
 calibrated close button before the normal terminal continuation; it does not
 select a revive advertisement. Hold stage, vehicle, upgrades, game version, and display
 layout fixed for the experiment.
+
+Use the game's offline play mode for unattended training. In this device
+session, the bound interface enabled airplane mode and disabled Wi-Fi and
+mobile data before relaunching HCR1. An online interstitial was observed to
+change the display layout during a terminal restart and invalidate the native
+stream. Unknown layouts still stop collection; the trainer does not click
+advertisements or silently accept changed geometry. Verify offline resets in
+the stability pilot before relying on a long run.
 
 The current local calibration was built from recorded HCR1 races, including a
 scripted run reaching 255 m and observed fuel termination, revive, bonus, and

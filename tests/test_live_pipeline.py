@@ -151,7 +151,11 @@ def _exercise_connected_pipeline(tmp_path):
         assert telemetry["mode"] == "training"
         assert telemetry["sample"]["weights_status"] == "updated"
         assert telemetry["metrics"]["collected_steps"] == 8
-        assert phases[-1][2]["source_frames_received"] > phases[-1][2]["delivered_frames"]
+        # Perception consumes raw arrivals continuously, selecting 30 Hz source
+        # slots. Raw delivery can now match the producer; prepared observations
+        # and 20 Hz actions remain separate measured rates.
+        assert phases[-1][2]["source_frames_received"] >= phases[-1][2]["delivered_frames"]
+        assert phases[-1][2]["delivered_frames"] > state["transitions_collected"]
     finally:
         if transport is not None:
             transport.close()

@@ -2,6 +2,7 @@
 from types import SimpleNamespace
 from collections import deque
 from dataclasses import replace
+import math
 import threading
 import time
 
@@ -11,7 +12,8 @@ import pytest
 from dawn_rl.hcr import HCRAction
 from dawn_rl.hud_observations import HudCalibration
 from dawn_rl.live_env import (LiveRaceEnv, RaceCapture, RaceSnapshot, RaceControls,
-                              LiveEnvConfig, LiveEnvironmentError, TerminalBeforeDispatch)
+                              LiveEnvConfig, LiveEnvironmentError, TerminalBeforeDispatch,
+                              _SourceCadence)
 from dawn_rl.realtime import TimingConfig
 
 
@@ -30,12 +32,24 @@ class Transport:
         self.closed = False
         self.freeze_sequence = False
         self.crash = False
+        self.next_frame_at = time.monotonic()
 
     def read_latest(self, timeout_seconds):
         if self.failed:
             raise ConnectionError("test stream failure")
         if self.closed:
             return None
+        # Model a continuous 60 Hz source independently of reader call rate.
+        # The old instantaneous fake fabricated frames on every read.
+        now = time.monotonic()
+        delay = max(0.0, self.next_frame_at - now)
+        if delay > timeout_seconds:
+            time.sleep(timeout_seconds)
+            return None
+        time.sleep(delay)
+        now = time.monotonic()
+        captured_at = self.next_frame_at + max(0, math.floor((now - self.next_frame_at) * 60)) / 60
+        self.next_frame_at = captured_at + 1 / 60
         if not self.freeze_sequence:
             self.sequence += 1
         if self.action == HCRAction.ACCELERATE and self.state == "gameplay":
@@ -43,11 +57,14 @@ class Transport:
         if self.crash and self.action != HCRAction.COAST:
             self.state = "terminal"
         pixels = np.zeros((16, 32, 3), np.uint8)
-        pixels[..., 0] = {"menu": 1, "gameplay": 2, "paused": 3, "terminal": 4, "unknown": 5}[self.state]
+        pixels[..., 0] = self._state_code()
         pixels[..., 1] = self.distance
         now = time.monotonic()
-        return SimpleNamespace(pixels=pixels, captured_at=now - (0.5 if self.stale else 0.001),
+        return SimpleNamespace(pixels=pixels, captured_at=captured_at - (0.5 if self.stale else 0.001),
                                received_at=now, sequence_id=self.sequence)
+
+    def _state_code(self):
+        return {"menu": 1, "gameplay": 2, "paused": 3, "terminal": 4, "unknown": 5}[self.state]
 
     def apply(self, action, *, expires_at, source_sequence_id):
         self.events.append(("apply", action, source_sequence_id))
@@ -93,12 +110,15 @@ class Reward:
 
 def test_reset_declines_revive_then_dismisses_bonus_before_new_race():
     class LifecycleTransport(Transport):
+        def _state_code(self):
+            if self.state in {"revive", "bonus"}:
+                return {"revive": 4, "bonus": 1}[self.state]
+            return super()._state_code()
+
         def read_latest(self, timeout_seconds):
-            original = self.state
-            self.state = {"revive": "terminal", "bonus": "menu"}.get(original, original)
             frame = super().read_latest(timeout_seconds)
-            self.state = original
-            frame.pixels[..., 2] = {"revive": 10, "bonus": 20}.get(original, 0)
+            if frame is not None:
+                frame.pixels[..., 2] = {"revive": 10, "bonus": 20}.get(self.state, 0)
             return frame
 
         def tap(self, x, y):
@@ -385,6 +405,112 @@ def test_capture_metrics_exclude_menu_and_optimizer_pause_time():
     assert metrics["observations_processed"] == 31
     assert metrics["observed_source_hz"] == pytest.approx(30.0)
     assert metrics["publication_age_p95_ms"] == pytest.approx(2.0)
+
+
+def test_source_cadence_accepts_submillisecond_jitter_without_catchup():
+    cadence = _SourceCadence(1 / 30)
+    assert cadence.select(100.0)
+    assert not cadence.select(100.0 + 1 / 60)
+    assert cadence.select(100.0 + 1 / 30 - 0.0005)
+    assert not cadence.select(100.0 + 1 / 30 + 0.001)
+    assert cadence.select(100.2)  # Missed slots yield one actual observation.
+    assert not cadence.select(100.201)
+    assert not cadence.select(100.216)
+    assert cadence.select(100.0 + 7 / 30)
+
+
+@pytest.fixture
+def run_capture_synchronously(monkeypatch):
+    """Exercise the real worker against controlled arrival and source clocks."""
+    import dawn_rl.live_env as module
+    now = [99.0]
+
+    class Stop:
+        stopped = False
+
+        def set(self):
+            self.stopped = True
+
+        def is_set(self):
+            return self.stopped
+
+        def wait(self, timeout):
+            now[0] += timeout
+            return self.stopped
+
+    class ManualThread:
+        def __init__(self, **kwargs):
+            pass
+
+        def start(self):
+            pass
+
+    monkeypatch.setattr(module, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    monkeypatch.setattr(module, "threading", SimpleNamespace(
+        Condition=threading.Condition, Event=Stop, Thread=ManualThread))
+
+    def run(captures, states=None):
+        frames = deque()
+        states = states or ["gameplay"] * len(captures)
+        for sequence, (captured_at, state) in enumerate(zip(captures, states)):
+            pixels = np.zeros((16, 32, 3), np.uint8)
+            pixels[..., 0] = {"gameplay": 2, "terminal": 4, "unknown": 5}[state]
+            pixels[..., 2] = sequence
+            frames.append(SimpleNamespace(pixels=pixels, captured_at=captured_at,
+                                          received_at=captured_at + .005, sequence_id=sequence))
+        seen = []
+
+        class Source:
+            def read_latest(self, timeout):
+                if not frames:
+                    capture._stop.set()
+                    return None
+                frame = frames.popleft()
+                now[0] = max(now[0], frame.received_at)
+                return frame
+
+        class TrackedVision(Vision):
+            def analyze(self, pixels):
+                seen.append(int(pixels[0, 0, 2]))
+                return super().analyze(pixels)
+
+        capture = RaceCapture(Source(), TrackedVision(), CALIBRATION)
+        capture._run()
+        return capture, seen
+
+    return run
+
+
+def test_arrival_driven_worker_samples_60hz_source_at_30hz_without_poll_delay(run_capture_synchronously):
+    captures = [100.0 + i / 60 + (-0.0005 if i and i % 2 == 0 else 0) for i in range(61)]
+    capture, seen = run_capture_synchronously(captures)
+    assert capture._error is None
+    assert seen == list(range(0, 61, 2))
+    assert [row[0] for row in capture._metrics] == [captures[i] for i in seen]
+    assert capture._latest.valid_frames == 4
+    assert capture._latest.invalidations == 0
+    assert capture.metrics()["observed_source_hz"] == pytest.approx(30.0, rel=.001)
+    # Each selected arrival is processed immediately: no second 30 Hz wait
+    # adds up to one native frame period to its five-millisecond source age.
+    assert capture.metrics()["publication_age_p95_ms"] == pytest.approx(5.0)
+
+
+def test_source_slot_skip_retains_gap_invalidation_without_catchup(run_capture_synchronously):
+    captures = [100.0, 100.0 + 1 / 60, 100.0 + 1 / 30, 100.2, 100.201, 100.0 + 7 / 30]
+    capture, seen = run_capture_synchronously(captures)
+    assert capture._error is None
+    assert seen == [0, 2, 3, 5]
+    assert capture._latest.generation == 2
+    assert capture._latest.invalidations == 1
+    assert capture._latest.valid_frames == 2
+
+
+def test_source_gap_before_terminal_remains_invalid(run_capture_synchronously):
+    capture, seen = run_capture_synchronously(
+        [100.0, 100.0 + 1 / 30, 100.2], ["gameplay", "gameplay", "terminal"])
+    assert capture._error is None and seen == [0, 1, 2]
+    assert capture._latest.reading.state == "terminal"
+    assert capture._latest.invalidations == 1
 
 
 def test_hidden_invalid_screen_before_terminal_discards_action(clocked_env):

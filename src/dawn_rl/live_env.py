@@ -24,6 +24,10 @@ class LiveEnvironmentError(RuntimeError):
     """A live transition cannot be trusted; the pending rollout must be discarded."""
 
 
+class LiveTimingError(LiveEnvironmentError):
+    """A missed live deadline; retry only after a confirmed halt and reset."""
+
+
 class TerminalBeforeDispatch(RuntimeError):
     """A verified terminal extends the preceding action; no new input ran."""
 
@@ -81,12 +85,42 @@ class RaceSnapshot:
     invalidations: int = 0
 
 
+class _SourceCadence:
+    """Choose arrival frames against source-time slots, never a host poll phase.
+
+    At 60 Hz, nominally every second source frame supplies a 30 Hz observation.
+    Up to one millisecond of timestamp jitter may arrive just before a slot.
+    The selected frame retains its genuine timestamp; this tolerance does not
+    relax freshness, history-gap, or input-lease checks.
+    """
+
+    def __init__(self, period: float):
+        self.period = period
+        self.tolerance = min(0.001, period / 10)
+        self.next_capture: float | None = None
+
+    def select(self, captured_at: float) -> bool:
+        if self.next_capture is None:
+            self.next_capture = captured_at + self.period
+            return True
+        if captured_at + self.tolerance < self.next_capture:
+            return False
+        # A delayed frame fills only one observation. Advance over missed
+        # slots instead of publishing multiple observations to catch up.
+        slots = max(1, math.floor((captured_at + self.tolerance - self.next_capture)
+                                  / self.period) + 1)
+        self.next_capture += slots * self.period
+        return True
+
+
 class RaceCapture:
     """30 Hz perception/history worker, separate from 20 Hz policy decisions.
 
-    Invalid screens invalidate history even if overwritten before the actor
-    reads them. Only the newest prepared observation is retained. A source
-    error is latched and wakes all waiters; it is never converted to a frame.
+    Source arrivals drive sampling; intervening source frames are discarded
+    until the next 30 Hz source-time slot, avoiding a second host polling
+    phase. Invalid processed screens invalidate history even if overwritten
+    before the actor reads them. Only the newest prepared observation is
+    retained. Source errors are latched rather than converted to frames.
     """
 
     def __init__(self, source, vision, calibration: HudCalibration,
@@ -103,6 +137,7 @@ class RaceCapture:
         self._reset = True
         self._last_sequence = -1
         self._last_capture = -1.0
+        self._last_processed_capture: float | None = None
         self._last_gameplay_capture: float | None = None
         self._metrics = deque(maxlen=18000)
         self._thread = threading.Thread(target=self._run, name="dawn-race-perception", daemon=True)
@@ -110,17 +145,15 @@ class RaceCapture:
 
     def _run(self):
         period = 1.0 / self.timing.capture_hz
-        deadline = time.monotonic()
+        cadence = _SourceCadence(period)
         try:
             while not self._stop.is_set():
-                if self._stop.wait(max(0.0, deadline - time.monotonic())):
-                    break
                 frame = self.source.read_latest(period)
                 now = time.monotonic()
-                deadline += period
-                if deadline < now:
-                    deadline += (math.floor((now - deadline) / period) + 1) * period
                 if frame is None:
+                    # Real transports block awaiting a publication. Also bound
+                    # idle polling for adapters that return immediately.
+                    self._stop.wait(min(0.001, period))
                     continue
                 if (type(frame.sequence_id) is not int or frame.sequence_id <= self._last_sequence
                         or not math.isfinite(frame.captured_at)
@@ -131,12 +164,19 @@ class RaceCapture:
                 source_gap = (self._last_capture >= 0 and
                               frame.captured_at - self._last_capture > self.timing.max_history_gap_seconds)
                 self._last_sequence, self._last_capture = frame.sequence_id, frame.captured_at
+                if not cadence.select(frame.captured_at):
+                    self._stop.wait(min(0.001, period))
+                    continue
+                processed_gap = (self._last_processed_capture is not None and
+                                 frame.captured_at - self._last_processed_capture
+                                 > self.timing.max_history_gap_seconds)
+                self._last_processed_capture = frame.captured_at
                 reading = self.vision.analyze(frame.pixels)
                 with self._condition:
                     images, valid_frames = None, 0
                     # A normal terminal invalidates image history, but not the
                     # preceding action. Unknown screens and source gaps do.
-                    if source_gap or reading.state not in {"gameplay", "terminal"}:
+                    if source_gap or processed_gap or reading.state not in {"gameplay", "terminal"}:
                         self._invalidations += 1
                     if reading.state == "gameplay":
                         gap = (self._last_gameplay_capture is not None and
@@ -189,7 +229,7 @@ class RaceCapture:
                     return sample
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
-                    raise LiveEnvironmentError("continuous frame stream timed out")
+                    raise LiveTimingError("continuous frame stream timed out")
                 self._condition.wait(remaining)
 
     def metrics(self, *, started_at: float | None = None, ended_at: float | None = None) -> dict:
@@ -275,7 +315,7 @@ class LiveRaceEnv:
     def _fresh(self, sample, *, limit=None):
         age = time.monotonic() - sample.captured_at
         if not 0 <= age < (limit or self.timing.max_frame_age_seconds):
-            raise LiveEnvironmentError(
+            raise LiveTimingError(
                 f"source image is stale: age={age * 1000:.1f}ms, "
                 f"limit={(limit or self.timing.max_frame_age_seconds) * 1000:.1f}ms")
 
@@ -378,7 +418,7 @@ class LiveRaceEnv:
                         or current.captured_at <= previous.captured_at):
                     raise LiveEnvironmentError("discontinuous terminal before dispatch")
                 if self._held_action != HCRAction.COAST and current.captured_at >= self._held_until:
-                    raise LiveEnvironmentError("held-action lease expired before terminal observation")
+                    raise LiveTimingError("held-action lease expired before terminal observation")
                 reward = float(self.reward.advance(current.reading, current.captured_at))
                 if not math.isfinite(reward):
                     raise LiveEnvironmentError("nonfinite terminal reward")
@@ -394,13 +434,13 @@ class LiveRaceEnv:
             # Every action is tied to the observation the policy actually saw.
             dispatched = time.monotonic()
             if dispatched >= self._next_tick:
-                raise LiveEnvironmentError("policy missed its 20 Hz action slot")
+                raise LiveTimingError("policy missed its 20 Hz action slot")
             prior_lease = self._held_until if self._held_action != HCRAction.COAST else None
             if prior_lease is not None and dispatched >= prior_lease:
-                raise LiveEnvironmentError("previous held-action lease expired between decisions")
+                raise LiveTimingError("previous held-action lease expired between decisions")
             expires_at = previous.captured_at + self.timing.max_action_age_seconds
             if action != HCRAction.COAST and expires_at <= self._next_tick:
-                raise LiveEnvironmentError("fresh-frame lease cannot cover the next control boundary")
+                raise LiveTimingError("fresh-frame lease cannot cover the next control boundary")
             receipt = self.transport.apply(action, expires_at=expires_at,
                                            source_sequence_id=previous.sequence_id)
             if (not isinstance(receipt, dict) or receipt.get("accepted") is not True
@@ -413,13 +453,13 @@ class LiveRaceEnv:
                     or accepted_at >= expires_at):
                 raise LiveEnvironmentError("input acknowledgement was invalid or late")
             if prior_lease is not None and accepted_at >= prior_lease:
-                raise LiveEnvironmentError("previous held-action lease expired before replacement acknowledgement")
+                raise LiveTimingError("previous held-action lease expired before replacement acknowledgement")
             expirations = receipt.get("lease_expirations")
             if expirations is not None:
                 if type(expirations) is not int or expirations < 0:
                     raise LiveEnvironmentError("invalid held-action expiry counter")
                 if self._lease_expirations is not None and expirations != self._lease_expirations:
-                    raise LiveEnvironmentError("bridge reports an expired held-action lease")
+                    raise LiveTimingError("bridge reports an expired held-action lease")
                 self._lease_expirations = expirations
             elif self._lease_expirations is not None:
                 raise LiveEnvironmentError("held-action expiry counter disappeared")
@@ -434,7 +474,7 @@ class LiveRaceEnv:
             while True:
                 remaining = outcome_deadline - time.monotonic()
                 if remaining <= 0:
-                    raise LiveEnvironmentError("no post-action observation before the control/lease deadline")
+                    raise LiveTimingError("no post-action observation before the control/lease deadline")
                 sample = self.capture.latest(after_sequence=after_sequence, timeout=remaining)
                 age = time.monotonic() - sample.captured_at
                 if (sample.captured_at > accepted_at
@@ -447,7 +487,7 @@ class LiveRaceEnv:
                 after_sequence = sample.sequence_id
             self._fresh(sample)
             if action != HCRAction.COAST and sample.captured_at >= expires_at:
-                raise LiveEnvironmentError("held-action lease expired before the outcome observation")
+                raise LiveTimingError("held-action lease expired before the outcome observation")
             terminal = sample.reading.state == "terminal"
             if sample.invalidations != previous.invalidations:
                 raise LiveEnvironmentError("invalid screen or source gap during an action")

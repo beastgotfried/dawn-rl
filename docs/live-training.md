@@ -536,6 +536,32 @@ have been released and the optimizer is using the completed rollout. The
 next collection resets the game. Check the training process and status before
 treating an update pause or a finished diagnostic collection as a frozen run.
 
+Each subsequent episode now creates a fresh native stream and perception
+history at reset, using the same transport settings and bound menu command.
+The previous episode must have a clean confirmed halt, a newly observed
+stopped screen, and confirmed worker cleanup. This is planned lifecycle;
+a transport or perception failure still aborts rather than reconnecting within
+a rollout. Reset retains its original deadline, and image freshness, clock
+offset, history-gap, and pedal-lease limits are unchanged. `stream_epoch` in
+rollout metrics and decision/outcome audits identifies each stream; sequence
+numbers may restart only across episodes. A transition crossing streams is
+rejected.
+
+A stopped-game native probe on 2026-11-21 reproduced a clock-mapping failure
+after 300.035 seconds and 18,001 accepted frames: normal host offset drift
+crossed the mapper's 2 ms limit. This establishes a long-stream failure mode
+without policy inference or driving. The preceding training run's original
+exception was discarded by its generic handler, so that historical exception
+cannot be conclusively reconstructed. Current reports retain sanitized
+stream failure stages and reasons to distinguish clock checks, frame decoding,
+shared-slot publication, and gRPC status failures.
+The corresponding stopped-game check passed six successive 60-second native
+streams (21,606 delivered frames across 361.562 seconds including replacement),
+with no source-sequence gaps or consumer overwrites and clean worker shutdowns.
+That checks transport renewal; continued driving and PPO updates still require
+live monitoring. The scoped transport, environment, collector, CLI, clock, and
+menu-adapter regression suite passed 331 tests.
+
 `launch-error.json` also preserves bounded `environment_diagnostics`: the
 decision snapshot, the failing snapshot, and the latest 32 frame metadata
 records latched before cleanup. These include source timestamps, screen
@@ -543,6 +569,9 @@ states, generation, invalidation count, and genuine history-frame count.
 They contain no pixels or credentials. Use this trace for a failed action:
 aggregate collection timing deliberately stops at the last successful
 outcome and can therefore omit the gap that caused the failure.
+Episode-stream renewal failures additionally latch a fixed `renewal_stage`
+before cleanup so a later release attempt on a closed transport cannot erase
+the evidence of the original failing stage.
 
 A short source gap below the discontinuity threshold may temporarily leave
 the fresh-head history without four genuine frames. The outcome loop waits

@@ -139,6 +139,22 @@ source uncertainty is a configured assumption requiring validation, not a
 measurement of emulator timestamp accuracy. Remote clocks are not supported by
 this same-host mapper.
 
+The live CLI starts a new transport and capture history between episodes, after
+the previous rollout's halt and metrics have completed. Before replacement,
+`reset()` requires a fresh stopped-game observation, a healthy old stream, and
+confirmed shutdown of the old bridge and release guard. The new stream gets a
+new clock anchor and sequence origin; four new genuine frames are required
+before another action. Source timestamps are never rebased during driving.
+This avoids accumulating normal host wall-clock slew against one anchor for
+the whole training run. The mapper's separate 2 ms offset-change limit remains
+unchanged within every stream. Renewal does not retry a failed collection or
+extend the original reset deadline.
+
+For stream failures, transport diagnostics now preserve an allowlisted stage
+(`receive`, `decode`, or `publish`) and reason, such as `clock_offset_changed`
+or `shared_frame_lock_timeout`. RPC failures expose only the gRPC status enum.
+Arbitrary exception text and authentication metadata are excluded.
+
 Each action carries its source sequence and deadline. The bridge verifies the
 sequence against observed source provenance, rejects old/out-of-order or expired
 commands, and never trusts a caller-supplied arbitrary freshness timestamp.

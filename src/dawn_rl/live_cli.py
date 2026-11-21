@@ -227,6 +227,7 @@ def main(argv=None) -> int:
         measurements = {**env.metrics(), "transitions": rollout.batch.size}
         failures = validate_measurements(measurements, timing=TimingConfig(**payload["timing"]))
         validation = {"scope": "live_continuous_race_rollout", "measurements": measurements,
+                      "collection": rollout.metrics,
                       "passed": not failures, "failures": failures, "optimizer_updates": 0,
                       "effective_input_latency_measured": False,
                       "note": "Source-to-scheduling latency is measured; game-effective input latency is not inferred from RPC acknowledgement."}

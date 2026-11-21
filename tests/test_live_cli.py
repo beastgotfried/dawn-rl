@@ -200,7 +200,8 @@ def fake_cli_launch(tmp_path, monkeypatch, *, fail_start=False, fail_close=False
                 raise RuntimeError("synthetic cleanup failure")
 
     monkeypatch.setattr(live_env, "LiveRaceEnv", FakeEnv)
-    monkeypatch.setattr(live_training, "collect_rollout", lambda *a, **kw: SimpleNamespace(batch=SimpleNamespace(size=200)))
+    monkeypatch.setattr(live_training, "collect_rollout", lambda *a, **kw: SimpleNamespace(
+        batch=SimpleNamespace(size=200), metrics={"termination_reason": "rollout_limit"}))
     run_dir = tmp_path / "new-run"
     arguments = ["validate", "--config", str(path), "--resume", str(tmp_path / "existing.pt"),
                  "--run-dir", str(run_dir)]

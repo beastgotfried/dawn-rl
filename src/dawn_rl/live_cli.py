@@ -363,6 +363,14 @@ def main(argv=None) -> int:
     if failure is not None:
         failure["training_started"] = trainer.optimizer_steps > initial_optimizer_steps
         if created_run_dir:
+            save_frames = getattr(env, "save_failure_frames", None)
+            if callable(save_frames):
+                try:
+                    failure["failure_frames"] = save_frames(args.run_dir / "failure-frames")
+                except Exception:
+                    # Forensic export must not mask the live error or disclose
+                    # arbitrary backend/OS exception text. Cleanup gates export.
+                    failure["failure_frames"] = {"available": False, "reason": "export_failed"}
             try:
                 (args.run_dir / "launch-error.json").write_text(json.dumps(failure, indent=2) + "\n")
             except OSError:

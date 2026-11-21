@@ -638,3 +638,31 @@ def test_environment_diagnostics_failure_never_masks_primary_failure(tmp_path, m
     assert report["error_type"] == "ConnectionError"
     assert report["environment_diagnostics"] == {"diagnostics_unavailable": True}
     assert "private-session-token" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("export_fails", [False, True])
+def test_failure_frame_export_follows_cleanup_and_never_masks_error(
+        tmp_path, monkeypatch, capsys, export_fails):
+    from dawn_rl import live_env, live_training
+    args, directory, _, _ = fake_cli_launch(tmp_path, monkeypatch)
+    order = []
+    monkeypatch.setattr(live_env.LiveRaceEnv, "close", lambda self: order.append("closed"))
+
+    def save_frames(self, destination):
+        assert order == ["closed"]
+        assert destination == directory / "failure-frames"
+        order.append("exported")
+        if export_fails:
+            raise RuntimeError("private-session-token")
+        return {"available": True, "frames": []}
+
+    monkeypatch.setattr(live_env.LiveRaceEnv, "save_failure_frames", save_frames, raising=False)
+    monkeypatch.setattr(live_training, "collect_rollout",
+                        lambda *a, **kw: (_ for _ in ()).throw(ConnectionError("private-session-token")))
+    assert main(args) == 1
+    report = json.loads((directory / "launch-error.json").read_text())
+    assert order == ["closed", "exported"]
+    assert report["error_type"] == "ConnectionError"
+    assert report["failure_frames"]["available"] is not export_fails
+    assert "private-session-token" not in json.dumps(report)
+    assert "private-session-token" not in capsys.readouterr().out

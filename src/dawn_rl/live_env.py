@@ -7,7 +7,7 @@ Menu taps are confined to the observed reset/pause state machine.
 from __future__ import annotations
 
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import math
 import threading
 import time
@@ -100,6 +100,32 @@ class RaceSnapshot:
     invalidations: int = 0
     frame_timestamps: tuple[float, ...] = ()
     frame_sequence_ids: tuple[int, ...] = ()
+    # The native transport supplies an owned read-only RGB buffer. Keeping a
+    # reference preserves the actual source frame, not a reconstructed model
+    # observation, without copying or encoding it in the live control path.
+    diagnostic_pixels: np.ndarray | None = field(default=None, repr=False, compare=False)
+
+
+_MAX_DIAGNOSTIC_FRAME_BYTES = 4 * 1024 * 1024
+_VISION_DETAILS = frozenset({
+    "travelled-distance glyph segmentation failed", "no labelled distance glyphs",
+    "unrecognised or ambiguous travelled-distance glyph",
+    "travelled-distance suffix/order check failed", "labelled glyph-template match",
+    "no unique calibrated screen state", "calibrated screen-patch match",
+})
+
+
+def _diagnostic_pixels(pixels):
+    if (not isinstance(pixels, np.ndarray) or pixels.dtype != np.uint8
+            or pixels.ndim != 3 or pixels.shape[2] != 3
+            or not 0 < pixels.nbytes <= _MAX_DIAGNOSTIC_FRAME_BYTES):
+        return None
+    if pixels.flags.owndata and not pixels.flags.writeable:
+        return pixels
+    # Adapters with reused/writable storage must not mutate retained evidence.
+    owned = pixels.copy()
+    owned.flags.writeable = False
+    return owned
 
 
 def _diagnostic_number(value):
@@ -124,6 +150,8 @@ def _safe_frame_metadata(value):
         "state": state if state in ("gameplay", "terminal", "menu", "promotion", "paused", "bonus", "unknown") else "unknown",
         "terminal_reason": reason if reason in (None, "terminal", "crash", "out_of_fuel", "revive_prompt", "driver_down") else "other",
     }
+    if isinstance(value.get("detail"), str) and value["detail"] in _VISION_DETAILS:
+        result["detail"] = value["detail"]
     for name in ("captured_at", "received_at", "published_at", "distance_m", "distance_confidence", "state_confidence"):
         result[name] = _diagnostic_number(value.get(name))
     for name in ("sequence_id", "generation", "invalidations", "valid_frames"):
@@ -142,6 +170,7 @@ def _snapshot_metadata(sample: RaceSnapshot | None) -> dict | None:
         "state": reading.state, "terminal_reason": reading.terminal_reason,
         "distance_m": reading.distance_m, "distance_confidence": reading.confidence,
         "state_confidence": getattr(reading, "state_confidence", None),
+        "detail": getattr(reading, "detail", None),
         **{name: getattr(sample, name) for name in (
             "captured_at", "received_at", "published_at", "sequence_id", "generation",
             "invalidations", "valid_frames", "frame_timestamps", "frame_sequence_ids")},
@@ -314,7 +343,8 @@ class RaceCapture:
                                                 frame.sequence_id, self._generation, valid_frames, published,
                                                 self._invalidations,
                                                 self.builder.timestamps if images is not None else (),
-                                                self.builder.sequence_ids if images is not None else ())
+                                                self.builder.sequence_ids if images is not None else (),
+                                                _diagnostic_pixels(frame.pixels))
                     self._metrics.append((frame.captured_at, published, reading.state))
                     self._recent_frames.append(_snapshot_metadata(self._latest))
                     self._condition.notify_all()
@@ -423,6 +453,8 @@ class LiveRaceEnv:
         self._held_until = 0.0
         self._lease_expirations: int | None = None
         self._failure_diagnostics: dict | None = None
+        self._failure_frames = None
+        self._diagnostic_export_ready = False
 
     def _info(self, sample: RaceSnapshot) -> dict:
         return {"episode_id": self._episode, "source_sequence_id": sample.sequence_id,
@@ -644,6 +676,7 @@ class LiveRaceEnv:
     def _latch_renewal_failure(self, stage, sample, capture):
         if self._failure_diagnostics is not None:
             return  # Never replace an earlier gameplay/transport failure.
+        self._latch_failure_frames(current=sample)
         try:
             record = {"failure_latched": True, "failure_kind": "stream_renewal",
                       "renewal_stage": stage, "failed_at": time.monotonic(),
@@ -806,6 +839,7 @@ class LiveRaceEnv:
         # Preserve evidence BEFORE release/halt/reset changes the current frame.
         # Diagnostics must never replace the original exception or delay release
         # with device calls, image serialization, or unbounded history copying.
+        self._latch_failure_frames(previous=previous, current=current)
         try:
             recent = getattr(self.capture, "recent_metadata", None)
             record = {
@@ -836,12 +870,59 @@ class LiveRaceEnv:
             "recent_frames": self.capture.recent_metadata(),
         })
 
+    def _latch_failure_frames(self, **samples):
+        # At most four immutable references; no pixel copies, encoding, device
+        # calls or filesystem access can delay pedal release here. Metadata is
+        # frozen now because cleanup may replace the visible screen/reading.
+        if getattr(self, "_failure_frames", None) is not None:
+            return
+        retained = []
+        try:
+            for role in ("previous", "current", "halt_entry", "halt_menu_frame"):
+                sample = samples.get(role)
+                pixels = getattr(sample, "diagnostic_pixels", None)
+                if (isinstance(pixels, np.ndarray) and pixels.dtype == np.uint8
+                        and pixels.ndim == 3 and pixels.shape[2] == 3
+                        and pixels.flags.owndata and not pixels.flags.writeable
+                        and 0 < pixels.nbytes <= _MAX_DIAGNOSTIC_FRAME_BYTES):
+                    retained.append((role, _snapshot_metadata(sample), pixels))
+        except Exception:
+            pass  # Evidence failure can never prevent release or mask the fault.
+        self._failure_frames = tuple(retained)
+
+    def save_failure_frames(self, directory) -> dict:
+        """Persist retained source pixels only after release and worker cleanup."""
+        if not getattr(self, "_diagnostic_export_ready", False):
+            raise LiveEnvironmentError("failure images require completed environment cleanup")
+        frames = getattr(self, "_failure_frames", None)
+        if not frames:
+            return {"available": False, "reason": "no_retained_frames"}
+        import hashlib
+        import json
+        from pathlib import Path
+        from PIL import Image
+
+        destination = Path(directory)
+        destination.mkdir(exist_ok=False)
+        report = {"schema_version": 1, "available": True,
+                  "scope": "latched_native_source_frames_after_cleanup", "frames": []}
+        for role, metadata, pixels in frames:
+            path = destination / (role + ".png")
+            Image.fromarray(pixels).save(path)
+            report["frames"].append({"role": role, "file": path.name,
+                                     "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+                                     "metadata": metadata})
+        (destination / "manifest.json").write_text(json.dumps(report, indent=2) + "\n")
+        return report
+
     def _latch_halt_failure(self, previous, entry, current, stage, menu_action, menu_frame, started):
         # A later stop/cleanup failure must not erase the original driving or
-        # stream-renewal failure. Record only bounded metadata, never images,
-        # menu coordinates, or arbitrary exception/transport strings.
+        # stream-renewal failure. JSON diagnostics contain only bounded metadata,
+        # never images, menu coordinates, or arbitrary exception/transport strings.
         if getattr(self, "_failure_diagnostics", None) is not None:
             return
+        self._latch_failure_frames(previous=previous, current=current,
+                                   halt_entry=entry, halt_menu_frame=menu_frame)
         try:
             record = {
                 "failure_latched": True, "failure_kind": "halt", "halt_stage": stage,
@@ -953,3 +1034,4 @@ class LiveRaceEnv:
                     close = getattr(self.capture.vision, "close", None)
                     if close is not None:
                         close()
+        self._diagnostic_export_ready = True

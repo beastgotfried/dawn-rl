@@ -506,6 +506,27 @@ Run artifacts include:
 - `checkpoint-initial.pt` and `checkpoint-latest.pt`, published atomically at
   the start of training and after completed updates.
 
+A stationary game is expected while `status.json` says `updating`: controls
+have been released and the optimizer is using the completed rollout. The
+next collection resets the game. Check the training process and status before
+treating an update pause or a finished diagnostic collection as a frozen run.
+
+`launch-error.json` also preserves bounded `environment_diagnostics`: the
+decision snapshot, the failing snapshot, and the latest 32 frame metadata
+records latched before cleanup. These include source timestamps, screen
+states, generation, invalidation count, and genuine history-frame count.
+They contain no pixels or credentials. Use this trace for a failed action:
+aggregate collection timing deliberately stops at the last successful
+outcome and can therefore omit the gap that caused the failure.
+
+A short source gap below the discontinuity threshold may temporarily leave
+the fresh-head history without four genuine frames. The outcome loop waits
+for another head only while gameplay, generation, and invalidation count
+remain unchanged. It uses the original control/lease deadline and does not
+renew controls, pad the input, or advance reward for an unready snapshot.
+Unknown screens, changed generations, and invalidated history still stop
+collection. Persistent unreadiness reaches the original timing deadline.
+
 Keep the existing [network dashboard](network-dashboard.md) pointed at the
 configured dashboard directory. The PPO observer publishes actual weights,
 activations, available gradients, and combined training/collection metrics at

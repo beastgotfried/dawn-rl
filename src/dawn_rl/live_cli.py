@@ -126,6 +126,8 @@ def parser():
     p.add_argument("--authorization-file", type=Path,
                    help="Explicit owning-integration authorization metadata file; never persisted in run config.")
     p.add_argument("--tls-ca-file", type=Path, help="Explicit owning-integration TLS CA PEM file.")
+    p.add_argument("--menu-command", type=Path,
+                   help="Explicit bound agent-device executable for lifecycle taps; frames and held driving remain native.")
     return p
 
 
@@ -152,11 +154,11 @@ def main(argv=None) -> int:
     import torch
     from .emulator_stream import EmulatorStreamTransport
     from .hud_policy import HudImpalaActorCritic
-    from .live_env import LiveRaceEnv
-    from .live_training import CollectorConfig, TrainingLimits, collect_rollout, run_training
+    from .live_env import LiveRaceEnv, LiveEnvironmentError
+    from .live_training import CollectionError, CollectorConfig, TrainingLimits, collect_rollout, run_training
     from .network_telemetry import NetworkRecorder
     from .ppo import PPOConfig, PPOTrainer
-    from .race_vision import ProgressReward, RaceVision
+    from .race_vision import ProgressReward, RaceVision, RewardUnavailable
 
     try:
         limits = TrainingLimits(args.max_updates, args.max_transitions, args.max_seconds)
@@ -176,7 +178,7 @@ def main(argv=None) -> int:
         warmup = {name: torch.zeros((1, *shape), dtype=torch.uint8, device=trainer.device)
                   for name, shape in trainer.model.config.observation_shapes.items()}
         for _ in range(10):
-            trainer.model(warmup)
+            trainer.model.get_action_and_value(warmup, deterministic=False)
     stop, old_handlers = threading.Event(), {}
     initial_optimizer_steps = trainer.optimizer_steps
     env, transport, output, failure = None, None, None, None
@@ -198,6 +200,9 @@ def main(argv=None) -> int:
                 raise ValueError("TLS CA file exceeds 1 MiB")
             private_options["tls_root_certificates"] = args.tls_ca_file.read_bytes()
         transport = EmulatorStreamTransport(EmulatorStreamConfig(**payload["transport"], **private_options))
+        if args.menu_command is not None:
+            from .menu_controls import BoundDeviceMenus
+            transport = BoundDeviceMenus(transport, args.menu_command)
         env = LiveRaceEnv(transport, RaceVision(RaceCalibration.load(payload["race_calibration"])),
                           ProgressReward(**payload["reward"]), HudCalibration(**payload["hud_calibration"]),
                           timing=TimingConfig(**payload["timing"]), config=LiveEnvConfig(**payload["environment"]),
@@ -220,6 +225,15 @@ def main(argv=None) -> int:
     except Exception as exc:
         failure = {"status": "failed", "error_type": type(exc).__name__,
                    "message": "Live pipeline stopped. Inspect configuration, validation and run events; no synthetic fallback was used."}
+        # These project exceptions contain timing/state diagnostics, never
+        # transport credentials. Keep unknown third-party messages private.
+        if isinstance(exc, (LiveEnvironmentError, CollectionError, RewardUnavailable)):
+            failure["diagnostic"] = str(exc)
+        if env is not None and callable(getattr(env, "metrics", None)):
+            try:
+                failure["measurements"] = env.metrics()
+            except Exception:
+                pass
     finally:
         try:
             if env is not None:

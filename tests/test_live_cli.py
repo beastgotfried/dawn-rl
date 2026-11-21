@@ -104,9 +104,14 @@ def fake_cli_launch(tmp_path, monkeypatch, *, fail_start=False, fail_close=False
 
     class FakeModel:
         config = SimpleNamespace(observation_shapes={"screen": (1, 1, 1), "fuel": (1, 1, 1), "rpm": (1, 1, 1)})
+        sampled_warmups = 0
 
         def __call__(self, _):
             return None
+
+        def get_action_and_value(self, _, *, deterministic):
+            assert deterministic is False
+            self.sampled_warmups += 1
 
     trainer = SimpleNamespace(model=FakeModel(), device="cpu", optimizer_steps=7,
                               policy_version=3, rollouts_processed=3, transitions_processed=24)
@@ -124,6 +129,7 @@ def fake_cli_launch(tmp_path, monkeypatch, *, fail_start=False, fail_close=False
 
     class FakeTransport:
         def __init__(self, _):
+            assert trainer.model.sampled_warmups == 10
             if fail_start:
                 raise ConnectionError("synthetic backend startup failure")
 
@@ -206,3 +212,43 @@ def test_explicit_integration_credentials_are_passed_but_not_persisted(tmp_path,
     assert "ephemeral-test-value" not in capsys.readouterr().out
     for path in directory.glob("*.json"):
         assert "ephemeral-test-value" not in path.read_text()
+
+
+def test_menu_command_wraps_only_the_native_transport(tmp_path, monkeypatch):
+    from dawn_rl import live_env
+    from dawn_rl.menu_controls import BoundDeviceMenus
+    args, _, _, _ = fake_cli_launch(tmp_path, monkeypatch)
+    executable = tmp_path / "bound-device"
+    executable.write_text("#!/bin/sh\nexit 0\n")
+    executable.chmod(0o700)
+    original = live_env.LiveRaceEnv
+    observed = []
+
+    def environment(transport, *a, **kw):
+        observed.append(transport)
+        return original(transport, *a, **kw)
+
+    monkeypatch.setattr(live_env, "LiveRaceEnv", environment)
+    assert main([*args, "--menu-command", str(executable)]) == 0
+    assert isinstance(observed[0], BoundDeviceMenus)
+    assert observed[0].command == str(executable)
+
+
+@pytest.mark.parametrize("known", [True, False])
+def test_live_failure_reports_safe_project_diagnostics(tmp_path, monkeypatch, capsys, known):
+    from dawn_rl import live_training
+    from dawn_rl.live_env import LiveEnvironmentError
+    args, directory, _, _ = fake_cli_launch(tmp_path, monkeypatch)
+
+    def fail(*a, **kw):
+        if known:
+            raise LiveEnvironmentError("source image is stale: age=51.0ms, limit=50.0ms")
+        raise ConnectionError("private-session-token-do-not-log")
+
+    monkeypatch.setattr(live_training, "collect_rollout", fail)
+    assert main(args) == 1
+    report = json.loads((directory / "launch-error.json").read_text())
+    assert ("diagnostic" in report) is known
+    assert report["measurements"]["observed_source_hz"] == 30
+    assert "private-session-token" not in capsys.readouterr().out
+    assert "private-session-token" not in json.dumps(report)

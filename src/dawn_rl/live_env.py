@@ -36,6 +36,21 @@ class TerminalBeforeDispatch(RuntimeError):
         self.reward, self.info = reward, info
 
 
+def _wait_until(deadline: float) -> None:
+    """Wait without giving the OS one long, freely coalesced final timer.
+
+    macOS measurements showed roughly 10 ms late wakeups from a single sleep.
+    Sleep coarsely first, then yield with bounded 1 ms sleeps in the last
+    12 ms. This is not busy spinning or a real-time guarantee; callers still
+    enforce source freshness, control slots and held-input expiry afterward.
+    """
+    remaining = deadline - time.monotonic()
+    if remaining > 0.012:
+        time.sleep(remaining - 0.012)
+    while (remaining := deadline - time.monotonic()) > 0:
+        time.sleep(min(0.001, remaining))
+
+
 @dataclass(frozen=True)
 class RaceControls:
     """Verified original-display coordinates, independent of stream resolution."""
@@ -242,6 +257,9 @@ class RaceCapture:
         result = {"observations_processed": len(rows)}
         if len(rows) >= 2 and rows[-1][0] > rows[0][0]:
             result["observed_source_hz"] = (len(rows) - 1) / (rows[-1][0] - rows[0][0])
+            intervals = np.diff([row[0] for row in rows]) * 1000
+            result["source_interval_p95_ms"] = float(np.percentile(intervals, 95))
+            result["source_interval_max_ms"] = float(np.max(intervals))
         if rows:
             ages = np.array([(row[1] - row[0]) * 1000 for row in rows])
             result.update({f"publication_age_{p}_ms": float(np.percentile(ages, q))
@@ -465,7 +483,8 @@ class LiveRaceEnv:
                 raise LiveEnvironmentError("held-action expiry counter disappeared")
             self._held_action = action
             self._held_until = expires_at if action != HCRAction.COAST else 0.0
-            time.sleep(max(0.0, self._next_tick - time.monotonic()))
+            _wait_until(self._next_tick)
+            wake_lateness_ms = max(0.0, time.monotonic() - self._next_tick) * 1000
             self._next_tick += 1.0 / self.timing.control_hz
             outcome_deadline = min(time.monotonic() + self.config.frame_timeout_seconds, self._next_tick)
             if action != HCRAction.COAST:
@@ -504,10 +523,13 @@ class LiveRaceEnv:
                     "action_source_sequence_id": previous.sequence_id,
                     "action_lease_expires_at": expires_at, "lease_expirations": expirations,
                     "scheduled_at": accepted_at, "effective_input_at": None,
+                    "control_wake_lateness_ms": wake_lateness_ms,
+                    "prior_lease_remaining_at_ack_ms": (
+                        (prior_lease - accepted_at) * 1000 if prior_lease is not None else None),
                     "source_age_at_schedule_ms": (accepted_at - previous.captured_at) * 1000,
                     "action_interval_ms": ((accepted_at - self._actions[-1][0]) * 1000
                                            if self._actions else None)}
-            self._actions.append((accepted_at, info["source_age_at_schedule_ms"]))
+            self._actions.append((accepted_at, info["source_age_at_schedule_ms"], wake_lateness_ms))
             self._last_outcome_capture = sample.captured_at
             if terminal or truncated:
                 self._release()
@@ -553,8 +575,13 @@ class LiveRaceEnv:
             metrics["scheduled_action_hz"] = (len(rows) - 1) / (rows[-1][0] - rows[0][0])
             intervals = np.diff([row[0] for row in rows]) * 1000
             metrics["action_interval_p95_ms"] = float(np.percentile(intervals, 95))
+            metrics["action_interval_p99_ms"] = float(np.percentile(intervals, 99))
+            metrics["action_interval_max_ms"] = float(np.max(intervals))
         if rows:
             metrics["source_age_at_schedule_p95_ms"] = float(np.percentile([row[1] for row in rows], 95))
+            wake_lateness = [row[2] for row in rows]
+            metrics["control_wake_lateness_p95_ms"] = float(np.percentile(wake_lateness, 95))
+            metrics["control_wake_lateness_max_ms"] = float(np.max(wake_lateness))
         return metrics
 
     def close(self):

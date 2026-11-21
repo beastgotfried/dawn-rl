@@ -13,12 +13,49 @@ from dawn_rl.hcr import HCRAction
 from dawn_rl.hud_observations import HudCalibration
 from dawn_rl.live_env import (LiveRaceEnv, RaceCapture, RaceSnapshot, RaceControls,
                               LiveEnvConfig, LiveEnvironmentError, TerminalBeforeDispatch,
-                              _SourceCadence)
+                              _SourceCadence, _wait_until)
 from dawn_rl.realtime import TimingConfig
 
 
 CALIBRATION = HudCalibration(screen_width=32, screen_height=16,
                              fuel_roi=(0, 0, 10, 4), rpm_roi=(16, 8, 32, 16))
+
+
+def test_control_wait_bounds_timer_coalescing_without_busy_spin(monkeypatch):
+    import dawn_rl.live_env as module
+    now = [100.0]
+    sleeps = []
+
+    def coalesced_sleep(delay):
+        assert delay > 0
+        sleeps.append(delay)
+        # Observed host behavior: long timers can slip several milliseconds;
+        # short timer requests have much smaller coalescing allowance.
+        now[0] += delay + (0.008 if delay > .001 else .0002)
+
+    monkeypatch.setattr(module, "time", SimpleNamespace(
+        monotonic=lambda: now[0], sleep=coalesced_sleep))
+    _wait_until(100.05)
+    assert 100.05 <= now[0] < 100.051
+    assert 1 < len(sleeps) < 20
+
+
+def test_control_wait_does_not_hide_a_host_stall_or_extend_deadline(monkeypatch):
+    import dawn_rl.live_env as module
+    now = [100.0]
+    sleeps = []
+
+    def stalled_sleep(delay):
+        sleeps.append(delay)
+        now[0] += delay + .1
+
+    monkeypatch.setattr(module, "time", SimpleNamespace(
+        monotonic=lambda: now[0], sleep=stalled_sleep))
+    _wait_until(100.05)
+    assert now[0] > 100.1
+    assert len(sleeps) == 1
+    _wait_until(100.05)  # Already late: return for the caller's lease checks.
+    assert len(sleeps) == 1
 
 
 class Transport:

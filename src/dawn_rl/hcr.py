@@ -189,8 +189,10 @@ class HillClimbEnv(gym.Env[dict[str, np.ndarray], int]):
         self.pitch = float(np.clip(self.pitch + self.pitch_velocity, -1.0, 1.0))
         self.wheel_contact = abs(self.pitch) < 0.78
 
-        if throttle != 0:
-            self.fuel = max(0.0, self.fuel - 0.0018 * abs(throttle))
+        # Fuel depletion follows elapsed synthetic integration ticks, including
+        # coast and reverse. The amount is a mock fixture coefficient, not a
+        # measured HCR1 consumption rate or a duration in real seconds.
+        self.fuel = max(0.0, self.fuel - 0.0018)
         self.furthest_progress = max(self.furthest_progress, self.progress)
         # Revisiting a milestone after reversing cannot mint more coins.
         self.coins = int(self.furthest_progress // 1.0)

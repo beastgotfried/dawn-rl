@@ -157,6 +157,9 @@ no game-memory reader or validated image extractor currently supplies it.
 Mock reward is signed forward displacement, a goal bonus, and crash, fuel-empty,
 or timeout penalties. Reverse movement reduces progress. Goal/crash/fuel empty
 terminate; a time limit truncates. Every completed episode requires `reset()`.
+Mock fuel decreases by `0.0018` units per executed synthetic integration tick,
+equally during coasting, acceleration, and braking. This represents depletion
+over elapsed ticks; the coefficient is not a calibrated real-game fuel rate.
 The short default targets are synthetic units, not metres in the actual game.
 
 ## Real device control

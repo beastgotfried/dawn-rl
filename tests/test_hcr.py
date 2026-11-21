@@ -130,6 +130,58 @@ def test_fuel_exhaustion_stops_action_repeat_and_terminates():
         env.step(HCRAction.ACCELERATE)
 
 
+def test_fuel_depletion_is_identical_for_coast_acceleration_and_braking():
+    remaining = []
+    for action in HCRAction:
+        env = MockHillClimbEnv(
+            levels=[HCRLevel("fuel-timing", target_distance=1000, terrain_amplitude=0)],
+            action_repeat=4,
+        )
+        env.reset(seed=0)
+        elapsed_ticks = 0
+        for _ in range(5):
+            _, _, terminated, truncated, info = env.step(action)
+            assert not terminated and not truncated
+            elapsed_ticks += info["ticks_executed"]
+        assert elapsed_ticks == 20
+        remaining.append(info["fuel"])
+    assert remaining[0] == remaining[1] == remaining[2]
+    assert remaining[0] == pytest.approx(1 - 20 * 0.0018)
+
+
+def test_coasting_alone_exhausts_fuel_and_stops_the_remaining_repeat_ticks():
+    env = MockHillClimbEnv(
+        levels=[HCRLevel("coast-empty", fuel_capacity=0.0045, terrain_amplitude=0)],
+        action_repeat=8,
+    )
+    env.reset(seed=0)
+    _, reward, terminated, truncated, info = env.step(HCRAction.COAST)
+    assert terminated and not truncated
+    assert info["fuel_empty"] and info["fuel"] == 0.0
+    assert info["ticks_executed"] == 3
+    assert info["progress"] == 0.0 and reward == -1.0
+    with pytest.raises(RuntimeError, match="finished episode"):
+        env.step(HCRAction.COAST)
+
+
+@pytest.mark.parametrize("repeat", [1, 4, 8])
+def test_fuel_consumption_tracks_executed_ticks_instead_of_policy_step_count(repeat):
+    env = MockHillClimbEnv(
+        levels=[HCRLevel("repeat-fuel", target_distance=1000, terrain_amplitude=0)],
+        action_repeat=repeat,
+    )
+    env.reset(seed=0)
+    _, _, terminated, truncated, info = env.step(HCRAction.COAST)
+    assert not terminated and not truncated
+    assert info["ticks_executed"] == repeat
+    assert info["fuel"] == pytest.approx(1 - repeat * 0.0018)
+    for _ in range(16 // repeat - 1):
+        _, _, terminated, truncated, info = env.step(HCRAction.COAST)
+        assert not terminated and not truncated
+    assert env.step_count == 16 // repeat
+    assert info["fuel"] == pytest.approx(1 - 16 * 0.0018)
+
+
 def test_reverse_reduces_progress_and_cannot_collect_a_coin_twice():
     env = MockHillClimbEnv(levels=[HCRLevel("flat", terrain_amplitude=0.0)])
     env.reset()

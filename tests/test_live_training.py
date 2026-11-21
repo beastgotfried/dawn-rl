@@ -10,7 +10,7 @@ import pytest
 torch = pytest.importorskip("torch")
 
 from dawn_rl.hcr import HCRAction
-from dawn_rl.live_env import TerminalBeforeDispatch
+from dawn_rl.live_env import LiveEnvironmentError, LiveTimingError, TerminalBeforeDispatch
 from dawn_rl.hud_policy import HudImpalaActorCritic, HudPolicyConfig
 from dawn_rl.live_training import (
     CollectionCancelled, CollectionError, CollectorConfig, TrainingLimits,
@@ -98,6 +98,35 @@ class FakeRace:
         if self.fail_close:
             raise RuntimeError("cleanup failed")
         self.halted = True
+
+
+class TimingRace(FakeRace):
+    """Fails selected attempts after two complete, distinguishable rows."""
+
+    def __init__(self, trainer, failure_resets=(1,)):
+        super().__init__(trainer)
+        self.failure_resets = set(failure_resets)
+        self.failure = LiveTimingError("policy missed its 20 Hz action slot")
+        self.on_failure = None
+        self.reset_policies = []
+
+    def observation(self):
+        return {name: np.full(shape, 13 + 20 * self.resets + self.index, dtype=np.uint8)
+                for name, shape in self.trainer.model.config.observation_shapes.items()}
+
+    def reset(self):
+        self.reset_policies.append((
+            self.trainer.policy_version, self.trainer.optimizer_steps,
+            {name: value.clone() for name, value in self.trainer.model.state_dict().items()},
+        ))
+        return super().reset()
+
+    def step(self, action):
+        if self.resets in self.failure_resets and self.index == 2:
+            if self.on_failure is not None:
+                self.on_failure()
+            raise self.failure
+        return super().step(action)
 
 
 class LateTerminalRace(FakeRace):
@@ -326,11 +355,12 @@ def test_source_age_is_checked_before_inference(trainer, monkeypatch):
     env.reset = stale
     sampled = []
     monkeypatch.setattr(trainer.model, "get_action_and_value", lambda *a, **kw: sampled.append(True))
-    with pytest.raises(CollectionError, match="stale"):
+    with pytest.raises(LiveTimingError, match="stale") as failed:
         collect_rollout(trainer, env)
     assert not sampled
     assert not env.actions
     assert env.halted
+    assert failed.value.halt_confirmed and failed.value.discarded_steps == 0
 
 
 def test_deferred_progress_remains_explicit_in_rollout_and_audit(trainer):
@@ -563,11 +593,165 @@ def test_cleanup_failure_is_visible_after_committed_update(trainer, tmp_path):
     assert (tmp_path / "checkpoint-latest.pt").exists()
 
 
+def test_timing_retry_discards_partial_data_and_preserves_policy(trainer, tmp_path):
+    env = TimingRace(trainer)
+    batches = []
+    trainer.observer = lambda owner, batch, metrics: batches.append(batch)
+    result = run_training(
+        trainer, env, tmp_path, limits=TrainingLimits(max_updates=2, max_transitions=4))
+    assert result["status"] == "completed" and result["stop_reason"] == "transition_limit"
+    assert result["updates_completed"] == 1 and result["transitions_collected"] == 4
+    assert result["discarded_rollouts"] == result["collection_retries"] == 1
+    assert trainer.policy_version == trainer.rollouts_processed == trainer.optimizer_steps == 1
+    assert trainer.transitions_processed == 4
+    assert env.resets == env.halt_count == 2 and env.closed
+    first, retry = env.reset_policies
+    assert first[:2] == retry[:2] == (0, 0)
+    assert all(torch.equal(value, retry[2][name]) for name, value in first[2].items())
+    assert len(batches) == 1
+    assert batches[0].observations["screen"][:, 0, 0, 0].tolist() == [53, 54, 55, 56]
+    assert batches[0].rewards.tolist() == [1.0] * 4
+    events = [json.loads(line) for line in (tmp_path / "events.jsonl").read_text().splitlines()]
+    discarded = [event for event in events if event["event"] == "collection_discarded"]
+    assert len(discarded) == 1 and discarded[0]["discarded_steps"] == 2
+    assert discarded[0]["rollout_index"] == discarded[0]["policy_version"] == 0
+    assert discarded[0]["halt_confirmed"] and discarded[0]["retry_scheduled"]
+    transitions = [event for event in events if event["event"] == "transition"]
+    assert len(transitions) == 4 and {event["rollout_index"] for event in transitions} == {0}
+    assert events[-1]["discarded_rollouts"] == events[-1]["collection_retries"] == 1
+    checkpoint = PPOTrainer.load_checkpoint(tmp_path / "checkpoint-latest.pt")
+    assert checkpoint.transitions_processed == 4 and checkpoint.policy_version == 1
+
+
+@pytest.mark.parametrize("budget", [0, 3])
+def test_retry_budget_is_bounded_and_never_commits_failed_rows(trainer, tmp_path, budget):
+    env = TimingRace(trainer, failure_resets=range(1, 6))
+    with pytest.raises(LiveTimingError, match="20 Hz"):
+        run_training(trainer, env, tmp_path, limits=TrainingLimits(max_collection_retries=budget))
+    state = json.loads((tmp_path / "status.json").read_text())
+    assert state["status"] == "failed" and state["stop_reason"] == "collection_retry_limit"
+    assert state["discarded_rollouts"] == env.resets == env.halt_count == budget + 1
+    assert state["collection_retries"] == budget and env.closed
+    assert state["updates_completed"] == state["transitions_collected"] == trainer.optimizer_steps == 0
+    assert not state["training_started"] and not (tmp_path / "checkpoint-latest.pt").exists()
+    events = [json.loads(line) for line in (tmp_path / "events.jsonl").read_text().splitlines()]
+    assert not any(event["event"] == "transition" for event in events)
+    assert [event["retry_scheduled"] for event in events if event["event"] == "collection_discarded"] == (
+        [True] * budget + [False])
+
+
+def test_retry_budget_is_global_across_successful_updates_and_keeps_checkpoint(trainer, tmp_path):
+    env = TimingRace(trainer, failure_resets=(1, 3))
+    with pytest.raises(LiveTimingError):
+        run_training(trainer, env, tmp_path, limits=TrainingLimits(max_updates=2, max_collection_retries=1))
+    state = json.loads((tmp_path / "status.json").read_text())
+    assert state["status"] == "failed" and state["updates_completed"] == 1
+    assert state["transitions_collected"] == trainer.transitions_processed == 4
+    assert state["discarded_rollouts"] == 2 and state["collection_retries"] == 1
+    assert [policy[:2] for policy in env.reset_policies] == [(0, 0), (0, 0), (1, 1)]
+    checkpoint = PPOTrainer.load_checkpoint(tmp_path / "checkpoint-latest.pt")
+    assert checkpoint.policy_version == trainer.policy_version == 1
+    assert checkpoint.transitions_processed == 4 and checkpoint.optimizer_steps == 1
+    assert all(torch.equal(actual, expected)
+               for actual, expected in zip(checkpoint.model.parameters(), trainer.model.parameters()))
+    events = [json.loads(line) for line in (tmp_path / "events.jsonl").read_text().splitlines()]
+    assert [event["rollout_index"] for event in events if event["event"] == "collection_discarded"] == [0, 1]
+
+
+@pytest.mark.parametrize("timing_halt_failure", [False, True])
+def test_failed_halt_cannot_authorize_timing_retry(trainer, tmp_path, timing_halt_failure):
+    env = TimingRace(trainer)
+    env.failure.halt_confirmed = True  # A prior/forged annotation is not an acknowledgement.
+    if timing_halt_failure:
+        failure = LiveTimingError("pause timing failure")
+        failure.halt_confirmed = True
+
+        def failed_halt():
+            env.halt_count += 1
+            raise failure
+
+        env.halt = failed_halt
+    else:
+        env.fail_halt = True
+    with pytest.raises(RuntimeError, match="pause"):
+        run_training(trainer, env, tmp_path)
+    state = json.loads((tmp_path / "status.json").read_text())
+    assert env.resets == env.halt_count == 1 and env.closed
+    assert state["status"] == "failed" and state["collection_retries"] == 0
+    assert trainer.optimizer_steps == 0 and not env.failure.halt_confirmed
+    if timing_halt_failure:
+        assert not failure.halt_confirmed
+
+
+@pytest.mark.parametrize("failure", [RuntimeError("device disconnected"),
+                                      LiveEnvironmentError("control rejected")])
+def test_non_timing_failure_never_retries_partial_rollout(trainer, tmp_path, failure):
+    env = TimingRace(trainer)
+    env.failure = failure
+    with pytest.raises(type(failure), match=str(failure)):
+        run_training(trainer, env, tmp_path)
+    state = json.loads((tmp_path / "status.json").read_text())
+    assert env.resets == env.halt_count == 1 and env.closed
+    assert state["status"] == "failed" and state["collection_retries"] == 0
+    assert trainer.optimizer_steps == 0
+
+
+@pytest.mark.parametrize("stop_kind", ["cancel", "deadline"])
+def test_cancellation_or_elapsed_deadline_prevents_timing_retry(trainer, tmp_path, stop_kind):
+    env = TimingRace(trainer)
+    stop = threading.Event()
+    now = [100.0]
+    env.on_failure = stop.set if stop_kind == "cancel" else lambda: now.__setitem__(0, 106.0)
+    result = run_training(trainer, env, tmp_path, limits=TrainingLimits(max_seconds=5),
+                          stop_event=stop, clock=lambda: now[0])
+    assert result["status"] == ("stopped" if stop_kind == "cancel" else "completed")
+    assert result["stop_reason"] == ("cancelled" if stop_kind == "cancel" else "time_limit")
+    assert result["discarded_rollouts"] == 1 and result["collection_retries"] == 0
+    assert result["last_discard"]["retry_scheduled"] is False
+    assert trainer.optimizer_steps == 0 and env.resets == env.halt_count == 1 and env.closed
+
+
+@pytest.mark.parametrize("mutation", ["weights", "version", "training"])
+def test_policy_mutation_during_timing_failure_is_fatal(trainer, tmp_path, mutation):
+    env = TimingRace(trainer)
+
+    def mutate():
+        if mutation == "weights":
+            with torch.no_grad():
+                next(trainer.model.parameters()).add_(0.001)
+        elif mutation == "version":
+            trainer.policy_version += 1
+        else:
+            trainer.model.train()
+
+    env.on_failure = mutate
+    with pytest.raises(CollectionError, match="policy changed"):
+        run_training(trainer, env, tmp_path)
+    state = json.loads((tmp_path / "status.json").read_text())
+    assert state["status"] == "failed" and state["collection_retries"] == 0
+    assert env.resets == env.halt_count == 1 and env.closed
+    assert trainer.optimizer_steps == 0 and not env.failure.halt_confirmed
+
+
+def test_resumed_retry_counts_only_new_committed_transitions(trainer, tmp_path):
+    run_training(trainer, FakeRace(trainer), tmp_path / "first", limits=TrainingLimits(max_updates=1))
+    resumed = PPOTrainer.load_checkpoint(tmp_path / "first/checkpoint-latest.pt")
+    env = TimingRace(resumed)
+    result = run_training(resumed, env, tmp_path / "resumed", limits=TrainingLimits(max_updates=1))
+    assert result["initial_counters"]["policy_version"] == 1
+    assert result["initial_counters"]["transitions_processed"] == 4
+    assert result["updates_completed"] == result["discarded_rollouts"] == result["collection_retries"] == 1
+    assert result["transitions_collected"] == 4 and resumed.transitions_processed == 8
+    assert resumed.policy_version == 2 and [policy[:2] for policy in env.reset_policies] == [(1, 1), (1, 1)]
+
+
 @pytest.mark.parametrize("config", [
     lambda: CollectorConfig(max_steps=0), lambda: CollectorConfig(max_steps=True),
     lambda: CollectorConfig(max_episode_seconds=float("nan")),
     lambda: TrainingLimits(max_updates=0), lambda: TrainingLimits(max_transitions=0),
     lambda: TrainingLimits(max_seconds=0),
+    lambda: TrainingLimits(max_collection_retries=-1), lambda: TrainingLimits(max_collection_retries=101),
+    lambda: TrainingLimits(max_collection_retries=True), lambda: TrainingLimits(max_collection_retries=1.0),
 ])
 def test_invalid_limits(config):
     with pytest.raises(ValueError):

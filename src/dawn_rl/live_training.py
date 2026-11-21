@@ -26,7 +26,7 @@ import numpy as np
 import torch
 
 from .hcr import HCRAction
-from .live_env import TerminalBeforeDispatch
+from .live_env import LiveTimingError, TerminalBeforeDispatch
 from .ppo import PPOTrainer, RolloutBatch
 
 
@@ -45,9 +45,9 @@ class CollectionCancelled(CollectionError):
     """Cancellation before completion discards the pending rollout."""
 
 
-def _integer(value: object, name: str, maximum: int) -> int:
-    if isinstance(value, bool) or not isinstance(value, Integral) or not 1 <= value <= maximum:
-        raise ValueError(f"{name} must be an integer in [1, {maximum}]")
+def _integer(value: object, name: str, maximum: int, *, minimum: int = 1) -> int:
+    if isinstance(value, bool) or not isinstance(value, Integral) or not minimum <= value <= maximum:
+        raise ValueError(f"{name} must be an integer in [{minimum}, {maximum}]")
     return int(value)
 
 
@@ -77,11 +77,14 @@ class TrainingLimits:
     max_updates: int = 10
     max_transitions: int = 5120
     max_seconds: float = 600.0
+    max_collection_retries: int = 3
 
     def __post_init__(self):
         object.__setattr__(self, "max_updates", _integer(self.max_updates, "max_updates", 1_000_000))
         object.__setattr__(self, "max_transitions", _integer(self.max_transitions, "max_transitions", 100_000_000))
         object.__setattr__(self, "max_seconds", _finite(self.max_seconds, "max_seconds", positive=True))
+        object.__setattr__(self, "max_collection_retries", _integer(
+            self.max_collection_retries, "max_collection_retries", 100, minimum=0))
 
 
 @dataclass(frozen=True)
@@ -218,6 +221,7 @@ def collect_rollout(
     inference_times: list[float] = []
     ended = started
     halt_started = started
+    timing_error: LiveTimingError | None = None
 
     def check_policy():
         if _policy_stamp(trainer) != stamp or trainer.model.training:
@@ -236,8 +240,10 @@ def collect_rollout(
         except ValueError as exc:
             raise CollectionError("invalid observation timing metadata") from exc
         age = clock() - captured
-        if age < 0 or age > maximum:
-            raise CollectionError("observation is stale or from an incompatible clock before inference")
+        if age < 0:
+            raise CollectionError("observation is from an incompatible future clock before inference")
+        if age > maximum:
+            raise LiveTimingError("observation is stale before inference")
         if info.get("history_valid_frames") != 4:
             raise CollectionError("live observation requires four genuine history frames")
 
@@ -357,12 +363,30 @@ def collect_rollout(
         check_cancel()
         check_policy()
         ended = clock()
+    except LiveTimingError as exc:
+        # Only this collector can confirm that its failed attempt has stopped
+        # physical gameplay. Clear any prior annotation on reused exceptions.
+        exc.halt_confirmed = False
+        timing_error = exc
+        raise
     finally:
         # Failure here intentionally prevents any collected data being returned.
         # PPO must not start if physical pause/release could not be established.
         halt_started = clock()
-        env.halt()
+        try:
+            env.halt()
+        except LiveTimingError as exc:
+            # A reused timing exception from halt cannot carry a previous
+            # attempt's successful acknowledgement into this failed halt.
+            exc.halt_confirmed = False
+            raise
         halt_seconds = max(0.0, clock() - halt_started)
+        if timing_error is not None:
+            # A timing failure cannot mask concurrent parameter mutation.
+            # Failed halt or changed policy prevents the retry annotation.
+            check_policy()
+            timing_error.discarded_steps = len(rows)
+            timing_error.halt_confirmed = True
 
     check_policy()
     batch = RolloutBatch(
@@ -433,6 +457,9 @@ def run_training(
     events or checkpoint files. Existing model files are never overwritten.
     Exceptions persist a failed status, close the env, and propagate to the CLI.
     Limits apply to this invocation, independently of resumed learner counters.
+    Confirmed-halt LiveTimingError attempts may be reset and retried under one
+    invocation-wide retry budget. Their partial rows never reach PPO, logs of
+    accepted transitions, or checkpoints. All other collection errors are fatal.
     """
     if not isinstance(trainer, PPOTrainer):
         raise TypeError("trainer must be PPOTrainer")
@@ -455,6 +482,7 @@ def run_training(
         "started_at_utc": datetime.now(timezone.utc).isoformat(),
         "limits": asdict(bound), "collector": asdict(cfg), "initial_counters": initial_counters,
         "updates_completed": 0, "transitions_collected": 0, "last_checkpoint": None,
+        "discarded_rollouts": 0, "collection_retries": 0,
         "device": trainer.device, "environment_class": type(env).__name__,
         "source_validation": "Environment adapter is responsible for live provenance and readiness",
     }
@@ -495,7 +523,8 @@ def run_training(
         publish("starting")
         trainer.save_checkpoint(directory / "checkpoint-initial.pt")
         event("run_started", initial_counters=initial_counters)
-        for update_index in range(bound.max_updates):
+        while state["updates_completed"] < bound.max_updates:
+            update_index = state["updates_completed"]
             if stop_event is not None and stop_event.is_set():
                 final_status = "stopped"
                 state["stop_reason"] = "cancelled"
@@ -505,10 +534,45 @@ def run_training(
                 state["stop_reason"] = "transition_limit" if remaining <= 0 else "time_limit"
                 break
             publish("collecting", rollout_index=update_index)
-            rollout = collect_rollout(
-                trainer, env, CollectorConfig(min(cfg.max_steps, remaining), cfg.max_episode_seconds),
-                deadline=started + bound.max_seconds, stop_event=stop_event, clock=clock,
-            )
+            attempt_stamp = _policy_stamp(trainer)
+            try:
+                rollout = collect_rollout(
+                    trainer, env, CollectorConfig(min(cfg.max_steps, remaining), cfg.max_episode_seconds),
+                    deadline=started + bound.max_seconds, stop_event=stop_event, clock=clock,
+                )
+            except LiveTimingError as exc:
+                if getattr(exc, "halt_confirmed", False) is not True:
+                    raise
+                if _policy_stamp(trainer) != attempt_stamp:
+                    raise CollectionError("policy changed during a failed collection attempt") from exc
+                state["discarded_rollouts"] += 1
+                cancelled = stop_event is not None and stop_event.is_set()
+                expired = clock() >= started + bound.max_seconds
+                retry = (state["collection_retries"] < bound.max_collection_retries
+                         and not cancelled and not expired)
+                if retry:
+                    state["collection_retries"] += 1
+                discarded = {
+                    "rollout_index": update_index, "policy_version": trainer.policy_version,
+                    "reason": str(exc), "error_type": type(exc).__name__,
+                    "discarded_steps": getattr(exc, "discarded_steps", 0),
+                    "discarded_rollouts": state["discarded_rollouts"],
+                    "collection_retries": state["collection_retries"],
+                    "retry_scheduled": retry, "halt_confirmed": True,
+                }
+                event("collection_discarded", **discarded)
+                publish("collection_discarded", last_discard=discarded)
+                if cancelled:
+                    final_status = "stopped"
+                    state["stop_reason"] = "cancelled"
+                    break
+                if expired:
+                    state["stop_reason"] = "time_limit"
+                    break
+                if not retry:
+                    state["stop_reason"] = "collection_retry_limit"
+                    raise
+                continue  # Reset afresh using the SAME policy and update index.
             collection_metrics = rollout.metrics
             state["transitions_collected"] += rollout.batch.size
             for transition in rollout.transitions:
@@ -551,7 +615,8 @@ def run_training(
                 error = exc
         publish(final_status)
         event("run_finished", status=final_status, updates_completed=state["updates_completed"],
-              transitions_collected=state["transitions_collected"], environment_closed=state["environment_closed"])
+              transitions_collected=state["transitions_collected"], environment_closed=state["environment_closed"],
+              discarded_rollouts=state["discarded_rollouts"], collection_retries=state["collection_retries"])
     if error is not None:
         raise error
     return state

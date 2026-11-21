@@ -119,6 +119,8 @@ def parser():
     p.add_argument("--max-updates", type=int, default=10)
     p.add_argument("--max-transitions", type=int, default=5120)
     p.add_argument("--max-seconds", type=float, default=600)
+    p.add_argument("--max-collection-retries", type=int, default=3,
+                   help="Global budget for retrying discarded timing-failed rollouts after confirmed halt.")
     p.add_argument("--rollout-steps", type=int, default=512)
     p.add_argument("--validation-steps", type=int, default=200)
     p.add_argument("--dashboard-dir", type=Path, default=Path("artifacts/network-dashboard"))
@@ -161,7 +163,8 @@ def main(argv=None) -> int:
     from .race_vision import ProgressReward, RaceVision, RewardUnavailable
 
     try:
-        limits = TrainingLimits(args.max_updates, args.max_transitions, args.max_seconds)
+        limits = TrainingLimits(args.max_updates, args.max_transitions, args.max_seconds,
+                                max_collection_retries=args.max_collection_retries)
         collection = CollectorConfig(args.rollout_steps, payload["environment"]["max_episode_seconds"])
         config = PPOConfig(**payload["ppo"])
         if args.seed < 0:

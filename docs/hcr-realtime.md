@@ -1,16 +1,21 @@
-# HUD-aware policy and timed controller
+# HUD-aware policy and realtime training
 
-The model, offline control runtime, stream-frame receiver, and PPO learner are
-implemented. **Live 30 FPS / 20 Hz
-Android operation is not established, and gameplay training has not started.**
-The current device recorder is still a serial screenshot/longpress utility;
-it cannot be substituted for the streaming and persistent-control interfaces.
-See [the continuous transport design](hcr-streaming-transport.md) for the
-emulator APIs, proposed device integration, and current integration gap.
+The model, continuous emulator backend, race perception/reward logic, race
+lifecycle environment, live PPO collector, and bounded training supervisor are
+implemented. **A sustained live 30 FPS / 20 Hz Android run and actual HCR1
+training updates remain unverified.** Automated fake-service tests and offline
+replay diagnostics are evidence about implementation, not gameplay performance.
+
+The bound device interface currently lacks the realtime operation needed to
+own the continuous backend. An owning integration must supply its explicit
+streaming/control endpoint. The older serial screenshot/long-press recorder is
+retained for calibration and is not substituted into training. See
+[the transport contract](hcr-streaming-transport.md) and
+[the live training guide](live-training.md).
 
 ## Observation and network
 
-At each capture, `HudObservationBuilder` produces three uint8 image inputs:
+At each prepared capture, `HudObservationBuilder` produces three uint8 inputs:
 
 | Input | Shape without batch | Source |
 | --- | --- | --- |
@@ -18,13 +23,11 @@ At each capture, `HudObservationBuilder` produces three uint8 image inputs:
 | `fuel` | 3 × 16 × 96 | Fuel crop from the newest source frame |
 | `rpm` | 3 × 48 × 64 | RPM crop from that same source frame |
 
-Fuel and RPM are **images**, not extracted numeric telemetry. Both are cropped
-at source resolution before resizing. The fuel region includes a distance to
-the next fuel can, which must not be interpreted as a fuel percentage. The
-model does not receive speed or boost. Cropping uses the verified 2400×1080
-layout; dimensions and ROI bounds are checked. Same-size layout changes still
-need manual recalibration. Visibility/gameplay classification is a separate
-input-source responsibility.
+Fuel and RPM are images, not extracted numerical telemetry. Both are cropped
+before scene resizing. The fuel HUD includes distance to the next fuel can,
+which is neither fuel percentage nor distance travelled. The policy does not
+receive speed or boost. All branches divide pixels by 255 internally; stored
+observations remain uint8.
 
 `HudImpalaActorCritic` has **1,626,356 parameters**:
 
@@ -41,55 +44,108 @@ current RPM crop  → compact CNN → 32 features
 ```
 
 Each HUD encoder has two strided convolutions, a small spatial pooling grid,
-and a projection. All image branches normalize pixels to [0,1] internally.
-The baseline image-only model remains available separately.
+and a projection. The original image-only model remains a separate option.
 
-Every 50 ms control tick normalizes the **three current action scores** using
-softmax and chooses argmax. There is no vote or maximum over twenty different
-moments, no one-second wait, and no claim that a softmax score is calibrated
-driving confidence. Repeated decisions may retain the same held pedal. For
-PPO learning, the network also supports categorical action sampling,
-log probabilities, entropy, and values; always taking argmax during collection
-would remove that intended exploration.
+Training uses a categorical sample from the three current action logits every
+50 ms, retaining that action's log probability and value. The evaluation-only
+controller in `realtime.py` instead normalizes with softmax and takes argmax.
+Neither method votes across twenty different moments or waits one second to
+act. Softmax scores are not calibrated driving-confidence probabilities.
 
-## Timing and input contracts
+## Timing and image provenance
 
-The committed configuration is [hcr-realtime.json](../configs/hcr-realtime.json):
+The live configuration is [`hcr-live.json`](../configs/hcr-live.json). The older
+[`hcr-realtime.json`](../configs/hcr-realtime.json) remains the offline replay
+configuration. Both request:
 
-- Capture target: 30 fresh source frames per second.
-- Control target: 20 ticks per second (50 ms).
-- History: four frames, spanning approximately 100 ms at steady 30 Hz.
-- Newest-frame age limit before inference: 50 ms.
-- Maximum source-image age at dispatch/command expiry: 100 ms.
-- History gaps over 75 ms clear the stack and restart its warmup.
+- 30 fresh observations per second and 20 control decisions per second;
+- four actual chronological frames, spanning about 100 ms at steady 30 Hz;
+- newest-source-frame age at most 50 ms before inference;
+- source-bound action deadlines no later than 100 ms after capture;
+- history reset after a gap over 75 ms.
 
-These are requested rates and guard limits, not a real-time OS guarantee.
+These are targets and enforced age bounds, not hard real-time OS guarantees.
+The live source streams RGB continuously. It does not spawn one screenshot
+command per frame. A coherent latest-frame slot replaces old pending images;
+a separate 30 Hz worker prepares scene/HUD observations. Source timestamps and
+sequence IDs must increase. Receipt time is logged separately and is not
+substituted for an old image's creation time. Same-host wall-to-monotonic clock
+mapping rejects incompatible clocks or clock steps.
 
-`realtime.py` provides an independent capture worker and control scheduler.
-The mailbox retains a single prepared observation and four scene-history
-frames; it does not queue an unlimited backlog. Warmup waits for four real
-captures. Invalid gameplay, a new episode, or a large timing gap discards old
-history. Timestamps and sequence IDs must increase within an episode; source
-timestamps must be mapped into the host monotonic clock. Receipt time must not
-be passed off as the creation time of an old image.
+Live input requests use 1200×540 stream pixels from the original 2400×1080
+display. HUD ROIs are explicit in the live configuration; controls stay in
+original display coordinates. These values require verification against real
+streamed output, including row order and rotation. Matching dimensions alone
+do not prove a game's layout has stayed unchanged.
 
-The controller checks age before inference and again before dispatch, releases
-on stale/invalid data, and never extends an action based on a repeated source
-frame. Missed deadlines are skipped, rather than sending catch-up bursts.
-The setup is an acting diagnostic: it has no optimizer or gameplay trainer.
-The separate `ppo.py` learner performs clipped updates on supplied rollouts;
-it does not turn this deterministic controller into a training collector.
+`RaceCapture` maintains four frames and one prepared observation. Menus,
+terminal overlays, resets, or large history gaps invalidate prior history.
+Warmup requires four real captures rather than duplicated reset padding.
+The actor checks freshness before inference and the environment checks again
+at dispatch. Repeated source frames cannot extend a held action. Missed action
+slots, broken leases, stale outcomes, and ambiguous screen changes abort a live
+rollout instead of generating catch-up input or invented transitions.
 
-`ExpiringControlSink` preserves held state across repeated actions and has an
-independent expiry thread. It attempts release on errors and shutdown, including
-when an input command may have succeeded before its acknowledgement failed.
-Its dispatch callback must be a fast, acknowledged held-state operation.
-Blocking longpresses are incompatible. A hung device connection can prevent
-host-side release, so a real backend still needs a device-side failsafe and
-measured switching/release behavior. Successful host dispatch is not proof of
-when the game actually applied the input.
+## Held controls and collection
 
-## Run the offline setup check
+`emulator_stream.py` implements persistent touch state over a persistent gRPC
+channel. Repeated accelerator/brake choices retain their contact and refresh a
+short source-bound lease. Switching releases the previous contact, and coast
+releases both pedals. The lease worker runs outside the learner process; an
+independent guardian attempts release after bridge failure. Successful RPC
+acknowledgement establishes scheduling, not the instant HCR1 applies input.
+Host watchdog tests do not establish device-side guarantees during a complete
+host/emulator failure.
+
+`race_vision.py` recognizes calibrated screen patches and labelled distance
+glyphs. `live_env.py` starts/restarts actual races, waits for readable near-zero
+distance and fresh history, computes configured signed-distance rewards, and
+recognizes calibrated terminal screens. The implemented reset lifecycle also
+handles the bonus popup by its close control and chooses `START REGULAR` on the
+promotion screen. Unknown states never trigger guessed taps. Calibration
+requires real race frames and verified terminal/reset UI; the title screen
+provides no reward readings.
+
+The live reward uses 0.1 times signed travelled metres and a -5 terminal penalty.
+A recorded level/goal overlay can hide distance temporarily; the live config
+allows four seconds of explicit sparse/deferred reward while screen-state
+confidence and source cadence remain valid. It retains the last measured
+distance, emits no invented measurement, and awards accumulated signed progress
+once the distance returns. Default `ProgressReward` remains strict with zero
+grace. Unknown state or a longer occlusion aborts collection. See the
+[reward definition and credit-assignment limits](live-training.md#model-inputs-and-learning).
+
+`live_training.py` records chronological transitions from one frozen sampled
+policy: images, actions, old log probabilities, rewards, current/next values,
+terminal flags, and source/action provenance. True terminals bootstrap zero;
+cutoffs use the final observation before reset. Any invalid transition discards
+the pending rollout. The collector releases controls and confirms paused or
+terminal gameplay before returning data to PPO. Each committed update can
+publish a checkpoint and a network-dashboard snapshot while the game is halted.
+
+## Local check, live validation, and training
+
+```bash
+.venv/bin/python -m dawn_rl.live_cli check --config configs/hcr-live.json
+```
+
+This checks local prerequisites and never opens a device endpoint. For the
+commands that drive a race, use the supported owning integration and follow
+[the live training guide](live-training.md). `validate` collects a bounded live
+rollout without optimizer updates. `train` repeats that gate before learning.
+Both fail on incomplete calibration or failed timing instead of using a mock.
+Run directories preserve measured validation, status/events, and resumable
+learner checkpoints. The saved untrained inference checkpoint is an input and
+is not overwritten.
+
+The initial live gate measures observed source frequency, scheduled action
+frequency, source age at scheduling, and action-interval p95 across at least 100
+valid transitions. Its acceptance bands are 27–33 observations/s and 18–22
+actions/s around the 30/20 targets, with p95 bounds below 100 ms for source age at
+scheduling and 60 ms for action intervals. Source-to-effective-input latency
+requires separate game/guest evidence and is not inferred from an RPC receipt.
+
+## Offline diagnostic retained for regression
 
 ```bash
 .venv/bin/python -m dawn_rl.realtime_check \
@@ -99,66 +155,20 @@ when the game actually applied the input.
   --frame artifacts/hcr1/gas-1000.png
 ```
 
-Use a new output directory. Omit `--frame` to use synthetic pixels, which allows
-the check to run on a fresh clone without local game screenshots. The optional
-dependency is installed with `pip install -e '.[test,rl]'`. `--device auto`
+Use a new output directory. Omit `--frame` for synthetic pixels. Install the
+optional model packages with `pip install -e '.[test,rl]'`. `--device auto`
 selects MPS when available; `all` checks CPU and MPS sequentially.
 
-The command creates:
+This command saves an explicitly untrained HUD checkpoint, `setup.json`, and
+`report.json`. It checks CPU reload predictions and finite nonzero gradients on
+disposable copies, but executes no optimizer steps and drives no game. Its source
+repeats one image and synthesizes replay timestamps. The measured rate validates
+memory preprocessing, scheduling, and inference only. It does not establish
+live device capture, motion perception, input delay, or driving quality.
+`offline_timing_check_passed` requires rates within 10% below target with no
+unexpected skips; `live_ready` remains false. Failure returns exit 2.
 
-- `untrained-hud-policy.pt`: randomly initialized network weights with a
-  distinct model type and observation schema. The loader rejects image-only
-  checkpoints.
-- `setup.json`: exact timing and HUD geometry. Keep this sidecar with the
-  checkpoint; crop coordinates are not encoded in the neural network.
-- `report.json`: timestamps, action probabilities, simulated input changes,
-  measured offline rates, gradient checks, and live-readiness exclusions.
-
-It checks identical CPU predictions after checkpoint reload and finite nonzero
-gradients through every branch on disposable model copies. **It executes zero
-optimizer steps and does not learn gameplay.** All controls go to an in-memory
-recording callback; no game is opened or driven.
-
-The source repeats one image and synthesizes capture timestamps. Thus measured
-rates validate memory preprocessing, scheduling, and inference only. They do
-not validate distinct game frames, game-motion perception, emulator capture
-latency, physical pedal timings, or gameplay quality. `offline_timing_check_passed`
-requires rates within 10% below target and no unexpected skips. The report
-always leaves `live_ready` false. A failed offline timing check returns exit 2.
-
-## Verified setup and remaining live work
-
-On 2026-11-20, CPU and MPS each passed a ten-second offline run using the saved
-HCR screenshot. The model remained untrained. Live verification was attempted,
-but the device tool first reported emulator exit code 1, and after its suggested
-manual diagnostic it could not find the emulator under its legacy name. Further
-device interaction was stopped. The diagnostic emulator process was stopped
-afterwards. The AVD has since been renamed `hcr1` to match the HCR1 package.
-On the later recovery attempt, rediscovering its running ID `emulator-5554`
-allowed the device tools to attach. HCR1 was restored from verified archived
-splits after an invalidated quick-boot snapshot, and its launch was verified.
-Device access is now restored; live 30 FPS capture and persistent 20 Hz input
-remain unverified.
-
-Before any unattended gameplay training:
-
-1. Implement/verify a continuous source with real capture timestamps through
-   the device integration. Do not relabel replay FPS as device FPS.
-2. Implement/verify persistent device input, clean switching, and independent
-   release on stale input, inference stalls, errors, and process loss.
-3. Measure sustained source FPS, tick jitter, image age, and capture-to-effective
-   input delay during gameplay, including hills and landings.
-4. Validate screen-state/terminal detection, rewards, HUD layout, and repeatable
-   resets. A `gameplay=True` flag is an interface contract, not a classifier.
-5. Connect the implemented PPO learner to a live sampling collector with a
-   defined timing protocol. Learning updates must not leave a real-time game
-   running unobserved with held controls.
-
-Gameplay training is authorized once these live gates pass. The optional
-`episode_review.py` adapter accepts measured episode summaries and up to four
-saved images through the existing Parsewave/Pi route. Its output is advisory
-text; it cannot change actions, rewards, hyperparameters, or weights. Halt the
-game and release pedals before updates or LLM review.
-
-This setup starts no gameplay training and exposes no CLI that silently
-substitutes the slow recorder for the required live backend.
+The optional `episode_review.py` Parsewave adapter remains separate from the
+live CLI. Its completed-episode feedback is advisory text; it does not alter
+controls, rewards, configuration, or weights. Gameplay must be halted before
+review. No local LLM is required by the acting or learning path.

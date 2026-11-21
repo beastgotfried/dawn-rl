@@ -26,24 +26,37 @@ Inference access does not train or update Astra's weights.
 - A trainable IMPALA-style CNN and small MLP actor–critic are implemented:
   four RGB frames in, three action logits and one value estimate out. The
   network is randomly initialized and has not learned to drive.
-- A separate HUD-aware variant adds synchronized fuel and RPM crop encoders.
-  The offline controller targets 30 FPS capture and 20 Hz per-tick argmax
-  decisions, with freshness checks and expiring held controls. Live Android
-  rates and persistent controls remain unverified; see
-  [the realtime setup](docs/hcr-realtime.md).
-- Project-side continuous RGB ingestion now handles source-clock conversion,
-  explicit row orientation, and latest-frame buffering. The current bound device
-  interface still needs a streaming/held-input extension; the exact proposed
-  transport and verification steps are in [the streaming design](docs/hcr-streaming-transport.md).
-- The HUD PPO learner and advisory between-episode Parsewave reviewer are
-  implemented and tested independently. A live rollout collector, verified
-  rewards/resets, and persistent device transport remain outstanding.
+- The HUD-aware variant adds synchronized fuel and RPM crop encoders. Its
+  production training path uses four scene frames, 30 Hz observations, and
+  20 Hz categorical action sampling with freshness checks.
+- A continuous RGB gRPC backend now drains one emulator stream into a coherent
+  shared-memory latest-frame slot. A separate bridge owns held pedals and
+  action leases; an independent guardian attempts release after bridge loss.
+- Calibrated race-state/distance extraction, signed-progress rewards, observed
+  start/pause/reset/bonus-dismiss flow, and the live PPO collector/supervisor are implemented
+  and connected. The collector freezes its policy during each rollout and
+  confirms stopped gameplay before updates, checkpoints, or dashboard export.
+- Tests exercise the transport and connected pipeline with a local fake gRPC
+  emulator. Real screenshot calibration is separate. **No sustained live
+  30 FPS / 20 Hz benchmark or actual HCR1 optimizer update is claimed.**
+- The currently bound device interface still lacks a session-owned realtime
+  operation to host this backend. The owning integration must supply the
+  streaming/control endpoint; implementation does not remove this dependency.
 
-Training has not started. The mock uses synthetic physics and zero image frames;
-its rewards cannot demonstrate real-game performance. The live recorder provides
-screenshots and measured timing, not a finished automatic reward/reset pipeline.
-See [the setup record](docs/hcr1-setup.md) for verified controls, local artifacts,
-and the remaining gates before unattended training.
+Start with the local configuration check, which opens no device connection:
+
+```bash
+.venv/bin/python -m pip install -e '.[test,rl,streaming]'
+.venv/bin/python -m dawn_rl.live_cli check --config configs/hcr-live.json
+```
+
+The [live training guide](docs/live-training.md) covers calibration, supported
+endpoint integration, validation, bounded training, monitoring, and resume.
+The [transport contract](docs/hcr-streaming-transport.md) describes source
+provenance, persistent input, and release limits. The earlier screenshot/action
+recorder remains a calibration utility and is not used for the training loop.
+The Gymnasium mock uses synthetic physics and zero image frames; its rewards
+cannot demonstrate actual HCR1 performance.
 
 ## IMPALA-CNN + MLP policy
 
@@ -91,9 +104,10 @@ The policy uses a 16/32/32-channel residual CNN, a 256-feature projection, a
 128-unit decision MLP, and policy/value heads. Frame history is RGB uint8 at
 160×72, stacked chronologically as 12 channels. The HUD-aware model now has a
 clipped PPO/GAE learner in `dawn_rl.ppo`, including policy-version checks and
-resumable optimizer checkpoints. Its live collector and training loop remain
-to be built. Training must sample actions from one frozen rollout policy;
-the current timed acting diagnostic uses argmax for evaluation only.
+resumable optimizer checkpoints. The connected `live_training.py` collector
+and supervisor sample actions from one frozen rollout policy and retain their
+log probabilities, rewards, bootstrap values, and action/source receipts.
+The separate timed acting diagnostic uses argmax for evaluation only.
 See [visual policy setup](docs/visual-policy.md) for the API, input timing rules,
 benchmark scope, and how gameplay performance will be evaluated.
 

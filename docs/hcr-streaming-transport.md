@@ -1,72 +1,61 @@
 # Continuous HCR1 capture and control
 
-The intended implementation uses **one persistent frame stream and one persistent
-control connection**, with independent 30 Hz observation and 20 Hz action clocks.
-There is no new screenshot process per frame or blocking tap per decision.
+`emulator_stream.py` now implements a concrete Android Emulator gRPC backend:
+one persistent raw RGB stream, persistent held touch, a process-isolated bridge,
+and an independent release guardian. `live_env.py` connects that transport to
+race perception, rewards, lifecycle control, and the PPO collector.
 
-**Status, 2026-11-21:** the project has the timed controller and stream-frame
-ingestion code. A live device connector and a persistent input implementation
-are still missing. The installed bound `agent-device` 0.21.36 interface cannot
-expose these operations. No live 30/20 benchmark or gameplay training has run.
+**Live integration is still a separate requirement.** The currently bound
+`agent-device` 0.21.36 runtime has no realtime operation through which to host
+this backend. No managed runtime has been modified, no session credentials are
+discovered, and no direct connection is silently opened by the local `check`
+command. The owning device integration must explicitly provide the endpoint and
+its authorization. Fake-service tests establish wire/implementation behavior;
+they do not establish actual HCR1 30 FPS capture or 20 Hz input.
 
-## Proposed data path
+See [live-training.md](live-training.md) for configuration, calibration,
+validation, bounded training, checkpointing, and monitoring commands.
+
+## Implemented data path
 
 ```text
-Android emulator: HCR1 renders frames
-             |
-session-owned continuous RGB stream with source timestamps
-             |
-complete-frame receiver: replace old pending frame with newest
-             |
-30 Hz observation worker
-  four chronological scene frames + fuel/RPM from the newest frame
-             |
-one prepared observation mailbox
-             |
-20 Hz policy worker: one decision every 50 ms
-             |
-session-owned control connection: retain / switch / release pedal
-             |
-HCR1 receives input; physics continues between decisions
+session-owned Android Emulator gRPC endpoint
+  streamScreenshot(ImageFormat RGB888)
+             ↓
+spawned bridge: drain complete messages continuously
+             ↓
+one coherent latest-frame shared-memory slot
+             ↓
+30 Hz RaceCapture worker: state + travelled distance + image history
+             ↓
+4 scene frames, newest-frame fuel and RPM crops
+             ↓
+20 Hz categorical policy sample, frozen during the rollout
+             ↓
+bridge held-pedal state with source-bound expiry
+             ↓
+sendTouch over persistent gRPC channel; scheduling acknowledgement
+             ↓
+observed next frame / reward → chronological PPO transition
 ```
 
-The game may produce frames more quickly than the observation worker needs.
-The receiver must drain continuously and discard superseded complete frames.
-It must not accumulate a FIFO of increasingly old images. Conversely, it must
-not duplicate a stale frame and call that 30 fresh FPS. The emulator stream is
-driven by new display content/sensor events; a static menu is not a useful
-gameplay-rate benchmark.
+The source may render faster than 30 FPS. Its reader drains continuously and
+replaces superseded complete frames; the 30 Hz observation worker never consumes
+an unbounded old-frame FIFO. Conversely, repeated consumption of one frame is
+not counted as new capture. Source sequence gaps are recorded rather than
+invented away. A static menu is not a sustained gameplay-rate test.
 
-Four frames at 30 Hz span about 100 ms from oldest to newest. Every 50 ms, the
-policy reads the latest available observation. The two clocks need not align.
-Fuel and RPM are cropped from the same image as the newest scene frame, so
-there is no second screenshot request for HUD inputs.
+The bridge writes a complete decoded image and its metadata under a bounded
+shared-memory lock. The consumer copies one coherent frame; it cannot combine
+scene pixels from one message with HUD pixels from another. This shared-memory
+slot is owned by our bridge/consumer and differs from the emulator's optional
+`MMAP` capture mode, which is not used.
 
-## Preferred emulator backend
-
-The locally shipped `emulator_controller.proto` documents:
-
-- `streamScreenshot(ImageFormat)`: a server stream of images, with source
-  `timestampUs` and monotonically increasing, potentially noncontiguous `seq`.
-- `RGB888`: complete uncompressed RGB frames; PNG encoding is unnecessary.
-- Requested image width and height, preserving display aspect ratio.
-- `streamInputEvent(stream InputEvent)`: a persistent client stream of input.
-- `sendTouch(TouchEvent)`: an alternative unary operation over a persistent
-  gRPC channel, with a scheduling response rather than a new CLI process.
-- Touch identifiers that remain active until a zero-pressure event releases
-  them. Repeated accelerator choices retain the same contact.
-
-For the first integration, request **1200 × 540 RGB** from the existing
-2400 × 1080 display. This is 1,944,000 bytes per frame, or **58.32 MB/s at
-30 frames/s**, excluding protocol overhead and copies. That is a calculated
-payload budget, not a measured throughput result. The upstream stream may
-produce more than 30 frames/s, so transport capacity must account for its
-actual source rate. The policy inputs remain 160 × 72 scene images and the
-existing fixed-size HUD inputs.
-
-This is image downsampling, not changing Android display geometry. Pedal
-coordinates remain in the original display coordinate space. An explicitly
-derived, then visually verified, 1200 × 540 crop calibration would be:
+The initial stream configuration requests 1200×540 RGB888 from the original
+2400×1080 display. That is 1,944,000 bytes per frame, or 58.32 MB/s at 30 FPS,
+excluding protocol overhead and copies. This is a calculated payload budget,
+not measured throughput. Touch coordinates remain in the original display
+space. Explicit candidate 1200×540 HUD geometry is:
 
 ```json
 {
@@ -77,129 +66,156 @@ derived, then visually verified, 1200 × 540 crop calibration would be:
 }
 ```
 
-These candidate ROIs have not been verified on a live stream; the active
-2400 × 1080 calibration has not been changed. Verify row orientation and
-landscape rotation against a bound-device screenshot before using any crop.
-The installed proto describes the raw buffer as bottom-up; the receiver makes
-row order explicit instead of guessing.
+Orientation, row order, display selection, and every crop require comparison
+against actual streamed output. `FrameDecoder` checks RGB888, complete byte
+length, fixed geometry/display, stable rotation, increasing sequence IDs, and
+increasing source timestamps. It performs the explicitly configured row flip;
+it does not guess from image contents. The checked-in bottom-up setting follows
+the installed protocol and still needs runtime verification.
 
-Do not start with shared-memory `MMAP`: the protocol itself warns about tearing.
-Complete message-owned RGB bytes give us a coherent source image for scene and
-HUD. Shared memory can be considered later with a verified coherent-buffer
-protocol. A faster copy of an inconsistent frame is not a useful observation.
+## Protocol and provenance
 
-## Timestamp and input semantics
+The backend uses the wire-compatible subset in `dawn_rl.emulator_proto`:
 
-`timestampUs` is the emulator's estimate of frame generation time, before image
-copying/transformation. Receipt time is separately recorded. For a local
-emulator, map the source Unix timestamp into the host monotonic clock with
-measured mapping uncertainty; reject incompatible clocks and clock steps.
-Do not replace a missing source timestamp with `time.monotonic()` at receipt.
-Remote devices need a separately established clock mapping.
+- `streamScreenshot(ImageFormat)` supplies raw image bytes, source `timestampUs`,
+  sequence `seq`, geometry, display, and rotation.
+- `sendTouch(TouchEvent)` runs over a persistent channel with bounded RPC
+  deadlines. No per-decision CLI process or bounded driving long-press is used.
+- Touch identifiers persist across repeated held states until released with
+  zero pressure. Accelerator and brake have different identifiers; menu taps
+  use a separate identifier and are confined to lifecycle operations.
 
-Input messages need an increasing command ID, source-frame sequence, episode
-generation, pedal state, and a deadline in an explicitly agreed clock domain.
-The receiving bridge must reject expired or out-of-order commands. State changes
-release the previous pedal before pressing the other, coast releases both, and
-repeated actions refresh a lease without releasing and repressing the pedal.
+`timestampUs` is the emulator's estimate of image-generation time before
+copy/transformation. `SameHostClockMapper` converts the local source's Unix
+clock to host monotonic time using bracketed measurements and an explicit
+uncertainty allowance. Receipt time is separate. Clock steps, reversed source
+timestamps, or unsupported source geometry fail the stream. The default 2 ms
+source uncertainty is a configured assumption requiring validation, not a
+measurement of emulator timestamp accuracy. Remote clocks are not supported by
+this same-host mapper.
 
-Two limitations of the emulator input API matter:
+Each action carries its source sequence and deadline. The bridge verifies the
+sequence against observed source provenance, rejects old/out-of-order or expired
+commands, and never trusts a caller-supplied arbitrary freshness timestamp.
+The source-bound lease expires at most 100 ms after the relevant capture.
+The environment additionally verifies that the previous held lease remains
+valid until replacement acknowledgement and that the outcome frame was captured
+after command scheduling. It aborts a rollout on an expired lease or missed
+control boundary rather than attributing a coast interval to the sampled pedal.
 
-1. `streamInputEvent` has no per-event acknowledgement. A successful write does
-   not prove that Android or the game applied the input. `sendTouch` acknowledges
-   scheduling, which also does not establish effective input time. Record these
-   as distinct events; measure guest input or a validated game response when
-   assessing input latency.
-2. Touch expiration is **120 seconds by default**, or `NEVER_EXPIRE`. It is not
-   an arbitrary short deadline field. It cannot implement the project's 100 ms
-   freshness bound by itself.
+The emulator's RPC acknowledgement establishes **input scheduling**, not the
+instant Android or HCR1 applies input. Logs therefore distinguish
+`scheduled_at` from `effective_input_at`; the latter remains unavailable without
+separate evidence. Source-to-scheduling latency must not be reported as measured
+capture-to-effective-input latency.
 
-The supported device bridge therefore needs an independent short-lease watchdog
-which releases controls if the policy stops refreshing them. A watchdog only in
-the Python policy process cannot protect against that process dying. A watchdog
-in a separate host bridge protects against policy loss, but bridge loss still
-needs a device-side release mechanism or independently verified supervisor.
-Neither scrcpy nor emulator streaming alone proves that failure behavior. Do
-not mark the live sink ready until controller loss and bridge loss are tested.
+## Release and failure behavior
 
-## The integration gap in this session
+The bridge has a dedicated command/lease loop independent of model inference.
+The frame reader can continue draining while the learner works, and stale held
+commands expire even when the learner stalls. Learner disappearance/pipe closure
+also requests unconditional release. A separate guardian process observes bridge
+heartbeats, owns its own bounded control RPC connection, and attempts release if
+the bridge dies or stalls. Loss of the guardian causes the bridge to fail closed.
+Input uncertainty after a lost acknowledgement also triggers unconditional
+release rather than assuming the failed command had no effect.
 
-T3's active device instructions require capture and input through the command
-returned by `device_open`. The installed command provides single screenshots,
-bounded gestures, and Android MP4 recording/export. It has no public frame
-subscription, held-touch lifecycle, or custom-command plugin hook. Provider
-plugins add device owners; they cannot decorate the existing bound Android
-session with an additional operation.
+Local fake-service tests cover continuous wire decoding, coherent latest-frame
+publication, held-state continuity, switching, coast/release, invalid provenance,
+lease expiry, and process-loss cleanup. The fake is an explicitly synthetic gRPC
+service; passing it is not a guarantee about game/guest behavior.
 
-The required upstream capability is a **session-owned realtime operation** in
-the bound device interface. This is a proposed interface, not an existing
-command to run. It must:
+The Android Emulator's own touch timeout is 120 seconds by default; it does not
+supply this project's arbitrary 100 ms expiry. Host watchdogs and bounded RPCs
+reduce failure exposure while the device remains reachable, but cannot prove
+release within 100 ms if the entire host, connection, or emulator fails. A
+verified device-side expiry or independent device supervisor would be required
+for that stronger guarantee. The implementation does not claim it.
 
-1. Own continuous frame and control connections for the already-bound device.
-2. Expose complete RGB frames, source timestamps, sequence IDs, geometry, and
-   explicit orientation, with bounded buffering on both sides.
-3. Accept persistent pedal states and short leases, publish command acceptance
-   separately from effective-input evidence, and implement release on failure.
-4. Preserve the device panel's session ownership and cancellation lifecycle.
+## Race semantics and PPO integration
 
-Adding Python `grpcio` or installing scrcpy does not add this missing capability
-to the bound command. This project does not modify the managed runtime, read
-its credentials, or use a direct device connection to bypass that boundary.
+`race_vision.py` reads labelled travelled-distance glyphs and calibrated screen
+patches directly from streamed pixels. Source state is no longer a caller's
+unverified `gameplay=True` constant. Unknown screens and unreadable distances
+remain explicit. A complete calibration requires all digit labels and required
+screen-state evidence, including promotion and bonus popups; terminal
+continuation and bonus-dismiss coordinates must be supplied separately.
 
-scrcpy is a possible backend for a future supported integration, especially for
-a physical Android device: its documented architecture separates video and
-control sockets. Its encoding/decoding, timestamp semantics, version-specific
-protocol, and release behavior would need their own validation. The emulator's
-raw stream is the preferred first candidate on this local machine.
+`live_env.py` runs the start/promotion/pause/restart/bonus-dismiss flow against
+observed screen states. It waits for a real race at near-zero distance and four fresh history
+frames. Its 30 Hz worker crops scene, fuel, and RPM from synchronized frames;
+its 20 Hz step protocol ties held input and measured reward to those frames.
+Known terminal overlays may hide the distance; in that case only the configured
+terminal penalty is applied and no unobserved progress is added. The live reward
+configuration also supports up to four seconds of explicitly deferred progress
+while a known gameplay overlay hides distance. Screen confidence and continuous
+source cadence must remain valid; the next trusted distance awards accumulated
+progress once. This sparse-reward policy is documented in the training guide
+and does not reinterpret missing pixels as a zero-distance measurement.
 
-## Implemented project-side pieces
+`live_training.py` collects sampled actions, old log probabilities, values,
+next-state bootstrap values, rewards, termination/truncation flags, and
+source/action metadata from one frozen policy version. A rejected transition
+invalidates the pending rollout. Before PPO updates, checkpoint I/O, or full
+network telemetry, `halt()` must confirm both pedal release and stopped
+(paused/terminal/menu) gameplay. An unconfirmed pause prevents optimization.
+The following rollout starts through a new verified reset.
 
-- `realtime.py`: independent clocks, four-frame history, per-tick inference,
-  freshness checks, bounded observation storage, and host-side release attempts.
-- `stream_frames.py`: complete RGB frame ingestion, explicit row order,
-  conservative same-host clock conversion, sequence checks, and a latest-only
-  `FrameSource`. It accepts frames from a future integration; it opens no device
-  connection and does not implement touch input.
-- `ppo.py`: clipped PPO/GAE learner and resumable optimizer checkpoints. This
-  consumes correctly collected rollouts; it does not collect game data.
-- `episode_review.py`: advisory Parsewave review of completed episodes. The
-  caller must halt gameplay/release controls before requesting a review.
+## Supported integration boundary
 
-No gameplay-state classifier or verified live reward/reset implementation is
-provided by these pieces. In particular, the caller's `gameplay=True` flag is
-not evidence that a frame shows gameplay. Every reset or intervening invalid
-screen must advance/invalidate the observation generation even if the receiver
-discards that screen before the 30 Hz consumer reads it.
+The installed T3 device instructions require capture and input through the
+command returned by `device_open`. That command currently exposes single
+screenshots, bounded gestures, and Android recording/export, but no public
+continuous frame subscription or held-touch lifecycle. Provider plugins add
+device owners; they do not decorate an already-bound Android session with this
+missing operation.
 
-## Acceptance run before PPO collection
+The required owning integration must:
 
-First run a bounded live diagnostic with a verified gameplay state and controls.
-Then run sustained measurement across flat driving, hills, landings, and reset:
+1. Host the backend for the already-bound device and supply its explicit
+   loopback endpoint and any TLS/authorization material.
+2. Own its child-process lifecycle, cancellation, and device-panel session.
+3. Expose the continuous source and source-bound held-input operations without
+   replacing them with screenshot polling or bounded driving gestures.
+4. Retain the difference between scheduling acknowledgement and effective-input
+   evidence, and validate release behavior on the actual device.
 
-- Report distinct fresh source FPS, delivered observation rate, action rate,
-  and source-sequence gaps. Never count repeated pixels with invented timestamps.
-- Report p50/p95/p99 frame age, inference time, tick intervals, scheduling delay,
-  and separately measured effective-input delay. Mean FPS alone is insufficient.
-- Target 30 observations/s and 20 decisions/s. Require newest-frame age <=50 ms
-  before inference, source-frame age <100 ms at dispatch, and log missed slots.
-  These are engineering targets, not hard real-time guarantees on macOS.
-- Verify hold continuity, gas-to-brake switching, coast, expiry, cancellation,
-  inference stalls, disconnected controls, policy death, and bridge death.
-- Recheck orientation, same-frame HUD crops, gameplay/terminal recognition,
-  distance-based rewards, and restart to the same stage/car state.
-- Stop gameplay and release pedals during PPO updates and LLM reviews. Sample
-  actions during training from a frozen rollout policy; use argmax for evaluation.
+The Python backend is implemented and testable now. A session-owned runtime
+extension is **not** present merely because this repository contains it. Neither
+`pip install grpcio` nor launching the CLI can create that integration. The
+`check` subcommand is offline; `validate` and `train` are intended only where
+that integration has explicitly supplied the endpoint.
 
-Only evidence from this live diagnostic can establish that the 30/20 path works.
-The offline tests establish protocol handling and learner correctness only.
+## Live acceptance evidence still required
 
-## Primary references inspected
+Before claiming the complete path works on HCR1, measure it during actual racing
+and repeat resets under the fixed vehicle/stage/game-version configuration:
+
+- Distinct source frame rate, prepared observation rate, and scheduled action
+  rate, including gaps and stalls. Target 30 observations/s and 20 decisions/s.
+- Source/frame age and action-interval distributions, inference time, and
+  source-to-scheduling latency. Keep effective-input timing separate.
+- Hold continuity, gas-to-brake transitions, coast, stale data, cancellation,
+  policy-process loss, bridge loss, guardian loss, and connection failure.
+- Source orientation, same-frame HUD crops, labelled travelled-distance accuracy,
+  terminal classification, and repeated return to a new race near 0 m.
+- Confirmed pause/release before optimization and observable checkpoint/dashboard
+  publication after committed updates.
+
+The CLI's initial gate requires at least 100 valid race transitions, observed
+processed observation rate 27–33 Hz, scheduled actions 18–22 Hz, source age at
+scheduling p95 below 100 ms, and action-interval p95 below 60 ms. Individual
+freshness checks still apply. These aggregate tolerances are not a substitute
+for the remaining qualitative/failure verification or a hard real-time guarantee.
+
+## References
 
 - Installed Android Emulator protocol:
   `/opt/homebrew/share/android-commandlinetools/emulator/lib/emulator_controller.proto`.
-  Relevant definitions: `streamScreenshot`, `Image`, `Touch`, `streamInputEvent`.
+  Relevant messages/methods: `ImageFormat`, `Image`, `Touch`, `TouchEvent`,
+  `streamScreenshot`, and `sendTouch`.
 - Installed `agent-device` 0.21.36 public contracts:
   `dist/src/client-port.d.ts`, `provider-device-runtime.d.ts`,
-  `gesture-plan-types.d.ts`, and `contract.d.ts`; Android recording implementation
-  `platform-runtime-screen-recording-android-host.js`.
-- [scrcpy architecture and protocol](https://github.com/Genymobile/scrcpy/blob/master/doc/develop.md).
+  `gesture-plan-types.d.ts`, and `contract.d.ts`.
+- Vendored protocol-subset provenance:
+  [`src/dawn_rl/emulator_proto/NOTICE.md`](../src/dawn_rl/emulator_proto/NOTICE.md).

@@ -1,16 +1,17 @@
-"""Continuous RGB / held-touch backend for a supported emulator integration.
+"""Continuous RGB / held-touch backend for an explicit native emulator session.
 
 This module never discovers sessions, endpoints, credentials, or devices. An
 integration must explicitly supply a loopback gRPC endpoint and authorization.
-The installed T3 bound-device command currently cannot host this operation;
-having this backend does not grant permission to bypass that command.
+This supplies continuous-stream and held-control capabilities absent from the
+bound device command. Lifecycle UI operations can use BoundDeviceMenus while
+the high-frequency loop remains entirely on this native connection.
 
 One spawned bridge drains streamScreenshot continuously into a single coherent
 shared-memory slot. A separate command loop in that process owns pedal state and
 expires leases independently of the learner. A second process watches bridge
 heartbeats and independently attempts release on bridge loss. Both use bounded
 RPC deadlines. Scheduling acknowledgements are NOT proof of effective input;
-neither host supervision nor the emulator's 120-second touch expiry proves a
+neither host supervision nor the emulator's touch-expiry bookkeeping proves a
 100-ms device-side release guarantee during device/host failure.
 """
 from __future__ import annotations
@@ -45,6 +46,8 @@ class EmulatorStreamConfig:
     brake_reverse: tuple[int, int] = (388, 880)
     display: int = 0
     expected_rotation: int | None = None
+    rotate_quarter_turns: int = 0
+    touch_rotation_quarter_turns: int = 0
     max_action_age_seconds: float = 0.1
     rpc_timeout_seconds: float = 0.02
     command_timeout_seconds: float = 1.0
@@ -59,6 +62,9 @@ class EmulatorStreamConfig:
             raise ValueError("endpoint must explicitly name a loopback host and TCP port")
         if self.row_order not in {"top_down", "bottom_up"}:
             raise ValueError("row_order must explicitly be top_down or bottom_up")
+        for name in ("rotate_quarter_turns", "touch_rotation_quarter_turns"):
+            if type(getattr(self, name)) is not int or not 0 <= getattr(self, name) <= 3:
+                raise ValueError(f"{name} must be an integer in [0, 3]")
         for name in ("width", "height", "display_width", "display_height"):
             value = getattr(self, name)
             if type(value) is not int or value <= 0:
@@ -113,6 +119,18 @@ class RawFrame:
     sequence_id: int
 
 
+def native_touch_point(config: EmulatorStreamConfig, x: int, y: int) -> tuple[int, int]:
+    """Invert the explicitly calibrated natural-display-to-game rotation."""
+    turns = config.touch_rotation_quarter_turns
+    if turns == 1:
+        return config.display_height - 1 - y, x
+    if turns == 2:
+        return config.display_width - 1 - x, config.display_height - 1 - y
+    if turns == 3:
+        return y, config.display_width - 1 - x
+    return x, y
+
+
 class FrameDecoder:
     """Validate real source metadata; convert bottom-up raw rows explicitly."""
 
@@ -128,8 +146,10 @@ class FrameDecoder:
     def decode(self, message: Any, *, receipt: ClockSample | None = None) -> RawFrame:
         from .emulator_proto import RGB888
         cfg = self.config
-        if (message.format.format != RGB888 or message.format.width != cfg.width
-                or message.format.height != cfg.height or message.format.display != cfg.display):
+        source_width, source_height = ((cfg.height, cfg.width) if cfg.rotate_quarter_turns % 2
+                                       else (cfg.width, cfg.height))
+        if (message.format.format != RGB888 or message.format.width != source_width
+                or message.format.height != source_height or message.format.display != cfg.display):
             raise ValueError("stream image format or geometry changed")
         if len(message.image) != cfg.width * cfg.height * 3:
             raise ValueError("RGB888 frame has an invalid complete-payload length")
@@ -141,9 +161,11 @@ class FrameDecoder:
             raise ValueError("source sequence and timestamp must increase")
         sample = receipt or ClockSample.now()
         captured = self.mapper.map_timestamp(timestamp, receipt=sample)
-        pixels = np.frombuffer(message.image, dtype=np.uint8).reshape(cfg.height, cfg.width, 3)
+        pixels = np.frombuffer(message.image, dtype=np.uint8).reshape(source_height, source_width, 3)
         if cfg.row_order == "bottom_up":
             pixels = pixels[::-1]
+        if cfg.rotate_quarter_turns:
+            pixels = np.rot90(pixels, cfg.rotate_quarter_turns)
         pixels = pixels.copy(order="C")
         pixels.flags.writeable = False
         self._last = seq, timestamp
@@ -184,7 +206,8 @@ class _GrpcClient:
     def frames(self):
         from .emulator_proto import ImageFormat, RGB888
         cfg = self.config
-        self.call = self._stream(ImageFormat(format=RGB888, width=cfg.width, height=cfg.height,
+        width, height = ((cfg.height, cfg.width) if cfg.rotate_quarter_turns % 2 else (cfg.width, cfg.height))
+        self.call = self._stream(ImageFormat(format=RGB888, width=width, height=height,
                                              display=cfg.display), metadata=self.metadata)
         yield from self.call
 
@@ -192,6 +215,7 @@ class _GrpcClient:
         from .emulator_proto import TouchEvent
         event = TouchEvent(display=self.config.display)
         for identifier, x, y, pressure in contacts:
+            x, y = native_touch_point(self.config, x, y)
             # Leave expiration at the emulator default, never NEVER_EXPIRE.
             event.touches.add(identifier=identifier, x=x, y=y, pressure=pressure)
         self._touch(event, timeout=self.config.rpc_timeout_seconds, metadata=self.metadata)

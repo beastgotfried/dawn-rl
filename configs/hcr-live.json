@@ -2,7 +2,10 @@
   "schema_version": 1,
   "transport": {
     "endpoint": "127.0.0.1:8554",
-    "row_order": "bottom_up",
+    "row_order": "top_down",
+    "rotate_quarter_turns": 0,
+    "touch_rotation_quarter_turns": 1,
+    "expected_rotation": 1,
     "source_uncertainty_seconds": 0.002,
     "width": 1200,
     "height": 540,

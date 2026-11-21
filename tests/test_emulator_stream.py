@@ -13,7 +13,7 @@ from google.protobuf.empty_pb2 import Empty
 
 from dawn_rl.emulator_proto import Image, ImageFormat, RGB888, SERVICE, TouchEvent
 from dawn_rl.emulator_stream import (
-    EmulatorStreamConfig, EmulatorStreamTransport, FrameDecoder, HeldPedals,
+    EmulatorStreamConfig, EmulatorStreamTransport, FrameDecoder, HeldPedals, native_touch_point,
 )
 from dawn_rl.hcr import HCRAction
 from dawn_rl.stream_frames import ClockSample
@@ -58,6 +58,33 @@ def test_decoder_uses_source_clock_and_explicit_row_order():
     np.testing.assert_array_equal(raw.pixels[0].reshape(-1), np.arange(12, 24))
     assert not raw.pixels.flags.writeable
     assert raw.pixels.flags.c_contiguous
+
+
+@pytest.mark.parametrize("turns", [0, 1, 2, 3])
+def test_explicit_native_frame_rotation_and_inverse_touch_mapping(turns):
+    cfg = replace(config(), row_order="top_down", rotate_quarter_turns=turns,
+                  touch_rotation_quarter_turns=turns, display_width=4, display_height=2,
+                  accelerate=(3, 1), brake_reverse=(0, 1))
+    width, height = (2, 4) if turns % 2 else (4, 2)
+    raw_pixels = np.arange(24, dtype=np.uint8).reshape(height, width, 3)
+    msg = wire_frame(data=raw_pixels.tobytes())
+    msg.format.width, msg.format.height = width, height
+    result = FrameDecoder(cfg, anchor=ClockSample(1000, 10, 10.001)).decode(
+        msg, receipt=ClockSample(1001.01, 11.01, 11.011))
+    expected = np.rot90(raw_pixels, turns)
+    np.testing.assert_array_equal(result.pixels, expected)
+    assert result.pixels.shape == (2, 4, 3)
+    for y in range(2):
+        for x in range(4):
+            natural_x, natural_y = native_touch_point(cfg, x, y)
+            np.testing.assert_array_equal(raw_pixels[natural_y, natural_x], expected[y, x])
+
+
+@pytest.mark.parametrize("bad", [-1, 4, True, 1.5])
+def test_invalid_native_rotation_is_rejected(bad):
+    for field in ("rotate_quarter_turns", "touch_rotation_quarter_turns"):
+        with pytest.raises(ValueError, match=field):
+            replace(config(), **{field: bad})
 
 
 @pytest.mark.parametrize("change", ["duplicate", "backward_timestamp", "future_clock", "wrong_geometry", "missing_pixels", "wrong_format", "rotation"])

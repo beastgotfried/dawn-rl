@@ -1,0 +1,543 @@
+"""Synthetic transport tests; no device is contacted or gameplay claimed."""
+from types import SimpleNamespace
+from collections import deque
+from dataclasses import replace
+import threading
+import time
+
+import numpy as np
+import pytest
+
+from dawn_rl.hcr import HCRAction
+from dawn_rl.hud_observations import HudCalibration
+from dawn_rl.live_env import (LiveRaceEnv, RaceCapture, RaceSnapshot, RaceControls,
+                              LiveEnvConfig, LiveEnvironmentError, TerminalBeforeDispatch)
+from dawn_rl.realtime import TimingConfig
+
+
+CALIBRATION = HudCalibration(screen_width=32, screen_height=16,
+                             fuel_roi=(0, 0, 10, 4), rpm_roi=(16, 8, 32, 16))
+
+
+class Transport:
+    def __init__(self, state="menu"):
+        self.state, self.sequence, self.distance = state, 0, 0
+        self.action = HCRAction.COAST
+        self.events = []
+        self.reject = False
+        self.stale = False
+        self.failed = False
+        self.closed = False
+        self.freeze_sequence = False
+        self.crash = False
+
+    def read_latest(self, timeout_seconds):
+        if self.failed:
+            raise ConnectionError("test stream failure")
+        if self.closed:
+            return None
+        if not self.freeze_sequence:
+            self.sequence += 1
+        if self.action == HCRAction.ACCELERATE and self.state == "gameplay":
+            self.distance += 1
+        if self.crash and self.action != HCRAction.COAST:
+            self.state = "terminal"
+        pixels = np.zeros((16, 32, 3), np.uint8)
+        pixels[..., 0] = {"menu": 1, "gameplay": 2, "paused": 3, "terminal": 4, "unknown": 5}[self.state]
+        pixels[..., 1] = self.distance
+        now = time.monotonic()
+        return SimpleNamespace(pixels=pixels, captured_at=now - (0.5 if self.stale else 0.001),
+                               received_at=now, sequence_id=self.sequence)
+
+    def apply(self, action, *, expires_at, source_sequence_id):
+        self.events.append(("apply", action, source_sequence_id))
+        self.action = action
+        return {"accepted": not self.reject, "applied_action": int(action), "accepted_at": time.monotonic()}
+
+    def release(self):
+        self.events.append(("release",))
+        self.action = HCRAction.COAST
+
+    def tap(self, x, y):
+        self.events.append(("tap", x, y))
+        if (x, y) == (1798, 730) and self.state == "menu":
+            self.state, self.distance = "gameplay", 0
+        elif (x, y) == (2234, 80) and self.state == "gameplay":
+            self.state = "paused"
+        elif (x, y) == (1260, 470) and self.state == "paused":
+            self.state, self.distance = "gameplay", 0
+
+    def close(self):
+        self.closed = True
+        self.release()
+
+
+class Vision:
+    def analyze(self, pixels):
+        state = {1: "menu", 2: "gameplay", 3: "paused", 4: "terminal", 5: "unknown"}[int(pixels[0, 0, 0])]
+        return SimpleNamespace(state=state, distance_m=float(pixels[0, 0, 1]) if state == "gameplay" else None,
+                               confidence=1.0, terminal_reason="crash" if state == "terminal" else None)
+
+
+class Reward:
+    def reset(self, reading, timestamp):
+        self.previous = reading.distance_m
+
+    def advance(self, reading, timestamp):
+        if reading.state == "terminal":
+            return -1.0
+        delta = reading.distance_m - self.previous
+        self.previous = reading.distance_m
+        return delta
+
+
+def test_reset_declines_revive_then_dismisses_bonus_before_new_race():
+    class LifecycleTransport(Transport):
+        def read_latest(self, timeout_seconds):
+            original = self.state
+            self.state = {"revive": "terminal", "bonus": "menu"}.get(original, original)
+            frame = super().read_latest(timeout_seconds)
+            self.state = original
+            frame.pixels[..., 2] = {"revive": 10, "bonus": 20}.get(original, 0)
+            return frame
+
+        def tap(self, x, y):
+            if self.state == "revive" and (x, y) == (1670, 140):
+                self.events.append(("tap", x, y))
+                self.state = "terminal"
+            elif self.state == "terminal" and (x, y) == (1640, 690):
+                self.events.append(("tap", x, y))
+                self.state = "bonus"
+            elif self.state == "bonus" and (x, y) == (1578, 160):
+                self.events.append(("tap", x, y))
+                self.state = "menu"
+            else:
+                super().tap(x, y)
+
+    class LifecycleVision(Vision):
+        def analyze(self, pixels):
+            result = super().analyze(pixels)
+            if pixels[0, 0, 2] == 10:
+                result.terminal_reason = "revive_prompt"
+            elif pixels[0, 0, 2] == 20:
+                result.state = "bonus"
+                result.distance_m = None
+            return result
+
+    transport = LifecycleTransport("revive")
+    env = LiveRaceEnv(transport, LifecycleVision(), Reward(), CALIBRATION,
+                      controls=RaceControls(terminal_restart=(1640, 690), bonus_dismiss=(1578, 160),
+                                            revive_dismiss=(1670, 140)))
+    try:
+        _, info = env.reset()
+        assert info["distance_m"] == 0 and info["history_valid_frames"] == 4
+        assert [event for event in transport.events if event[0] == "tap"] == [
+            ("tap", 1670, 140), ("tap", 1640, 690), ("tap", 1578, 160), ("tap", 1798, 730)]
+    finally:
+        env.close()
+
+
+@pytest.fixture
+def live():
+    transport = Transport()
+    env = LiveRaceEnv(transport, Vision(), Reward(), CALIBRATION)
+    try:
+        yield env, transport
+    finally:
+        env.close()
+
+
+def test_reset_enters_race_from_menu_and_waits_for_four_real_frames(live):
+    env, transport = live
+    obs, info = env.reset()
+    assert info["game_state"] == "gameplay"
+    assert info["history_valid_frames"] == 4
+    assert info["distance_m"] == 0
+    assert obs["screen"].shape == (12, 72, 160)
+    assert transport.events.count(("tap", 1798, 730)) == 1
+    assert not any(event[0] == "apply" for event in transport.events)
+
+
+def test_continuous_capture_and_held_action_transition(live):
+    env, transport = live
+    _, first = env.reset()
+    for _ in range(3):
+        obs, reward, terminated, truncated, info = env.step(HCRAction.ACCELERATE)
+        assert reward > 0 and not terminated and not truncated
+        assert info["action_accepted"]
+        assert info["executed_action"] == int(HCRAction.ACCELERATE)
+        assert info["source_sequence_id"] > info["action_source_sequence_id"]
+        assert info["effective_input_at"] is None
+        assert obs["screen"].dtype == np.uint8
+    assert len([event for event in transport.events if event[0] == "apply"]) == 3
+    assert len([event for event in transport.events if event[0] == "tap"]) == 1
+    env.halt()
+    assert transport.state == "paused" and transport.action == HCRAction.COAST
+    # Metrics start at the episode boundary, excluding menu/history warmup.
+    assert env.metrics()["observations_processed"] >= 3
+
+
+def test_rejected_sampled_action_aborts_and_releases(live):
+    env, transport = live
+    env.reset()
+    transport.reject = True
+    with pytest.raises(LiveEnvironmentError, match="acknowledged"):
+        env.step(HCRAction.ACCELERATE)
+    assert transport.action == HCRAction.COAST
+
+
+def test_policy_delay_does_not_turn_into_catchup_burst(live):
+    env, transport = live
+    env.reset()
+    time.sleep(0.06)
+    with pytest.raises(LiveEnvironmentError, match="slot"):
+        env.step(HCRAction.ACCELERATE)
+    assert not any(event[0] == "apply" for event in transport.events)
+
+
+def test_terminal_is_reported_with_zero_progress_reward_and_no_bootstrap_image(live):
+    env, transport = live
+    before, _ = env.reset()
+    transport.crash = True
+    obs, reward, terminal, truncated, info = env.step(HCRAction.ACCELERATE)
+    assert terminal and not truncated and reward == -1
+    assert info["terminal_reason"] == "crash"
+    assert np.array_equal(obs["screen"], before["screen"])
+    env.halt()
+    assert transport.action == HCRAction.COAST
+
+
+def test_reset_restarts_paused_race(live):
+    env, transport = live
+    env.reset()
+    env.step(HCRAction.ACCELERATE)
+    env.halt()
+    _, info = env.reset()
+    assert info["episode_id"] == 2
+    assert info["distance_m"] == 0
+    assert ("tap", 1260, 470) in transport.events
+
+
+def test_reset_restarts_existing_gameplay_even_at_zero_metres():
+    transport = Transport("gameplay")
+    env = LiveRaceEnv(transport, Vision(), Reward(), CALIBRATION)
+    try:
+        _, info = env.reset()
+        assert info["distance_m"] == 0
+        taps = [event for event in transport.events if event[0] == "tap"]
+        assert taps == [("tap", 2234, 80), ("tap", 1260, 470)]
+        assert info["history_valid_frames"] == 4
+    finally:
+        env.close()
+
+
+@pytest.fixture
+def clocked_env(monkeypatch):
+    """Step-clock seam without threads, sleeps or actual device interaction."""
+    import dawn_rl.live_env as module
+    now = [100.0]
+
+    def sleep(delay):
+        now[0] += delay
+
+    monkeypatch.setattr(module, "time", SimpleNamespace(monotonic=lambda: now[0], sleep=sleep))
+    images = {"screen": np.zeros((12, 72, 160), np.uint8),
+              "fuel": np.zeros((3, 16, 96), np.uint8), "rpm": np.zeros((3, 48, 64), np.uint8)}
+
+    def snapshot(seq, captured):
+        reading = SimpleNamespace(state="gameplay", distance_m=float(seq), terminal_reason=None,
+                                  confidence=1.0, state_confidence=1.0)
+        return RaceSnapshot(images, reading, captured, captured + 0.001, seq, 1, 4, captured + 0.002)
+
+    class Capture:
+        def __init__(self):
+            self.sample = snapshot(1, 99.98)
+
+        def latest(self, *, after_sequence=-1, timeout=0.25):
+            if after_sequence >= 0:
+                self.sample = snapshot(after_sequence + 1, now[0] - 0.005)
+            return self.sample
+
+    class Pedals:
+        def __init__(self):
+            self.applied = []
+            self.releases = 0
+            self.expirations = 0
+            self.bad_action = None
+            self.ack_delay = 0.001
+
+        def apply(self, action, **kwargs):
+            self.applied.append((action, kwargs))
+            now[0] += self.ack_delay
+            return {"accepted": True, "applied_action": int(action) if self.bad_action is None else self.bad_action,
+                    "accepted_at": now[0], "lease_expirations": self.expirations}
+
+        def release(self):
+            self.releases += 1
+
+    env = LiveRaceEnv.__new__(LiveRaceEnv)
+    env.transport, env.capture = Pedals(), Capture()
+    env.reward, env.controls, env.config, env.timing = Reward(), RaceControls(), LiveEnvConfig(), TimingConfig()
+    env._decision = env.capture.sample
+    env.reward.reset(env._decision.reading, env._decision.captured_at)
+    env._episode, env._episode_started, env._next_tick = 1, 100.0, 100.05
+    env._halted = env._closed = False
+    env._held_action, env._held_until, env._lease_expirations = HCRAction.COAST, 0.0, None
+    env._actions = deque()
+    return env, now, snapshot
+
+
+def test_boolean_action_receipt_cannot_impersonate_accelerator(clocked_env):
+    env, _, _ = clocked_env
+    env.transport.bad_action = True
+    with pytest.raises(LiveEnvironmentError, match="acknowledged"):
+        env.step(HCRAction.ACCELERATE)
+    assert env.transport.releases == 1
+
+
+def test_held_lease_must_cover_current_control_boundary(clocked_env):
+    env, _, snapshot = clocked_env
+    env._decision = env.capture.sample = snapshot(1, 99.94)
+    with pytest.raises(LiveEnvironmentError, match="cannot cover"):
+        env.step(HCRAction.ACCELERATE)
+    assert not env.transport.applied
+    assert env.transport.releases == 1
+
+
+def test_coast_does_not_require_a_physical_contact_lease(clocked_env):
+    env, _, snapshot = clocked_env
+    env._decision = env.capture.sample = snapshot(1, 99.94)
+    _, _, _, _, info = env.step(HCRAction.COAST)
+    assert info["action_accepted"]
+    assert env._held_action == HCRAction.COAST
+
+
+def test_expiry_between_decisions_aborts_even_before_next_action_slot(clocked_env):
+    env, now, _ = clocked_env
+    env.step(HCRAction.ACCELERATE)
+    now[0] = 100.09  # Previous lease ended100.08; next tick is100.10.
+    with pytest.raises(LiveEnvironmentError, match="expired between"):
+        env.step(HCRAction.ACCELERATE)
+    assert len(env.transport.applied) == 1
+    assert env.transport.releases == 1
+
+
+def test_expiry_during_replacement_acknowledgement_aborts(clocked_env):
+    env, _, _ = clocked_env
+    env.step(HCRAction.ACCELERATE)
+    env.transport.ack_delay = 0.04
+    with pytest.raises(LiveEnvironmentError, match="replacement acknowledgement"):
+        env.step(HCRAction.BRAKE_REVERSE)
+    assert env.transport.releases == 1
+
+
+def test_bridge_expiry_counter_invalidates_the_pending_rollout(clocked_env):
+    env, _, _ = clocked_env
+    env.step(HCRAction.ACCELERATE)
+    env.transport.expirations = 1
+    with pytest.raises(LiveEnvironmentError, match="bridge reports"):
+        env.step(HCRAction.ACCELERATE)
+    assert env.transport.releases == 1
+
+
+def test_healthy_hold_renewal_keeps_receipts_and_lease_boundaries(clocked_env):
+    env, _, _ = clocked_env
+    env.step(HCRAction.ACCELERATE)
+    _, _, _, _, info = env.step(HCRAction.ACCELERATE)
+    assert info["lease_expirations"] == 0
+    assert info["action_lease_expires_at"] == pytest.approx(100.145)
+    assert env.transport.releases == 0
+
+
+def test_uncertain_distance_is_logged_as_candidate_not_measurement(clocked_env):
+    from dawn_rl.race_vision import ProgressReward
+
+    env, _, _ = clocked_env
+    env.reward = ProgressReward(missing_grace_seconds=1.0)
+    env.reward.reset(env._decision.reading, env._decision.captured_at)
+    original_latest = env.capture.latest
+
+    def uncertain(**kwargs):
+        sample = original_latest(**kwargs)
+        if kwargs.get("after_sequence", -1) >= 0:
+            sample.reading.confidence = 0.4
+            sample.reading.distance_m = 999.0
+        return sample
+
+    env.capture.latest = uncertain
+    _, reward, _, _, info = env.step(HCRAction.ACCELERATE)
+    assert reward == 0 and info["reward_deferred"]
+    assert info["reward_deferred_seconds"] > 0
+    assert info["distance_m"] is None and info["raw_distance_m"] == 999.0
+    assert info["distance_confidence"] == 0.4
+    assert env.reward.distance_m == 1.0
+
+
+def test_capture_metrics_exclude_menu_and_optimizer_pause_time():
+    capture = RaceCapture.__new__(RaceCapture)
+    capture._condition = threading.Condition()
+    capture._metrics = deque([
+        (1.0, 1.1, "menu"),
+        *[(10.0 + i / 30, 10.002 + i / 30, "gameplay") for i in range(31)],
+        (20.0, 20.2, "paused"),
+    ])
+    metrics = capture.metrics(started_at=10.0, ended_at=11.0)
+    assert metrics["observations_processed"] == 31
+    assert metrics["observed_source_hz"] == pytest.approx(30.0)
+    assert metrics["publication_age_p95_ms"] == pytest.approx(2.0)
+
+
+def test_hidden_invalid_screen_before_terminal_discards_action(clocked_env):
+    env, now, snapshot = clocked_env
+    previous_latest = env.capture.latest
+
+    def terminal_after_unknown(**kwargs):
+        if kwargs.get("after_sequence", -1) < 0:
+            return previous_latest(**kwargs)
+        sample = snapshot(3, now[0] - 0.005)
+        sample.reading.state = "terminal"
+        return replace(sample, invalidations=1)
+
+    env.capture.latest = terminal_after_unknown
+    with pytest.raises(LiveEnvironmentError, match="invalid screen or source gap"):
+        env.step(HCRAction.ACCELERATE)
+    assert env.transport.releases == 1
+
+
+def test_terminal_between_decisions_extends_previous_action_without_dispatch(clocked_env):
+    env, now, snapshot = clocked_env
+    env.step(HCRAction.ACCELERATE)
+    now[0] = 100.06
+    terminal = snapshot(3, 100.055)
+    terminal.reading.state, terminal.reading.terminal_reason = "terminal", "crash"
+    terminal.reading.distance_m = None
+    env.capture.sample = replace(terminal, generation=2)
+    with pytest.raises(TerminalBeforeDispatch) as caught:
+        env.step(HCRAction.BRAKE_REVERSE)
+    assert caught.value.reward == -1.0
+    assert caught.value.info["game_state"] == "terminal"
+    assert "action_accepted" not in caught.value.info
+    assert len(env.transport.applied) == 1
+    assert env.transport.releases == 1 and env._decision is None
+
+
+@pytest.mark.parametrize("cause", ["invalidation", "expired_lease", "no_previous_action"])
+def test_untrusted_terminal_before_dispatch_discards_episode(clocked_env, cause):
+    env, now, snapshot = clocked_env
+    env.step(HCRAction.ACCELERATE)
+    now[0] = 100.09 if cause == "expired_lease" else 100.06
+    terminal = snapshot(3, now[0] - 0.005)
+    terminal.reading.state = "terminal"
+    env.capture.sample = replace(terminal, generation=2, invalidations=int(cause == "invalidation"))
+    if cause == "no_previous_action":
+        env._actions.clear()
+    with pytest.raises(LiveEnvironmentError):
+        env.step(HCRAction.BRAKE_REVERSE)
+    assert len(env.transport.applied) == 1 and env.transport.releases == 1
+
+
+def test_inflight_pre_action_frame_is_skipped_until_post_action_source(clocked_env):
+    env, now, snapshot = clocked_env
+    original_latest = env.capture.latest
+    waits = []
+
+    def latest(*, after_sequence=-1, timeout=0.25):
+        if after_sequence < 0:
+            return original_latest(after_sequence=after_sequence, timeout=timeout)
+        waits.append(after_sequence)
+        if len(waits) == 1:
+            return snapshot(2, 100.000)  # Dispatch ack was100.001.
+        return snapshot(3, now[0] - 0.005)
+
+    env.capture.latest = latest
+    _, _, _, _, info = env.step(HCRAction.ACCELERATE)
+    assert waits == [1, 2]
+    assert info["source_sequence_id"] == 3
+    assert info["observation_captured_at"] > info["scheduled_at"]
+
+
+def test_missing_post_action_frame_cannot_extend_lease(clocked_env):
+    env, now, snapshot = clocked_env
+    original_latest = env.capture.latest
+
+    def latest(*, after_sequence=-1, timeout=0.25):
+        if after_sequence < 0:
+            return original_latest(after_sequence=after_sequence, timeout=timeout)
+        now[0] += timeout
+        return snapshot(after_sequence + 1, 100.000)
+
+    env.capture.latest = latest
+    with pytest.raises(LiveEnvironmentError, match="no post-action observation"):
+        env.step(HCRAction.ACCELERATE)
+    assert now[0] == pytest.approx(100.08)
+    assert env.transport.releases == 1
+
+
+def test_unknown_screen_is_never_tapped_or_given_reward():
+    transport = Transport("unknown")
+    env = LiveRaceEnv(transport, Vision(), Reward(), CALIBRATION,
+                      config=LiveEnvConfig(reset_timeout_seconds=0.15))
+    try:
+        with pytest.raises(LiveEnvironmentError, match="reset"):
+            env.reset()
+        assert not any(event[0] in {"apply", "tap"} for event in transport.events)
+    finally:
+        env.close()
+
+
+def test_unverified_terminal_restart_is_rejected():
+    transport = Transport("terminal")
+    env = LiveRaceEnv(transport, Vision(), Reward(), CALIBRATION)
+    try:
+        with pytest.raises(LiveEnvironmentError, match="calibrated"):
+            env.reset()
+    finally:
+        env.close()
+
+
+def test_capture_propagates_stream_failure_and_clears_on_hidden_invalid_frame():
+    transport = Transport("gameplay")
+    capture = RaceCapture(transport, Vision(), CALIBRATION)
+    try:
+        first = capture.latest()
+        transport.state = "unknown"
+        invalid = capture.latest(after_sequence=first.sequence_id)
+        assert invalid.images is None
+        assert invalid.invalidations > first.invalidations
+        transport.state = "terminal"
+        terminal = capture.latest(after_sequence=invalid.sequence_id)
+        assert terminal.invalidations == invalid.invalidations
+        transport.state = "gameplay"
+        resumed = capture.latest(after_sequence=terminal.sequence_id)
+        assert resumed.generation > first.generation and resumed.valid_frames == 1
+        transport.failed = True
+        with pytest.raises(LiveEnvironmentError, match="perception"):
+            capture.latest(after_sequence=resumed.sequence_id)
+    finally:
+        capture.close()
+
+
+def test_duplicate_source_frames_are_not_counted_as_capture_rate():
+    transport = Transport("gameplay")
+    capture = RaceCapture(transport, Vision(), CALIBRATION)
+    try:
+        first = capture.latest()
+        transport.freeze_sequence = True
+        with pytest.raises(LiveEnvironmentError, match="perception"):
+            capture.latest(after_sequence=first.sequence_id)
+    finally:
+        capture.close()
+
+
+def test_close_stops_worker_and_releases_controls(live):
+    env, transport = live
+    env.reset()
+    env.close()
+    assert transport.closed and not env.capture._thread.is_alive()
+
+
+@pytest.mark.parametrize("kwargs", [{"reset_timeout_seconds": 0}, {"frame_timeout_seconds": float("inf")},
+                                   {"max_episode_seconds": True}])
+def test_invalid_environment_timeouts_rejected(kwargs):
+    with pytest.raises(ValueError):
+        LiveEnvConfig(**kwargs)

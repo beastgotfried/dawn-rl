@@ -1,0 +1,529 @@
+"""Continuous-frame race environment for the live PPO collector.
+
+The source owns a persistent stream; this module never requests a screenshot.
+The control backend owns held contacts; driving never uses taps/long presses.
+Menu taps are confined to the observed reset/pause state machine.
+"""
+from __future__ import annotations
+
+from collections import deque
+from dataclasses import dataclass
+import math
+import threading
+import time
+from typing import Any
+
+import numpy as np
+
+from .hcr import HCRAction
+from .hud_observations import HudCalibration, HudObservationBuilder
+from .realtime import TimingConfig
+
+
+class LiveEnvironmentError(RuntimeError):
+    """A live transition cannot be trusted; the pending rollout must be discarded."""
+
+
+class TerminalBeforeDispatch(RuntimeError):
+    """A verified terminal extends the preceding action; no new input ran."""
+
+    def __init__(self, reward: float, info: dict):
+        super().__init__("terminal observed before dispatch of the next sampled action")
+        self.reward, self.info = reward, info
+
+
+@dataclass(frozen=True)
+class RaceControls:
+    """Verified original-display coordinates, independent of stream resolution."""
+
+    start: tuple[int, int] = (1798, 730)
+    start_regular: tuple[int, int] = (1260, 930)
+    pause: tuple[int, int] = (2234, 80)
+    restart: tuple[int, int] = (1260, 470)
+    terminal_restart: tuple[int, int] | None = None
+    bonus_dismiss: tuple[int, int] | None = None
+    revive_dismiss: tuple[int, int] | None = None
+
+    def __post_init__(self):
+        for name, point in vars(self).items():
+            if point is None and name in {"terminal_restart", "bonus_dismiss", "revive_dismiss"}:
+                continue
+            if (not isinstance(point, (list, tuple)) or len(point) != 2
+                    or any(type(value) is not int or value < 0 for value in point)):
+                raise ValueError(f"{name} must contain two nonnegative integer coordinates")
+            object.__setattr__(self, name, tuple(point))
+
+
+@dataclass(frozen=True)
+class LiveEnvConfig:
+    reset_timeout_seconds: float = 15.0
+    pause_timeout_seconds: float = 3.0
+    frame_timeout_seconds: float = 0.25
+    max_episode_seconds: float = 60.0
+    max_initial_distance_m: float = 2.0
+
+    def __post_init__(self):
+        for name, value in vars(self).items():
+            if isinstance(value, bool) or not math.isfinite(value) or value <= 0:
+                raise ValueError(f"{name} must be finite and positive")
+
+
+@dataclass(frozen=True)
+class RaceSnapshot:
+    images: dict[str, np.ndarray] | None
+    reading: Any
+    captured_at: float
+    received_at: float
+    sequence_id: int
+    generation: int
+    valid_frames: int
+    published_at: float
+    invalidations: int = 0
+
+
+class RaceCapture:
+    """30 Hz perception/history worker, separate from 20 Hz policy decisions.
+
+    Invalid screens invalidate history even if overwritten before the actor
+    reads them. Only the newest prepared observation is retained. A source
+    error is latched and wakes all waiters; it is never converted to a frame.
+    """
+
+    def __init__(self, source, vision, calibration: HudCalibration,
+                 timing: TimingConfig | None = None):
+        self.source, self.vision = source, vision
+        self.timing = timing or TimingConfig()
+        self.builder = HudObservationBuilder(calibration)
+        self._condition = threading.Condition()
+        self._stop = threading.Event()
+        self._latest = None
+        self._error: BaseException | None = None
+        self._generation = 0
+        self._invalidations = 0
+        self._reset = True
+        self._last_sequence = -1
+        self._last_capture = -1.0
+        self._last_gameplay_capture: float | None = None
+        self._metrics = deque(maxlen=18000)
+        self._thread = threading.Thread(target=self._run, name="dawn-race-perception", daemon=True)
+        self._thread.start()
+
+    def _run(self):
+        period = 1.0 / self.timing.capture_hz
+        deadline = time.monotonic()
+        try:
+            while not self._stop.is_set():
+                if self._stop.wait(max(0.0, deadline - time.monotonic())):
+                    break
+                frame = self.source.read_latest(period)
+                now = time.monotonic()
+                deadline += period
+                if deadline < now:
+                    deadline += (math.floor((now - deadline) / period) + 1) * period
+                if frame is None:
+                    continue
+                if (type(frame.sequence_id) is not int or frame.sequence_id <= self._last_sequence
+                        or not math.isfinite(frame.captured_at)
+                        or not math.isfinite(frame.received_at)
+                        or not 0 <= frame.captured_at <= frame.received_at <= now
+                        or frame.captured_at <= self._last_capture):
+                    raise LiveEnvironmentError("nonmonotonic or incompatible source frame provenance")
+                source_gap = (self._last_capture >= 0 and
+                              frame.captured_at - self._last_capture > self.timing.max_history_gap_seconds)
+                self._last_sequence, self._last_capture = frame.sequence_id, frame.captured_at
+                reading = self.vision.analyze(frame.pixels)
+                with self._condition:
+                    images, valid_frames = None, 0
+                    # A normal terminal invalidates image history, but not the
+                    # preceding action. Unknown screens and source gaps do.
+                    if source_gap or reading.state not in {"gameplay", "terminal"}:
+                        self._invalidations += 1
+                    if reading.state == "gameplay":
+                        gap = (self._last_gameplay_capture is not None and
+                               frame.captured_at - self._last_gameplay_capture > self.timing.max_history_gap_seconds)
+                        if self._reset or gap:
+                            self._generation += 1
+                            operation = self.builder.reset
+                        else:
+                            operation = self.builder.append
+                        images = operation(frame.pixels, timestamp_seconds=frame.captured_at,
+                                           sequence_id=frame.sequence_id)
+                        valid_frames = self.builder.valid_frames
+                        self._last_gameplay_capture = frame.captured_at
+                        self._reset = False
+                    else:
+                        self._generation += 1
+                        self._reset = True
+                        self._last_gameplay_capture = None
+                    published = time.monotonic()
+                    self._latest = RaceSnapshot(images, reading, frame.captured_at, frame.received_at,
+                                                frame.sequence_id, self._generation, valid_frames, published,
+                                                self._invalidations)
+                    self._metrics.append((frame.captured_at, published, reading.state))
+                    self._condition.notify_all()
+        except BaseException as exc:
+            with self._condition:
+                self._error = exc
+                self._condition.notify_all()
+
+    def invalidate(self):
+        with self._condition:
+            self._generation += 1
+            self._invalidations += 1
+            self._reset = True
+            self._latest = None
+            self._last_gameplay_capture = None
+
+    def latest(self, *, after_sequence: int = -1, timeout: float = 0.25) -> RaceSnapshot:
+        if not math.isfinite(timeout) or timeout <= 0:
+            raise ValueError("timeout must be finite and positive")
+        deadline = time.monotonic() + timeout
+        with self._condition:
+            while True:
+                if self._error is not None:
+                    raise LiveEnvironmentError("continuous race perception failed") from self._error
+                if self._stop.is_set():
+                    raise LiveEnvironmentError("race capture is closed")
+                sample = self._latest
+                if sample is not None and sample.sequence_id > after_sequence:
+                    return sample
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise LiveEnvironmentError("continuous frame stream timed out")
+                self._condition.wait(remaining)
+
+    def metrics(self, *, started_at: float | None = None, ended_at: float | None = None) -> dict:
+        with self._condition:
+            rows = list(self._metrics)
+        if started_at is not None:
+            rows = [row for row in rows if row[0] >= started_at]
+        if ended_at is not None:
+            rows = [row for row in rows if row[0] <= ended_at]
+        result = {"observations_processed": len(rows)}
+        if len(rows) >= 2 and rows[-1][0] > rows[0][0]:
+            result["observed_source_hz"] = (len(rows) - 1) / (rows[-1][0] - rows[0][0])
+        if rows:
+            ages = np.array([(row[1] - row[0]) * 1000 for row in rows])
+            result.update({f"publication_age_{p}_ms": float(np.percentile(ages, q))
+                           for p, q in (("p50", 50), ("p95", 95), ("p99", 99))})
+        return result
+
+    def reset_metrics(self):
+        with self._condition:
+            self._metrics.clear()
+
+    def close(self):
+        self._stop.set()
+        with self._condition:
+            self._condition.notify_all()
+        self._thread.join(timeout=1.0)
+        if self._thread.is_alive():
+            raise LiveEnvironmentError("frame source did not honor read timeout on close")
+
+
+class LiveRaceEnv:
+    """A race episode with fixed-rate held actions and verified lifecycle.
+
+    The backend must implement continuous read_latest, acknowledged apply,
+    release, menu-only tap and close. The receipt means scheduled, not proof
+    of the instant the game applied input. Ambiguous frames or input failures
+    abort collection rather than producing invented reward transitions.
+    """
+
+    def __init__(self, transport, vision, reward, calibration: HudCalibration,
+                 *, timing: TimingConfig | None = None, config: LiveEnvConfig | None = None,
+                 controls: RaceControls | None = None):
+        self.transport, self.reward = transport, reward
+        self.timing, self.config = timing or TimingConfig(), config or LiveEnvConfig()
+        self.controls = controls or RaceControls()
+        self.capture = RaceCapture(transport, vision, calibration, self.timing)
+        self._decision: RaceSnapshot | None = None
+        self._episode = 0
+        self._episode_started = 0.0
+        self._next_tick = 0.0
+        self._halted = False
+        self._closed = False
+        self._actions = deque(maxlen=12000)
+        self._last_outcome_capture = None
+        self._held_action = HCRAction.COAST
+        self._held_until = 0.0
+        self._lease_expirations: int | None = None
+
+    def _info(self, sample: RaceSnapshot) -> dict:
+        return {"episode_id": self._episode, "source_sequence_id": sample.sequence_id,
+                "observation_captured_at": sample.captured_at,
+                "observation_generation": sample.generation,
+                "history_invalidations": sample.invalidations,
+                "history_valid_frames": sample.valid_frames,
+                "max_frame_age_seconds": self.timing.max_frame_age_seconds,
+                "distance_m": sample.reading.distance_m,
+                "game_state": sample.reading.state,
+                "terminal_reason": sample.reading.terminal_reason}
+
+    def _reward_info(self, sample: RaceSnapshot) -> dict:
+        return {
+            # Rejected candidate readings are not measurements.
+            "raw_distance_m": sample.reading.distance_m,
+            "distance_m": (sample.reading.distance_m
+                           if sample.reading.confidence >= getattr(self.reward, "min_confidence", 0.9)
+                           else None),
+            "distance_confidence": sample.reading.confidence,
+            "reward_deferred": bool(getattr(self.reward, "deferred", False)),
+            "reward_deferred_seconds": float(getattr(self.reward, "deferred_seconds", 0.0)),
+        }
+
+    def _fresh(self, sample, *, limit=None):
+        age = time.monotonic() - sample.captured_at
+        if not 0 <= age < (limit or self.timing.max_frame_age_seconds):
+            raise LiveEnvironmentError("source image is stale")
+
+    def _release(self):
+        self.transport.release()
+        self._held_action, self._held_until = HCRAction.COAST, 0.0
+
+    def _menu_tap(self, point, sample):
+        self._release()
+        self.transport.tap(*point)
+        completed_at = time.monotonic()
+        deadline = completed_at + self.config.frame_timeout_seconds
+        after_sequence = sample.sequence_id
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise LiveEnvironmentError("menu transition has no fresh post-command observation")
+            following = self.capture.latest(after_sequence=after_sequence, timeout=remaining)
+            if following.captured_at > completed_at:
+                return following
+            # A new sequence alone does not establish that the image was made
+            # after the command; buffered pre-command frames cannot confirm it.
+            after_sequence = following.sequence_id
+
+    def reset(self):
+        if self._closed:
+            raise LiveEnvironmentError("environment is closed")
+        self._release()
+        self._lease_expirations = None
+        self._decision = None
+        self.capture.invalidate()
+        deadline = time.monotonic() + self.config.reset_timeout_seconds
+        sample = self.capture.latest(timeout=self.config.frame_timeout_seconds)
+        last_command_state = None
+        started_by_reset = False
+        while time.monotonic() < deadline:
+            self._fresh(sample, limit=self.config.frame_timeout_seconds)
+            state = sample.reading.state
+            state_key = (state, sample.reading.terminal_reason)
+            if state == "gameplay":
+                distance = sample.reading.distance_m
+                if distance is None:
+                    raise LiveEnvironmentError("race distance is unreadable at reset")
+                if started_by_reset and 0 <= distance <= self.config.max_initial_distance_m:
+                    if sample.valid_frames == 4 and sample.images is not None:
+                        self._fresh(sample)
+                        self.reward.reset(sample.reading, sample.captured_at)
+                        self._episode += 1
+                        self._episode_started = time.monotonic()
+                        self._next_tick = self._episode_started + 1.0 / self.timing.control_hz
+                        self._decision, self._halted = sample, False
+                        self._actions.clear()
+                        self._last_outcome_capture = None
+                        self.capture.reset_metrics()
+                        return self._copy_images(sample), self._info(sample)
+                elif last_command_state != state_key:
+                    last_command_state = state_key
+                    sample = self._menu_tap(self.controls.pause, sample)
+                    continue
+            elif state in {"menu", "promotion", "paused", "terminal", "bonus"}:
+                if last_command_state != state_key:
+                    point = {"menu": self.controls.start, "promotion": self.controls.start_regular,
+                             "paused": self.controls.restart, "terminal": self.controls.terminal_restart,
+                             "bonus": self.controls.bonus_dismiss}[state]
+                    if state == "terminal" and sample.reading.terminal_reason == "revive_prompt":
+                        point = self.controls.revive_dismiss
+                    if point is None:
+                        raise LiveEnvironmentError(f"{state} reset position has not been calibrated")
+                    last_command_state = state_key
+                    sample = self._menu_tap(point, sample)
+                    started_by_reset = True
+                    continue
+            else:
+                # Unknown loading transitions may settle; no unknown-screen tap.
+                last_command_state = None
+            sample = self.capture.latest(after_sequence=sample.sequence_id,
+                                         timeout=self.config.frame_timeout_seconds)
+        raise LiveEnvironmentError("reset did not reach verified zero-distance gameplay")
+
+    @staticmethod
+    def _copy_images(sample):
+        if sample.images is None:
+            raise LiveEnvironmentError("gameplay observation is unavailable")
+        return {key: value.copy() for key, value in sample.images.items()}
+
+    def step(self, action):
+        if not isinstance(action, HCRAction):
+            raise ValueError("action must be HCRAction")
+        previous = self._decision
+        if self._closed or self._halted or previous is None:
+            raise LiveEnvironmentError("reset must establish gameplay before step")
+        try:
+            self._fresh(previous, limit=self.timing.max_action_age_seconds)
+            current = self.capture.latest(timeout=self.config.frame_timeout_seconds)
+            if current.reading.state == "terminal":
+                self._fresh(current)
+                if not self._actions:
+                    raise LiveEnvironmentError("terminal before any acknowledged episode action")
+                if (current.invalidations != previous.invalidations
+                        or current.captured_at <= previous.captured_at):
+                    raise LiveEnvironmentError("discontinuous terminal before dispatch")
+                if self._held_action != HCRAction.COAST and current.captured_at >= self._held_until:
+                    raise LiveEnvironmentError("held-action lease expired before terminal observation")
+                reward = float(self.reward.advance(current.reading, current.captured_at))
+                if not math.isfinite(reward):
+                    raise LiveEnvironmentError("nonfinite terminal reward")
+                info = {**self._info(current), **self._reward_info(current)}
+                self._last_outcome_capture = current.captured_at
+                self._decision = None
+                self._release()
+                # The newly sampled action never ran. The collector extends
+                # the preceding transition instead of fabricating a receipt.
+                raise TerminalBeforeDispatch(reward, info)
+            if current.generation != previous.generation or current.reading.state != "gameplay":
+                raise LiveEnvironmentError("screen/history changed while choosing the action")
+            # Every action is tied to the observation the policy actually saw.
+            dispatched = time.monotonic()
+            if dispatched >= self._next_tick:
+                raise LiveEnvironmentError("policy missed its 20 Hz action slot")
+            prior_lease = self._held_until if self._held_action != HCRAction.COAST else None
+            if prior_lease is not None and dispatched >= prior_lease:
+                raise LiveEnvironmentError("previous held-action lease expired between decisions")
+            expires_at = previous.captured_at + self.timing.max_action_age_seconds
+            if action != HCRAction.COAST and expires_at <= self._next_tick:
+                raise LiveEnvironmentError("fresh-frame lease cannot cover the next control boundary")
+            receipt = self.transport.apply(action, expires_at=expires_at,
+                                           source_sequence_id=previous.sequence_id)
+            if (not isinstance(receipt, dict) or receipt.get("accepted") is not True
+                    or type(receipt.get("applied_action")) is not int
+                    or receipt["applied_action"] != int(action)):
+                raise LiveEnvironmentError("held input was not acknowledged for the sampled action")
+            accepted_at = receipt.get("accepted_at")
+            if (isinstance(accepted_at, bool) or not isinstance(accepted_at, (float, int))
+                    or not dispatched <= accepted_at <= time.monotonic()
+                    or accepted_at >= expires_at):
+                raise LiveEnvironmentError("input acknowledgement was invalid or late")
+            if prior_lease is not None and accepted_at >= prior_lease:
+                raise LiveEnvironmentError("previous held-action lease expired before replacement acknowledgement")
+            expirations = receipt.get("lease_expirations")
+            if expirations is not None:
+                if type(expirations) is not int or expirations < 0:
+                    raise LiveEnvironmentError("invalid held-action expiry counter")
+                if self._lease_expirations is not None and expirations != self._lease_expirations:
+                    raise LiveEnvironmentError("bridge reports an expired held-action lease")
+                self._lease_expirations = expirations
+            elif self._lease_expirations is not None:
+                raise LiveEnvironmentError("held-action expiry counter disappeared")
+            self._held_action = action
+            self._held_until = expires_at if action != HCRAction.COAST else 0.0
+            time.sleep(max(0.0, self._next_tick - time.monotonic()))
+            self._next_tick += 1.0 / self.timing.control_hz
+            outcome_deadline = min(time.monotonic() + self.config.frame_timeout_seconds, self._next_tick)
+            if action != HCRAction.COAST:
+                outcome_deadline = min(outcome_deadline, expires_at)
+            after_sequence = previous.sequence_id
+            while True:
+                remaining = outcome_deadline - time.monotonic()
+                if remaining <= 0:
+                    raise LiveEnvironmentError("no post-action observation before the control/lease deadline")
+                sample = self.capture.latest(after_sequence=after_sequence, timeout=remaining)
+                if sample.captured_at > accepted_at:
+                    break
+                # A newer sequence can still be an in-flight pre-command frame.
+                # Wait for its successor, without extending the held lease.
+                after_sequence = sample.sequence_id
+            self._fresh(sample)
+            if action != HCRAction.COAST and sample.captured_at >= expires_at:
+                raise LiveEnvironmentError("held-action lease expired before the outcome observation")
+            terminal = sample.reading.state == "terminal"
+            if sample.invalidations != previous.invalidations:
+                raise LiveEnvironmentError("invalid screen or source gap during an action")
+            if not terminal and (sample.reading.state != "gameplay"
+                                 or sample.generation != previous.generation or sample.valid_frames != 4):
+                raise LiveEnvironmentError("invalid screen or discontinuous history during an action")
+            reward = float(self.reward.advance(sample.reading, sample.captured_at))
+            if not math.isfinite(reward):
+                raise LiveEnvironmentError("nonfinite live reward")
+            truncated = not terminal and time.monotonic() - self._episode_started >= self.config.max_episode_seconds
+            self._decision = None if terminal or truncated else sample
+            info = {**self._info(sample), "action_accepted": True, "executed_action": int(action),
+                    **self._reward_info(sample),
+                    "action_source_sequence_id": previous.sequence_id,
+                    "action_lease_expires_at": expires_at, "lease_expirations": expirations,
+                    "scheduled_at": accepted_at, "effective_input_at": None,
+                    "source_age_at_schedule_ms": (accepted_at - previous.captured_at) * 1000,
+                    "action_interval_ms": ((accepted_at - self._actions[-1][0]) * 1000
+                                           if self._actions else None)}
+            self._actions.append((accepted_at, info["source_age_at_schedule_ms"]))
+            self._last_outcome_capture = sample.captured_at
+            if terminal or truncated:
+                self._release()
+            # A true terminal has zero bootstrap; retain the final gameplay
+            # image if the terminal overlay hides all policy inputs.
+            observation = self._copy_images(previous if terminal else sample)
+            return observation, reward, terminal, truncated, info
+        except TerminalBeforeDispatch:
+            raise
+        except BaseException:
+            self._decision = None
+            self._release()
+            raise
+
+    def halt(self):
+        self._release()
+        self._decision = None
+        deadline = time.monotonic() + self.config.pause_timeout_seconds
+        sample = self.capture.latest(timeout=self.config.frame_timeout_seconds)
+        tapped = False
+        while time.monotonic() < deadline:
+            self._fresh(sample, limit=self.config.frame_timeout_seconds)
+            if sample.reading.state in {"paused", "terminal", "menu", "promotion", "bonus"}:
+                self._halted = True
+                return
+            if sample.reading.state == "gameplay" and not tapped:
+                sample = self._menu_tap(self.controls.pause, sample)
+                tapped = True
+                continue
+            sample = self.capture.latest(after_sequence=sample.sequence_id,
+                                         timeout=self.config.frame_timeout_seconds)
+        raise LiveEnvironmentError("could not verify stopped gameplay; optimizer must not run")
+
+    def metrics(self):
+        rows = list(self._actions)
+        metrics = self.capture.metrics(started_at=rows[0][0] if rows else None,
+                                       ended_at=self._last_outcome_capture)
+        stats = getattr(self.transport, "stats", None)
+        if stats is not None:
+            metrics.update({"transport_" + key: value for key, value in stats().items()
+                            if isinstance(value, (int, float)) and not isinstance(value, bool)})
+        if len(rows) >= 2 and rows[-1][0] > rows[0][0]:
+            metrics["scheduled_action_hz"] = (len(rows) - 1) / (rows[-1][0] - rows[0][0])
+            intervals = np.diff([row[0] for row in rows]) * 1000
+            metrics["action_interval_p95_ms"] = float(np.percentile(intervals, 95))
+        if rows:
+            metrics["source_age_at_schedule_p95_ms"] = float(np.percentile([row[1] for row in rows], 95))
+        return metrics
+
+    def close(self):
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            self._release()
+        finally:
+            try:
+                self.capture.close()
+            finally:
+                try:
+                    self.transport.close()
+                finally:
+                    close = getattr(self.capture.vision, "close", None)
+                    if close is not None:
+                        close()

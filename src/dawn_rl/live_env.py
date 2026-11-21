@@ -466,6 +466,8 @@ class LiveRaceEnv:
         sample = self.capture.latest(timeout=self.config.frame_timeout_seconds)
         last_command_state = None
         started_by_reset = False
+        terminal_continue_attempts = 0
+        terminal_continue_last_at = None
         while time.monotonic() < deadline:
             self._fresh(sample, limit=self.config.frame_timeout_seconds)
             state = sample.reading.state
@@ -491,7 +493,18 @@ class LiveRaceEnv:
                     sample = self._menu_tap(self.controls.pause, sample)
                     continue
             elif state in {"menu", "promotion", "paused", "terminal", "bonus"}:
-                if last_command_state != state_key:
+                ordinary_terminal = state == "terminal" and sample.reading.terminal_reason != "revive_prompt"
+                if ordinary_terminal:
+                    # Results may be recognized before their counting animation
+                    # accepts continuation. Retry only this calibrated control,
+                    # with a cooldown after its post-command frame. Unknown
+                    # interludes never reset this per-reset attempt budget.
+                    should_tap = (terminal_continue_attempts < 5 and
+                                  (terminal_continue_last_at is None or
+                                   time.monotonic() - terminal_continue_last_at >= 1.0))
+                else:
+                    should_tap = last_command_state != state_key
+                if should_tap:
                     point = {"menu": self.controls.start, "promotion": self.controls.start_regular,
                              "paused": self.controls.restart, "terminal": self.controls.terminal_restart,
                              "bonus": self.controls.bonus_dismiss}[state]
@@ -500,7 +513,11 @@ class LiveRaceEnv:
                     if point is None:
                         raise LiveEnvironmentError(f"{state} reset position has not been calibrated")
                     last_command_state = state_key
+                    if ordinary_terminal:
+                        terminal_continue_attempts += 1
                     sample = self._menu_tap(point, sample)
+                    if ordinary_terminal:
+                        terminal_continue_last_at = time.monotonic()
                     started_by_reset = True
                     continue
             else:

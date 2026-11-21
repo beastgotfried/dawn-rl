@@ -272,6 +272,80 @@ def test_chronological_categorical_rollout_matches_executed_actions(trainer, mon
     assert all(torch.equal(value, before[name]) for name, value in trainer.model.state_dict().items())
 
 
+def test_action_metrics_use_acknowledged_changes_and_exclude_final_open_run(trainer, monkeypatch):
+    import dawn_rl.live_training as module
+
+    actions = [HCRAction.ACCELERATE] * 2 + [HCRAction.BRAKE_REVERSE] * 3 + [HCRAction.COAST] * 2
+    schedules = [10.0, 10.04, 10.09, 10.15, 10.21, 10.27, 10.32]
+    now, sampled = [100.0], []
+
+    def sample(*_):
+        index = len(sampled)
+        sampled.append(actions[index])
+        now[0] += (index + 1) / 1000
+        return actions[index], -1.0, 0.0, 1.0
+
+    monkeypatch.setattr(module, "_sample", sample)
+    env = FakeRace(trainer, length=len(actions))
+    original = env.step
+
+    def step(action):
+        result = original(action)
+        result[-1]["scheduled_at"] = schedules[env.index - 1]
+        result[-1]["control_wake_lateness_ms"] = 0.25
+        result[-1]["prior_lease_remaining_at_ack_ms"] = 12.5 if env.index > 1 else None
+        return result
+
+    env.step = step
+    result = collect_rollout(trainer, env, clock=lambda: now[0])
+    metrics = result.metrics
+    assert metrics["action_accelerate_count"] == metrics["action_coast_count"] == 2
+    assert metrics["action_brake_reverse_count"] == 3
+    assert metrics["action_brake_reverse_fraction"] == pytest.approx(3 / 7)
+    assert metrics["action_switches"] == 2  # Initial accelerator is not a switch.
+    assert metrics["action_switch_fraction"] == pytest.approx(2 / 6)
+    assert metrics["observed_action_run_mean_steps"] == pytest.approx(7 / 3)
+    assert metrics["action_schedule_span_seconds"] == pytest.approx(0.32)
+    assert metrics["action_switches_per_second"] == pytest.approx(6.25)
+    assert metrics["completed_action_runs"] == 2  # Final coast release time is unknown.
+    assert metrics["completed_action_run_mean_seconds"] == pytest.approx((0.09 + 0.18) / 2)
+    assert metrics["inference_samples"] == 7
+    assert metrics["inference_p95_ms"] == pytest.approx(6.7)
+    assert metrics["inference_p99_ms"] == pytest.approx(6.94)
+    assert metrics["inference_max_ms"] == pytest.approx(7.0)
+    assert result.transitions[0]["prior_lease_remaining_at_ack_ms"] is None
+    assert result.transitions[1]["prior_lease_remaining_at_ack_ms"] == 12.5
+    assert result.transitions[1]["control_wake_lateness_ms"] == 0.25
+
+
+@pytest.mark.parametrize("schedules", [None, [10.0, None, 10.2], [10.0, 10.0, 10.2], [10.0, 9.9, 10.2]])
+def test_action_metrics_do_not_invent_timing_from_incomplete_or_unordered_receipts(trainer, schedules):
+    env = FakeRace(trainer, length=3)
+    original = env.step
+
+    def step(action):
+        result = original(action)
+        if schedules is not None:
+            result[-1]["scheduled_at"] = schedules[env.index - 1]
+        return result
+
+    env.step = step
+    metrics = collect_rollout(trainer, env).metrics
+    assert sum(metrics[f"action_{action.name.lower()}_count"] for action in HCRAction) == 3
+    assert metrics["action_schedule_span_seconds"] is None
+    assert metrics["action_switches_per_second"] is None
+    assert metrics["completed_action_runs"] == 0
+    assert metrics["completed_action_run_mean_seconds"] is None
+
+
+def test_single_action_has_no_switch_opportunity_or_known_completed_run(trainer):
+    metrics = collect_rollout(trainer, FakeRace(trainer, length=1)).metrics
+    assert metrics["action_switches"] == 0
+    assert metrics["action_switch_fraction"] is None
+    assert metrics["observed_action_run_mean_steps"] == 1
+    assert metrics["completed_action_run_mean_seconds"] is None
+
+
 @pytest.mark.parametrize("time_limit", [False, True])
 def test_cutoffs_bootstrap_final_observation_before_reset(trainer, time_limit):
     env = FakeRace(trainer, length=3 if time_limit else 100, truncated=time_limit)
@@ -616,6 +690,12 @@ def test_timing_retry_discards_partial_data_and_preserves_policy(trainer, tmp_pa
     assert len(discarded) == 1 and discarded[0]["discarded_steps"] == 2
     assert discarded[0]["rollout_index"] == discarded[0]["policy_version"] == 0
     assert discarded[0]["halt_confirmed"] and discarded[0]["retry_scheduled"]
+    diagnostics = discarded[0]["diagnostics"]
+    assert diagnostics["completed_partial_steps"] == 2
+    assert sum(diagnostics[f"action_{action.name.lower()}_count"] for action in HCRAction) == 2
+    assert diagnostics["inference_samples"] == 3  # Third candidate was never executed.
+    assert diagnostics["inference_max_ms"] >= diagnostics["inference_p99_ms"] >= 0
+    assert diagnostics["action_switches_per_second"] is None
     transitions = [event for event in events if event["event"] == "transition"]
     assert len(transitions) == 4 and {event["rollout_index"] for event in transitions} == {0}
     assert events[-1]["discarded_rollouts"] == events[-1]["collection_retries"] == 1
@@ -658,6 +738,22 @@ def test_retry_budget_is_global_across_successful_updates_and_keeps_checkpoint(t
     assert [event["rollout_index"] for event in events if event["event"] == "collection_discarded"] == [0, 1]
 
 
+def test_failed_discard_metrics_preserve_original_timing_failure(trainer):
+    env = TimingRace(trainer)
+
+    def broken_metrics():
+        assert env.halted  # Discard diagnostics are collected only after confirmed halt.
+        raise RuntimeError("private third-party details")
+
+    env.metrics = broken_metrics
+    with pytest.raises(LiveTimingError, match="20 Hz") as failed:
+        collect_rollout(trainer, env)
+    assert failed.value.halt_confirmed
+    assert failed.value.collection_diagnostics["completed_partial_steps"] == 2
+    assert failed.value.collection_diagnostics["measurement_error_type"] == "RuntimeError"
+    assert "private" not in json.dumps(failed.value.collection_diagnostics)
+
+
 @pytest.mark.parametrize("timing_halt_failure", [False, True])
 def test_failed_halt_cannot_authorize_timing_retry(trainer, tmp_path, timing_halt_failure):
     env = TimingRace(trainer)
@@ -679,6 +775,7 @@ def test_failed_halt_cannot_authorize_timing_retry(trainer, tmp_path, timing_hal
     assert env.resets == env.halt_count == 1 and env.closed
     assert state["status"] == "failed" and state["collection_retries"] == 0
     assert trainer.optimizer_steps == 0 and not env.failure.halt_confirmed
+    assert env.failure.collection_diagnostics is None
     if timing_halt_failure:
         assert not failure.halt_confirmed
 

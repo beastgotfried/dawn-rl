@@ -154,6 +154,73 @@ def _audit_observation(audit: dict, prefix: str, metadata: dict) -> None:
             audit[prefix + "_" + name] = int(raw)
 
 
+def _action_metrics(rows: list[dict]) -> dict[str, int | float | None]:
+    """Describe accepted complete rows, never unexecuted candidate samples.
+
+    Counts and observed run lengths need no clock. Time-based measurements
+    require every acknowledged schedule timestamp and strictly increasing
+    order. A run duration ends only at an observed action change; the last
+    open run is excluded because its release time is not in the audit rows.
+    These are scheduling measurements, not measured game-effective durations.
+    """
+    actions = [row["actions"] for row in rows]
+    count = len(actions)
+    changes = [index for index in range(1, count) if actions[index] != actions[index - 1]]
+    result: dict[str, int | float | None] = {
+        "action_switches": len(changes),
+        "action_switch_fraction": len(changes) / (count - 1) if count > 1 else None,
+        "observed_action_run_mean_steps": count / (len(changes) + 1) if count else None,
+        "action_schedule_span_seconds": None,
+        "action_switches_per_second": None,
+        "completed_action_runs": 0,
+        "completed_action_run_mean_seconds": None,
+    }
+    for action in HCRAction:
+        total = actions.count(int(action))
+        result[f"action_{action.name.lower()}_count"] = total
+        result[f"action_{action.name.lower()}_fraction"] = total / count if count else None
+    scheduled = [row["audit"].get("scheduled_at") for row in rows]
+    if (count < 2 or any(isinstance(value, bool) or not isinstance(value, Real)
+                         or not math.isfinite(value) for value in scheduled)
+            or any(later <= earlier for earlier, later in zip(scheduled, scheduled[1:]))):
+        return result
+    span = float(scheduled[-1] - scheduled[0])
+    result["action_schedule_span_seconds"] = span
+    result["action_switches_per_second"] = len(changes) / span
+    if changes:
+        starts = [0, *changes[:-1]]
+        durations = [scheduled[end] - scheduled[start] for start, end in zip(starts, changes)]
+        result["completed_action_runs"] = len(durations)
+        result["completed_action_run_mean_seconds"] = float(sum(durations) / len(durations))
+    return result
+
+
+_ENV_METRICS = (
+    "observations_processed", "observed_source_hz", "scheduled_action_hz",
+    "publication_age_p50_ms", "publication_age_p95_ms", "publication_age_p99_ms",
+    "source_age_at_schedule_p95_ms", "action_interval_p95_ms",
+    "action_interval_p99_ms", "action_interval_max_ms",
+    "control_wake_lateness_p95_ms", "control_wake_lateness_max_ms",
+    "source_interval_p95_ms", "source_interval_max_ms",
+)
+
+
+def _collection_measurements(rows, inference_times, env) -> dict:
+    metrics = _action_metrics(rows)
+    metrics.update(inference_samples=len(inference_times),
+                   inference_p95_ms=float(np.percentile(inference_times, 95)) if inference_times else None,
+                   inference_p99_ms=float(np.percentile(inference_times, 99)) if inference_times else None,
+                   inference_max_ms=max(inference_times) if inference_times else None)
+    if callable(getattr(env, "metrics", None)):
+        measured = env.metrics()
+        if not isinstance(measured, dict):
+            raise CollectionError("environment metrics must be a dictionary")
+        for name in _ENV_METRICS:
+            if measured.get(name) is not None:
+                metrics[name] = _finite(measured[name], name)
+    return metrics
+
+
 def _extend_terminal(row: dict, previous_info: dict, extension: TerminalBeforeDispatch) -> dict:
     """Finish the previous held action without inventing another execution."""
     info = extension.info
@@ -338,7 +405,8 @@ def collect_rollout(
                 _audit_observation(audit, prefix, metadata)
             for name in ("scheduled_at", "effective_input_at", "source_age_at_schedule_ms",
                          "action_interval_ms", "action_lease_expires_at", "distance_m",
-                         "raw_distance_m", "distance_confidence"):
+                         "raw_distance_m", "distance_confidence", "control_wake_lateness_ms",
+                         "prior_lease_remaining_at_ack_ms"):
                 audit[name] = None if info.get(name) is None else _finite(info[name], name)
             expirations = info.get("lease_expirations")
             if expirations is not None and (type(expirations) is not int or expirations < 0):
@@ -367,6 +435,7 @@ def collect_rollout(
         # Only this collector can confirm that its failed attempt has stopped
         # physical gameplay. Clear any prior annotation on reused exceptions.
         exc.halt_confirmed = False
+        exc.collection_diagnostics = None
         timing_error = exc
         raise
     finally:
@@ -387,6 +456,15 @@ def collect_rollout(
             check_policy()
             timing_error.discarded_steps = len(rows)
             timing_error.halt_confirmed = True
+            # Diagnostics describe only the completed partial rows. They do
+            # not turn the discarded attempt into learner data, and a metrics
+            # reporting failure must not mask the original timing exception.
+            diagnostics = {"completed_partial_steps": len(rows), "halt_seconds": halt_seconds}
+            try:
+                diagnostics.update(_collection_measurements(rows, inference_times, env))
+            except Exception as exc:
+                diagnostics["measurement_error_type"] = type(exc).__name__
+            timing_error.collection_diagnostics = diagnostics
 
     check_policy()
     batch = RolloutBatch(
@@ -402,11 +480,11 @@ def collect_rollout(
         "collected_steps": len(rows), "episode_return": sum(row["rewards"] for row in rows),
         "collection_seconds": max(0.0, ended - started),
         "episode_seconds": max(0.0, ended - episode_started), "halt_seconds": halt_seconds,
-        "inference_p95_ms": float(np.percentile(inference_times, 95)),
         "sampling_entropy_mean": sum(row["entropy"] for row in rows) / len(rows),
         "termination_reason": cutoff_reason, "halt_confirmed": True,
         "episode_complete": bool(rows[-1]["terminated"]),
         "reward_deferred_steps": sum(row["audit"]["reward_deferred"] for row in rows),
+        **_collection_measurements(rows, inference_times, env),
     }
     for name in ("distance_m", "max_distance_m", "capture_hz", "control_hz",
                  "frame_age_p95_ms", "frame_age_p99_ms", "tick_interval_p95_ms",
@@ -414,15 +492,6 @@ def collect_rollout(
         value = final_info.get(name)
         if value is not None:
             metrics[name] = _finite(value, name)
-    if callable(getattr(env, "metrics", None)):
-        measured = env.metrics()
-        if not isinstance(measured, dict):
-            raise CollectionError("environment metrics must be a dictionary")
-        for name in ("observations_processed", "observed_source_hz", "scheduled_action_hz",
-                     "publication_age_p50_ms", "publication_age_p95_ms", "publication_age_p99_ms",
-                     "source_age_at_schedule_p95_ms", "action_interval_p95_ms"):
-            if measured.get(name) is not None:
-                metrics[name] = _finite(measured[name], name)
     # A time cutoff can be discovered after sampling the next policy action.
     # Keep audit flags aligned with the final, actual rollout boundary.
     for row in rows:
@@ -559,6 +628,7 @@ def run_training(
                     "discarded_rollouts": state["discarded_rollouts"],
                     "collection_retries": state["collection_retries"],
                     "retry_scheduled": retry, "halt_confirmed": True,
+                    "diagnostics": getattr(exc, "collection_diagnostics", None),
                 }
                 event("collection_discarded", **discarded)
                 publish("collection_discarded", last_discard=discarded)

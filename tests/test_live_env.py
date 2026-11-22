@@ -597,9 +597,13 @@ def run_capture_synchronously(monkeypatch):
         def start(self):
             pass
 
-    monkeypatch.setattr(module, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    monkeypatch.setattr(module, "time", SimpleNamespace(
+        monotonic=lambda: now[0], thread_time_ns=time.thread_time_ns))
     monkeypatch.setattr(module, "threading", SimpleNamespace(
-        Condition=threading.Condition, Event=Stop, Thread=ManualThread))
+        Condition=threading.Condition, Event=Stop,
+        Thread=lambda **kwargs: (ManualThread(**kwargs)
+                                 if kwargs.get("name") == "dawn-race-perception"
+                                 else threading.Thread(**kwargs))))
 
     def run(captures, states=None, timing=None):
         frames = deque()
@@ -627,7 +631,10 @@ def run_capture_synchronously(monkeypatch):
                 return super().analyze(pixels)
 
         capture = RaceCapture(Source(), TrackedVision(), CALIBRATION, timing)
-        capture._run()
+        try:
+            capture._run()
+        finally:
+            capture._preprocessor.close()
         return capture, seen
 
     return run
@@ -1313,7 +1320,8 @@ def test_episode_stream_creation_does_not_restart_reset_deadline(monkeypatch):
         # Only the environment's reset clock changes; the synthetic source and
         # capture worker continue using the real clocks imported by this test.
         monkeypatch.setattr(module, "time", SimpleNamespace(
-            monotonic=lambda: original_monotonic() + (20 if delayed[0] else 0)))
+            monotonic=lambda: original_monotonic() + (20 if delayed[0] else 0),
+            thread_time_ns=time.thread_time_ns))
         with pytest.raises(LiveEnvironmentError, match="reset deadline"):
             env.reset()
         assert len(created) == 1

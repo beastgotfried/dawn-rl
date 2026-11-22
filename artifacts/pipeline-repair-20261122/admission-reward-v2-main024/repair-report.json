@@ -1,0 +1,143 @@
+{
+  "schema_version": 1,
+  "kind": "user_authorized_reward_revision",
+  "created_at_utc": "2026-11-22T11:35:30.338989+00:00",
+  "config_sha256": "105f11c0081e8c78b2e491ac67be789fea91579c462ddf0b9f31e29b2a9f1b6a",
+  "source_sha256": {
+    "artifacts/native-session-002/launch_recovered_training.py": "e1085a2d5de5800479bf19bd630d8454425976d3cce0bc4e55c24cc26880768e",
+    "artifacts/native-session-002/record_monitor_verification.py": "e93da30af2d9f207ecc2af43396b999cc43a2aa083a5a386a3767667621dbaba",
+    "artifacts/native-session-002/verify_current_run.py": "92171998b26b5519d76f6d39de8b4739ccf0f9c1bec2bd9d265afcf507048e95",
+    "artifacts/native-session-002/watch_training_deadline.py": "40065fb026cf90c32bb908a28bdc81ecff483c33f81e00444a9a632e547300b6",
+    "artifacts/pipeline-repair-20261122/prepare_reward_v2_admission.py": "934e84bc8733d95c517d0d06282b6a268c7a871fc50a477d5b0b549150917947",
+    "configs/calibrations/hcr1-1200x540-v5.json": "0da771724b84ccb1c2b6bc9f845f196e56684bd8462c9d92fbdc32a21432a92e",
+    "scripts/hcr_host_activity.py": "24a8d37ac00a08920ddffff9724822d995c92480eb840611d6473eedf0736145",
+    "scripts/hcr_monitor/launch_recovered_training.py": "acfe167cccdc35f4cef7fbd8d1a24fe358581e4be27b97dfc8ae75d69b9035ab",
+    "scripts/hcr_monitor/record_monitor_verification.py": "219786b3931cfab707b799933f630b8ea6145ccbd6c1efd277855461b9ab6a8d",
+    "scripts/hcr_monitor/request_reward_boundary.py": "ee9859ef86b2e064551ad2b815282f2a2dcc32d0480706fee5e938cb0632f4d9",
+    "scripts/hcr_monitor/verify_current_run.py": "f506ff7a8378247cace144cf02213680b9e3770c94b51c2de6a678cef7f0d4b4",
+    "scripts/hcr_monitor/verify_post_failure_cleanup.py": "43525c93a10aa96f2e2b76dc5b9a3a82f9fd5456a7e1f9731c9725b6a648e67b",
+    "scripts/hcr_monitor/watch_training_deadline.py": "18043e6180a925493455700251ea071fc391274551c43903a58670d53df5d7a1",
+    "scripts/native_pipeline_probe.py": "4d18a93de3f7c42756d13ddbe03f3dacc42ad79ddd39da33c67db539ef3bf4d4",
+    "src/dawn_rl/__init__.py": "7e22751be982956509f0ee08900640ed8013483619b31ee88392d2759adb1ec7",
+    "src/dawn_rl/android.py": "a089b0093cc94df916242ee2fc60edd473bab7932d43f2834d8e78cc755229e2",
+    "src/dawn_rl/dashboard.py": "e47089ea5eca69cf697e45737c50ff6609259be4c129747b3a1ad9312e75e69a",
+    "src/dawn_rl/dashboard_sample.py": "924dbda759cd9a22e951b1df41005a510dcc4b7b78cbcb43ac1412b54711e4f9",
+    "src/dawn_rl/emulator_proto/__init__.py": "dfc53133ce608b130b97ddb8e9d2f9a5ff0a2a646b309a406e2a54b17fefb557",
+    "src/dawn_rl/emulator_stream.py": "9c4aacbfb5d04e3c94df93f98446ecceff0446c461665a8d8844d0968f45a90f",
+    "src/dawn_rl/env.py": "ad93af5e024300f9661540993a600879420d4dc3310e3baec69e785b308dd1a4",
+    "src/dawn_rl/episode_review.py": "5e16ccf9c9a30bbd41781b4339216baa7dd127fc7725f416440ba94c692eb9a3",
+    "src/dawn_rl/fuel_vision.py": "7383435b34179be3fd66c0a675f1f5b48afcdc396842ce363a022c31e7522cd6",
+    "src/dawn_rl/hcr.py": "c2bd00bab4fc6ee5051bbbdea5344a3fc7651246e69e4b80a2a928596ecd8b70",
+    "src/dawn_rl/hcr_device.py": "2fc73beaeb42048f8db30b855b6f356a2a67c0d33bd3ef3ee9804b119e85ec7c",
+    "src/dawn_rl/hcr_parsewave.py": "520478d6ca2c9a34f23d72af30bef61f4d052e1954f5645a64381ebdb6cdb1ab",
+    "src/dawn_rl/hud_observations.py": "b3056fa1d8590df5f264b031f7e6a4edf438917b4bb161aa93d369f936d0d26a",
+    "src/dawn_rl/hud_policy.py": "d61b0230bfe6d2af3f642a80863a4e61f0cf2429d13a21242a35a7a07ab3d3e1",
+    "src/dawn_rl/live_cli.py": "2d80f6cd36a291c3f415f2b8ba2d12d87a7e673b968a1be7518adc765d1e684c",
+    "src/dawn_rl/live_env.py": "7728700922f50bdf09c20d9769e070961cc55b6bfc1a691de5cef8390f599473",
+    "src/dawn_rl/live_training.py": "8137a158af1c0edf7b0ea33469967fbf6759477d20179ab4424f4115787777cc",
+    "src/dawn_rl/menu_controls.py": "c9c5ea74e3a4fd1fd89fd133eaae8c763e70ba0c1bf49b846e676fd6f05df457",
+    "src/dawn_rl/network_telemetry.py": "cb5b3c42863a42cc4be4a49870634c160d6dcec337ab66a352f2841c5f54444a",
+    "src/dawn_rl/neuron_graph.py": "5e1965482f4a43b5fca57f7e9a0d3754e5fd60dcfe3e375513ff99a1f67f2063",
+    "src/dawn_rl/observations.py": "2c2328b276e5c23fdaee4bfe2c539751a06793fe497330bc1b457e5935af1868",
+    "src/dawn_rl/parsewave.py": "206acf39b40bef1b77adcbdbba0ae35857ea95dbf8ad3abce6a1e84f422f67ca",
+    "src/dawn_rl/policy.py": "4aab1efb72072b28164520a9fbb70dc0f0f572522386e186710a54d9f858127d",
+    "src/dawn_rl/policy_check.py": "560b14e447bb36fe05a1c796c14819632e0b5484de160c41cb7edee41eb3b57a",
+    "src/dawn_rl/pose_vision.py": "d5bcd8374e0a8e1208bf073d806a5a5e4858c0eefc65a0347e304c9d968487f2",
+    "src/dawn_rl/ppo.py": "2fbeee7c7282331eb37d1605e9fc3b3fdc0048a3ad0da101aebc3bc1615157c8",
+    "src/dawn_rl/preflight.py": "8242c9ec934ba09ad78f07ff8591359acf8370dcfbaf4fcc1bd70e584a75aeee",
+    "src/dawn_rl/race_vision.py": "1e875907544eba01fbd1a6ac3b1cdc1b890b192107809b8fa767e79d94b519c5",
+    "src/dawn_rl/realtime.py": "0794ba19a1e34d6aeefaefbc718b8b746e20b68cbe83fdfc9ebfddfaa18bbc30",
+    "src/dawn_rl/realtime_check.py": "6c753f9e392edf8c6da692ce769eef9e0dfa91b10dd91fb2d1a2e385b77e5ba5",
+    "src/dawn_rl/stream_frames.py": "33e8a298ceb8de71e096afc4db3e955971186ccc4642464d1b47cd278d9d1c08",
+    "src/dawn_rl/thread_runtime.py": "2df994041340ec9d3be7edc36f42ca7a48a6407d1ad68948426ad2caecc2ab39",
+    "src/dawn_rl/training.py": "bfef2c174b2550e8da123d02da47f922f506680acac1d4256bbf88b509ceba10",
+    "src/dawn_rl/training_boundary.py": "294be1c22c2e858e54d03ee79e5c3c3ebe10de1f419a354a793aa3c792d005ed",
+    "src/dawn_rl/trajectory.py": "86a37f506f124ad9fa9c5518c7a9bc633ffe0a2fbafebd568ab4e4c018894c73",
+    "src/dawn_rl/visual_reward.py": "6f3410a342ef20588f65041280c5a537398049d60fd036ad5199eff582202657",
+    "artifacts/pipeline-repair-20261122/reward-v2-checks/audit_native_canary_v2.py": "cb7e5904afd2e4a8c6709c92116a05818c5363227bab98aaf30ed91b8e80408a"
+  },
+  "request": {
+    "schema_version": 1,
+    "kind": "user_authorized_reward_revision",
+    "id": "reward-v2-023-024-policy201-105f11c0081e8c78",
+    "consumed": false,
+    "requested_at_utc": "2026-11-22T11:35:30.338989+00:00",
+    "from_run_dir": "artifacts/hcr-10hz-023",
+    "intended_next_run_dir": "artifacts/hcr-10hz-024",
+    "window_id": "20261122T105805447206Z",
+    "monitor_stop_after_utc": "2026-11-22T12:58:05.447206+00:00",
+    "checkpoint_sha256": "ae881bc074a6f98658a63d4db0f5506eca54703d7f1afec06d540528d48f9556",
+    "old_config_sha256": "bd1f38e9fa761751fd88045748b0174d41597624285793e74fd5b4d66ffd304b",
+    "new_config_sha256": "105f11c0081e8c78b2e491ac67be789fea91579c462ddf0b9f31e29b2a9f1b6a",
+    "status_sha256": "2ea7a875d86299ccdb0a0fcabb9c7167e41f2e625dbe444e2f7757b1e23fdbcd",
+    "events_sha256": "dab59348d9d18f19abab55b6bf2bacfc4d10ff0541c8e1046450dcf2ee0dd9a1",
+    "changed_parameters": [
+      "visual_reward.topple_detector_version"
+    ],
+    "evidence": {
+      "review": {
+        "path": "artifacts/pipeline-repair-20261122/reward-v2-checks/archived-trajectory-replay/report.json",
+        "sha256": "bf63938220ef6e34799dd48d7266c517c344409c0d9b50f5607006977c51114f"
+      },
+      "cleanup": {
+        "path": "artifacts/pipeline-repair-20261122/reward-v2-checks/cleanup023-process-inventory.json",
+        "sha256": "d2699ba338e356a8d9e239272fcbf639470b0604e87197f48b2c9a1c2223c148"
+      },
+      "native": {
+        "path": "artifacts/pipeline-repair-20261122/native-10hz-topple-v2-001/report.json",
+        "sha256": "14588ec4a466c887d77677875eb27d9ae7fb7649363dfc0eb4d1ccd740399e15"
+      },
+      "independent_reward_audit": {
+        "path": "artifacts/pipeline-repair-20261122/native-10hz-topple-v2-001/independent-reward-audit.json",
+        "sha256": "3d01a81834a4e56dc2cd0e074b2201d3fb28ca5bf497f86313787d6228fd36e8"
+      },
+      "independent_native_summary": {
+        "path": "artifacts/pipeline-repair-20261122/native-10hz-topple-v2-001/independent-native-summary.json",
+        "sha256": "bd5b439879fac0129cc048593a48bc1617136973215261b020be7acf0988a014"
+      }
+    }
+  },
+  "changes": [
+    "visual_reward.topple_detector_version: historical default1 -> 2"
+  ],
+  "focused_evidence": [
+    {
+      "receipt": {
+        "path": "artifacts/pipeline-repair-20261122/reward-v2-checks/reward-collector-checks.json",
+        "sha256": "a0849dde988a5f1a101d11bbfc26a0badc63eceaf984dcb3e1e7feebc1128a76"
+      },
+      "xml": {
+        "path": "artifacts/pipeline-repair-20261122/reward-v2-checks/reward-collector-checks.xml",
+        "sha256": "02a391d2da256ec256645642e299b4355e08bfa2b194de8effb0f850d3dcb5ec",
+        "passed_checks": 332
+      }
+    },
+    {
+      "receipt": {
+        "path": "artifacts/pipeline-repair-20261122/reward-v2-checks/monitor-v1-v2-checks.json",
+        "sha256": "c7309e2124768beb8e484d7f19d5964efb907b1ca62355961fa67bd1a4a9d84d"
+      },
+      "xml": {
+        "path": "artifacts/pipeline-repair-20261122/reward-v2-checks/monitor-v1-v2-checks.xml",
+        "sha256": "7b2446745ca5c7051e4d7a0c9373ec05e1068ef00bf829a69483a0a9622c10c1",
+        "passed_checks": 95
+      }
+    },
+    {
+      "receipt": {
+        "path": "artifacts/pipeline-repair-20261122/reward-v2-checks/boundary-planned-revision-final.json",
+        "sha256": "45723817e260225bc5c11937831778a0ca0e644a3d94cc32d1a520f75e7a73e6"
+      },
+      "xml": {
+        "path": "artifacts/pipeline-repair-20261122/reward-v2-checks/boundary-planned-revision-final.xml",
+        "sha256": "acb8014e543a2a76d3054ad11aa4ae9cc483117974a4ca53c2be57af6b41fe9b",
+        "passed_checks": 125
+      }
+    }
+  ],
+  "review": {
+    "path": "artifacts/pipeline-repair-20261122/reward-v2-checks/archived-trajectory-replay/report.json",
+    "sha256": "bf63938220ef6e34799dd48d7266c517c344409c0d9b50f5607006977c51114f"
+  },
+  "retained": "Fixed window, completed policy201, all model/PPO/timing/history/lease/clock/retry settings; preview open."
+}

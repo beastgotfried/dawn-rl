@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "kind": "focused_reward_v2_and_legacy_validation",
+  "completed_at_utc": "2026-11-22T11:27:58.735851+00:00",
+  "passed": true,
+  "pytest_exit_code": 0,
+  "summary": {
+    "tests": "332",
+    "failures": "0",
+    "errors": "0",
+    "skipped": "0",
+    "time": "1.676"
+  },
+  "runtime_environment": {
+    "OMP_WAIT_POLICY": "PASSIVE",
+    "KMP_BLOCKTIME": "0"
+  },
+  "test_files": [
+    "tests/test_topple_reward_v2.py",
+    "tests/test_topple_reward_v2_audit.py",
+    "tests/test_topple_reward.py",
+    "tests/test_topple_reward_audit.py",
+    "tests/test_visual_reward.py",
+    "tests/test_visual_reward_integration.py",
+    "tests/test_visual_reward_timing.py"
+  ],
+  "junit_xml": "artifacts/pipeline-repair-20261122/reward-v2-checks/reward-collector-checks.xml",
+  "junit_sha256": "02a391d2da256ec256645642e299b4355e08bfa2b194de8effb0f850d3dcb5ec",
+  "source_sha256": {
+    "src/dawn_rl/visual_reward.py": "6f3410a342ef20588f65041280c5a537398049d60fd036ad5199eff582202657",
+    "src/dawn_rl/live_training.py": "8137a158af1c0edf7b0ea33469967fbf6759477d20179ab4424f4115787777cc",
+    "tests/test_topple_reward_v2.py": "ef0d9557846a279eba6d3dadda8dd9ba3f6ff19ad8af8cad6f392ec055f9fc63",
+    "tests/test_topple_reward_v2_audit.py": "b82fc5864822ce48927ef259dde5d26dee517a2c2042c04e1ce0a9e0b5a47aa1"
+  },
+  "source_changes_after_stopped_clear": false,
+  "scope": "Scalar tracker, collector provenance, existing visual reward integration and timing checks only; no native canary or learning claim."
+}

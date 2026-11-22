@@ -213,8 +213,8 @@ class EmulatorStreamConfig:
                 raise ValueError(f"{name} must be finite")
             if value < 0 or (value == 0 and name != "source_uncertainty_seconds"):
                 raise ValueError(f"{name} is out of range")
-        if self.max_action_age_seconds > 0.2:
-            raise ValueError("action freshness must not exceed 200 ms")
+        if self.max_action_age_seconds > 0.25:
+            raise ValueError("action freshness must not exceed 250 ms")
         if self.rpc_timeout_seconds >= self.max_action_age_seconds:
             raise ValueError("RPC timeout must be shorter than the action freshness bound")
         if self.guardian_timeout_seconds <= self.rpc_timeout_seconds:

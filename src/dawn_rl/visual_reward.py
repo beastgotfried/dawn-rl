@@ -27,6 +27,7 @@ class VisualRewardConfig:
     topple_min_rotation_degrees: float = 14.0
     topple_incident_cap: float = 0.5
     topple_episode_cap: float = 1.0
+    topple_detector_version: int = 1
 
     def __post_init__(self):
         for name, value in vars(self).items():
@@ -40,14 +41,17 @@ class VisualRewardConfig:
             raise ValueError("topple tilt must be in (0, 180)")
         if self.topple_sustain_seconds <= 0 or not 0 < self.topple_min_rotation_degrees <= 90:
             raise ValueError("topple confirmation needs positive duration and rotation")
+        if type(self.topple_detector_version) is not int or self.topple_detector_version not in (1, 2):
+            raise ValueError("unknown topple detector version")
 
 
 class ToppleRiskTracker:
     """Small source-time cost; accepted image poses are not contact estimates.
 
-    Three consecutive accepted high-tilt poses must rotate outward by at least
-    the configured deadband. Wrapped jumps above45 degrees or360deg/s abstain.
-    The latter bounds reject ambiguous pose flips; they are not physical limits.
+    Version one uses three consecutive accepted high-tilt poses. Version two
+    accumulates a scalar excursion and retains a confirmed incident until
+    measured recovery. Wrapped jumps above45 degrees or360deg/s abstain.
+    These bounds reject ambiguous pose flips; they are not physical limits.
     No unobserved interval or past confirmation interval is charged later.
     """
 
@@ -63,9 +67,17 @@ class ToppleRiskTracker:
         self.samples = deque(maxlen=3)
         self.started = None
         self.incident_paid = 0.0
+        self._excursion_last = None
+        self._excursion_anchor = 0.0
+        self._excursion_peak = 0.0
+        self._excursion_count = 0
+        self._excursion_confirmed = False
 
     def observe(self, angle, timestamp, *, contiguous, eligible):
+        if self.config.topple_detector_version == 2:
+            return self._observe_excursion(angle, timestamp, contiguous=contiguous, eligible=eligible)
         info = dict(reward_topple_risk=0.0, topple_risk_confirmed=False,
+                    topple_detector_version=1,
                     topple_risk_dt_seconds=0.0, topple_risk_sustained_seconds=0.0,
                     topple_risk_sample_count=0, topple_risk_outward_degrees=0.0,
                     topple_risk_outward_rate_deg_s=0.0, topple_risk_charged_seconds=0.0)
@@ -107,6 +119,81 @@ class ToppleRiskTracker:
                         topple_risk_outward_degrees=rotation,
                         topple_risk_outward_rate_deg_s=rotation/span if span > 0 else 0.0,
                         topple_risk_charged_seconds=charged)
+        info.update(topple_penalty_incident_total=self.incident_paid,
+                    topple_penalty_episode_total=self.episode_paid)
+        return info
+
+    def _observe_excursion(self, angle, timestamp, *, contiguous, eligible):
+        """Version two retains a bounded scalar excursion, not a pose window.
+
+        A confirmed excursion remains active through a flat pose or a small
+        inward correction. It charges only newly observed intervals *after*
+        confirmation. Recovery, missing evidence and ambiguous jumps end the
+        incident; none of those breaks reset the episode cap. This is measured
+        posture risk, with no inferred wheel contact or airborne state.
+        """
+        cfg = self.config
+        info = dict(reward_topple_risk=0.0, topple_detector_version=2,
+                    topple_risk_confirmed=False, topple_risk_persisting=False,
+                    topple_risk_dt_seconds=0.0, topple_risk_sustained_seconds=0.0,
+                    topple_risk_sample_count=0, topple_risk_outward_degrees=0.0,
+                    topple_risk_outward_rate_deg_s=0.0, topple_risk_charged_seconds=0.0,
+                    topple_risk_anchor_angle_deg=0.0, topple_risk_peak_angle_deg=0.0)
+        if not contiguous:
+            self.break_streak()
+        if not eligible or angle is None or cfg.topple_cost_per_second == 0:
+            self.break_streak()
+        else:
+            absolute = abs(angle)
+            dt = 0.0
+            rate = 0.0
+            if self._excursion_last is not None:
+                previous_time, previous_angle = self._excursion_last
+                dt = timestamp-previous_time
+                wrapped = (angle-previous_angle+180.0) % 360.0-180.0
+                drawdown = self._excursion_peak-absolute
+                broken = (dt <= 0 or dt > cfg.max_sample_gap_seconds
+                          or abs(wrapped) > 45.0 or abs(wrapped)/dt > 360.0)
+                recovered = ((absolute < 60.0 or drawdown >= 10.0)
+                             if self._excursion_confirmed else
+                             (absolute < cfg.topple_tilt_degrees or drawdown > 5.0))
+                if broken or recovered:
+                    self.break_streak()
+                    dt = 0.0
+                else:
+                    rate = (absolute-abs(previous_angle))/dt
+            if self._excursion_last is None and absolute >= cfg.topple_tilt_degrees:
+                self.started = timestamp
+                self._excursion_anchor = self._excursion_peak = absolute
+                self._excursion_count = 0
+            if self.started is not None:
+                was_confirmed = self._excursion_confirmed
+                self._excursion_count += 1
+                self._excursion_peak = max(self._excursion_peak, absolute)
+                duration = timestamp-self.started
+                outward = max(0.0, absolute-self._excursion_anchor)
+                self._excursion_confirmed = (was_confirmed or
+                    (self._excursion_count >= 3 and duration >= cfg.topple_sustain_seconds
+                     and outward >= cfg.topple_min_rotation_degrees))
+                # The confirmation interval is deliberately not backfilled.
+                charged = dt if was_confirmed else 0.0
+                cost = min(charged*cfg.topple_cost_per_second,
+                           max(0.0, cfg.topple_incident_cap-self.incident_paid),
+                           max(0.0, cfg.topple_episode_cap-self.episode_paid))
+                self.incident_paid += cost
+                self.episode_paid += cost
+                self._excursion_last = (timestamp, angle)
+                info.update(reward_topple_risk=-cost,
+                            topple_risk_confirmed=self._excursion_confirmed,
+                            topple_risk_persisting=was_confirmed,
+                            topple_risk_dt_seconds=dt,
+                            topple_risk_sustained_seconds=duration,
+                            topple_risk_sample_count=self._excursion_count,
+                            topple_risk_outward_degrees=outward,
+                            topple_risk_outward_rate_deg_s=rate,
+                            topple_risk_charged_seconds=charged,
+                            topple_risk_anchor_angle_deg=self._excursion_anchor,
+                            topple_risk_peak_angle_deg=self._excursion_peak)
         info.update(topple_penalty_incident_total=self.incident_paid,
                     topple_penalty_episode_total=self.episode_paid)
         return info

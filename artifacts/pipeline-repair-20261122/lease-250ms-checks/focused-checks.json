@@ -1,0 +1,228 @@
+{
+  "schema_version": 1,
+  "kind": "lease_250ms_headroom_guard_checks",
+  "generated_at": "2026-11-22T11:48:54.075593+00:00",
+  "passed": true,
+  "test_count": 95,
+  "test_results": [
+    {
+      "path": "artifacts/pipeline-repair-20261122/lease-250ms-checks/focused-checks.xml",
+      "sha256": "ce9269b1c37571e63c72587ce54ca59de837813ea5fdf1b646361b5ef5dcd11c",
+      "bytes": 14567,
+      "tests": 95,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    }
+  ],
+  "configuration_before": {
+    "path": "configs/hcr-live-10hz-visual-v4.json",
+    "sha256": "105f11c0081e8c78b2e491ac67be789fea91579c462ddf0b9f31e29b2a9f1b6a",
+    "bytes": 2632
+  },
+  "configuration_after": {
+    "path": "configs/hcr-live-10hz-visual-v5.json",
+    "sha256": "8ffe334c9503298d1e8fffaf76af925b281a2f8599ce6f798e938128e69d40d3",
+    "bytes": 2634
+  },
+  "source_evidence": [
+    {
+      "path": "src/dawn_rl/emulator_stream.py",
+      "sha256": "27baaa9dbf3beb399eccc602434b64edb2163603779eb11381ced29fbb98b4e7",
+      "bytes": 58027
+    },
+    {
+      "path": "src/dawn_rl/live_env.py",
+      "sha256": "7728700922f50bdf09c20d9769e070961cc55b6bfc1a691de5cef8390f599473",
+      "bytes": 88482
+    },
+    {
+      "path": "src/dawn_rl/realtime.py",
+      "sha256": "0794ba19a1e34d6aeefaefbc718b8b746e20b68cbe83fdfc9ebfddfaa18bbc30",
+      "bytes": 18521
+    },
+    {
+      "path": "src/dawn_rl/live_training.py",
+      "sha256": "8137a158af1c0edf7b0ea33469967fbf6759477d20179ab4424f4115787777cc",
+      "bytes": 71855
+    },
+    {
+      "path": "src/dawn_rl/visual_reward.py",
+      "sha256": "6f3410a342ef20588f65041280c5a537398049d60fd036ad5199eff582202657",
+      "bytes": 19612
+    },
+    {
+      "path": "src/dawn_rl/hud_observations.py",
+      "sha256": "b3056fa1d8590df5f264b031f7e6a4edf438917b4bb161aa93d369f936d0d26a",
+      "bytes": 19276
+    },
+    {
+      "path": "src/dawn_rl/stream_frames.py",
+      "sha256": "33e8a298ceb8de71e096afc4db3e955971186ccc4642464d1b47cd278d9d1c08",
+      "bytes": 12897
+    },
+    {
+      "path": "scripts/hcr_monitor/record_monitor_verification.py",
+      "sha256": "219786b3931cfab707b799933f630b8ea6145ccbd6c1efd277855461b9ab6a8d",
+      "bytes": 43966
+    },
+    {
+      "path": "tests/test_lease_headroom_250ms.py",
+      "sha256": "be393619361a7919a408702ee89ec7e2d6329338985b35ea34126e925149155e",
+      "bytes": 8603
+    },
+    {
+      "path": "tests/test_emulator_stream.py",
+      "sha256": "2a267998c245d78f184c75ec9c8b3b0d171a71bd1154eac25467ec8a91c7f444",
+      "bytes": 30041
+    },
+    {
+      "path": "tests/test_live_env.py",
+      "sha256": "8a188972b320fddfdd920a8703ee7cef73f1bbff4c079736804fff623b590db5",
+      "bytes": 58122
+    }
+  ],
+  "historical_failure_evidence": [
+    {
+      "path": "artifacts/hcr-10hz-024/launch-error.json",
+      "sha256": "a2022f4a7b26bef1429cf5d816111a5d4fbee82804f179211b551908a8afe25e",
+      "bytes": 75197
+    },
+    {
+      "path": "artifacts/hcr-10hz-024/runtime-profile.json",
+      "sha256": "844fd3fc1889f34a99b5eded439b1a6dfd2de3bc8200726cb957f5092068a1ed",
+      "bytes": 10811
+    },
+    {
+      "path": "artifacts/hcr-10hz-024/independent-control-path-diagnosis.json",
+      "sha256": "5bacd8882b55b61e76353c24c3c050c7c0ef9699a0d4a02df5cc2e3b53836fd0",
+      "bytes": 6833
+    },
+    {
+      "path": "artifacts/hcr-10hz-024/capture-diagnostics-failure.json",
+      "sha256": "1f32bd3ace718828809440a616fe928884a2ff6bfdde43cb3ef84e1ffac23352",
+      "bytes": 739047
+    },
+    {
+      "path": "artifacts/hcr-10hz-024/configuration.json",
+      "sha256": "105f11c0081e8c78b2e491ac67be789fea91579c462ddf0b9f31e29b2a9f1b6a",
+      "bytes": 2632
+    },
+    {
+      "path": "artifacts/hcr-10hz-024/readiness.json",
+      "sha256": "ebb84e96d69207b409fdd0f2cf21604fc475138e51c8f7eef8f89449593d198e",
+      "bytes": 2071
+    },
+    {
+      "path": "artifacts/hcr-10hz-024/failure-frames/manifest.json",
+      "sha256": "545a7673af1be4de4a95e24f4ee607fe4c304891097cfa9de6ae67412c6f7a78",
+      "bytes": 3997
+    }
+  ],
+  "recorded_counterfactual_arithmetic": {
+    "prior_inference_median_ms": 3.2447090197820216,
+    "recorded_inference_ms": 41.99425000115298,
+    "recorded_input_age_at_inference_start_ms": 58.05873469216749,
+    "old_lease_ms": 200,
+    "candidate_lease_ms": 250,
+    "old_lease_remaining_at_inference_end_ms": 0.775853666709736,
+    "recorded_failure_latch_after_old_lease_ms": 0.17389634740538895,
+    "candidate_headroom_at_recorded_failure_latch_ms": 49.82610364095308,
+    "unchanged_next_slot_remaining_at_recorded_failure_latch_ms": 26.523583073867485,
+    "exact_dispatch_check_time_retained": false
+  },
+  "checks": [
+    {
+      "name": "v5_changes_exactly_two_lease_settings",
+      "status": "passed"
+    },
+    {
+      "name": "original_200ms_recorded_expiry_still_rejects",
+      "status": "passed"
+    },
+    {
+      "name": "250ms_arithmetic_covers_recorded_predispatch_latch",
+      "status": "passed"
+    },
+    {
+      "name": "250ms_expiry_and_100ms_control_slot_independently_reject",
+      "status": "passed"
+    },
+    {
+      "name": "replacement_ack_after_expiry_rejects",
+      "status": "passed"
+    },
+    {
+      "name": "fresh_frame_cannot_rescue_stale_policy_source",
+      "status": "passed"
+    },
+    {
+      "name": "capture_bound_expiry_cannot_be_dispatch_renewed",
+      "status": "passed"
+    },
+    {
+      "name": "reused_source_sequence_cannot_renew",
+      "status": "passed"
+    },
+    {
+      "name": "physical_watchdog_releases_after_deadline",
+      "status": "passed"
+    },
+    {
+      "name": "complete_transport_module_and_selected_live_environment_guards",
+      "status": "passed"
+    }
+  ],
+  "preserved_failed_invocations": [
+    {
+      "receipt": {
+        "path": "artifacts/pipeline-repair-20261122/lease-250ms-checks/initial-system-python-checks.xml",
+        "sha256": "14e1343709a6f3687ed4fa5f1f7c39b8ea6680acd77d38a9e0d63ab6fd39d6c0",
+        "bytes": 6331,
+        "tests": 25,
+        "failures": 2,
+        "errors": 0,
+        "skipped": 2
+      },
+      "cause": "System Python lacks grpc: transport and new test module skipped; two old fake-clock fixtures lack thread_time_ns. This invocation is not passed admission evidence."
+    },
+    {
+      "receipt": {
+        "path": "artifacts/pipeline-repair-20261122/lease-250ms-checks/initial-stale-fixture-checks.xml",
+        "sha256": "599a70fbee4e9264424c399ec76e4e82e148f4dca0f312bf0416ed1d233a5a2f",
+        "bytes": 29519,
+        "tests": 93,
+        "failures": 6,
+        "errors": 0,
+        "skipped": 0
+      },
+      "cause": "Six preexisting transport __new__ fixture instances omit current local diagnostic storage. New guard tests passed; full invocation failed."
+    },
+    {
+      "receipt": {
+        "path": "artifacts/pipeline-repair-20261122/lease-250ms-checks/interrupted-stale-thread-fixture-checks.xml",
+        "sha256": "12f2dc280c643fdf83e2e75996ff1e00504e14ccaeebd505daffd59b25c39d2e",
+        "bytes": 15333,
+        "tests": 95,
+        "failures": 1,
+        "errors": 0,
+        "skipped": 0
+      },
+      "cause": "Old synchronous capture fixture suppresses every Thread including new HUD preprocessing worker; own pytest was interrupted at its blocked future. Fixture now suppresses only capture thread and closes real preparation worker."
+    }
+  ],
+  "fixture_changes": [
+    "Populate local diagnostic stores for three __new__ transport fixtures, preserve secret sanitization assertions.",
+    "Provide thread_time_ns in two patched clocks.",
+    "Keep synchronous capture driver while allowing and closing its actual HUD preparation worker."
+  ],
+  "production_changes_by_this_verifier": false,
+  "limitations": [
+    "The 250 ms lease is an explicitly authorized bounded headroom mitigation, not a proven root-cause repair.",
+    "Recorded024 remains failed startup with13 partial decisions; no status/events/checkpoint or learning is inferred.",
+    "The recorded failure-latch timestamp is a conservative stand-in for the unretained exact dispatch-check timestamp.",
+    "The deterministic mock uses its existing ACK delay; no native inference or acknowledgement was replayed.",
+    "Native canary validation is required separately before admission; future latency spikes can still exceed unchanged input/selection/slot or new lease bounds.",
+    "No host, source producer, GPU, GIL, or scheduler cause follows from the retained wall-only timing evidence."
+  ]
+}

@@ -33,6 +33,7 @@ from .live_env import LiveEnvironmentError, LiveTimingError, TerminalBeforeDispa
 from .ppo import PPOTrainer, RolloutBatch
 from .race_vision import RewardUnavailable
 from .thread_runtime import collection_thread_qos
+from .training_boundary import consume_reward_boundary
 
 
 class RaceEnvironment(Protocol):
@@ -355,11 +356,57 @@ _TOPPLE_MEASUREMENTS = ("topple_risk_dt_seconds", "topple_risk_sustained_seconds
                         "topple_risk_sample_count", "topple_risk_outward_degrees",
                         "topple_risk_outward_rate_deg_s", "topple_risk_charged_seconds",
                         "topple_penalty_incident_total", "topple_penalty_episode_total")
+_TOPPLE_V2_MEASUREMENTS = ("topple_risk_anchor_angle_deg", "topple_risk_peak_angle_deg")
 _VISUAL_MEASUREMENTS = ("fuel_fraction", "body_angle_deg", "near_vertical_stall_seconds",
                         "stall_penalty_episode_total", "refuel_events_paid", "visual_measurement_ms",
                         "refuel_event_timestamp", "refuel_minimum_increase", "refuel_confirmation_samples",
                         "refuel_confirmation_seconds", "refuel_source_sequence_id", "refuel_detector_version",
-                        "refuel_baseline_fraction", "refuel_minimum_sustained_fraction", *_TOPPLE_MEASUREMENTS)
+                        "refuel_baseline_fraction", "refuel_minimum_sustained_fraction",
+                        *_TOPPLE_MEASUREMENTS, *_TOPPLE_V2_MEASUREMENTS)
+
+
+def _audit_topple_excursion(audit: dict, info: dict, penalty: float) -> None:
+    """Check v2 scalar evidence; independent monitoring also replays history."""
+    required = (*_TOPPLE_MEASUREMENTS, *_TOPPLE_V2_MEASUREMENTS)
+    if any(audit.get(name) is None for name in required):
+        raise CollectionError("topple excursion lacks pose/time/cap evidence")
+    dt, sustained, samples, outward, rate, charged, incident, total = (
+        audit[name] for name in _TOPPLE_MEASUREMENTS)
+    anchor, peak = (audit[name] for name in _TOPPLE_V2_MEASUREMENTS)
+    confirmed, persisting = audit["topple_risk_confirmed"], audit["topple_risk_persisting"]
+    if (samples % 1 or not 0 <= dt <= .25 or not -360 <= rate <= 360
+            or charged > dt+1e-12 or incident > .5+1e-9 or total > 1.+1e-9
+            or incident+1e-9 < penalty or total+1e-9 < incident
+            or penalty > charged*.25+1e-9):
+        raise CollectionError("topple excursion evidence violates time/cap bounds")
+    if samples == 0:
+        if (confirmed or persisting or penalty or
+                any((dt, sustained, outward, rate, charged, incident, anchor, peak))):
+            raise CollectionError("inactive topple excursion contains active evidence")
+        return
+    angle = audit.get("body_angle_deg")
+    if (angle is None or not 60 <= abs(angle) <= 180 or not 65 <= anchor <= peak <= 180
+            or peak+1e-9 < abs(angle)
+            or not math.isclose(outward, max(0., abs(angle)-anchor), abs_tol=1e-8)
+            or info.get("distance_m") is None or info.get("reward_deferred") is True
+            or audit["visual_reward_suppressed"] is not None
+            or (samples == 1 and any((dt, sustained, rate)))
+            or (samples > 1 and (dt <= 0 or sustained+1e-12 < dt))):
+        raise CollectionError("topple excursion lacks eligible contiguous posture evidence")
+    _finite(info["distance_m"], "topple risk measured distance")
+    if confirmed:
+        if (samples < 3 or sustained < .15-1e-12 or peak-anchor < 14-1e-12
+                or peak-abs(angle) >= 10):
+            raise CollectionError("topple excursion lacks sustained outward confirmation")
+    elif (persisting or charged or penalty or abs(angle) < 65 or peak-abs(angle) > 5):
+        raise CollectionError("unconfirmed topple excursion cannot charge or persist")
+    if persisting:
+        if (not confirmed or samples < 4 or dt <= 0
+                or not math.isclose(charged, dt, abs_tol=1e-12)
+                or sustained-dt < .15-1e-12):
+            raise CollectionError("persisting topple excursion lacks a prior confirmation")
+    elif charged or penalty or (confirmed and outward < 14-1e-12):
+        raise CollectionError("topple confirmation cannot backfill a reward interval")
 
 
 def _audit_visual_reward(audit: dict, info: dict, reward: float) -> None:
@@ -380,13 +427,26 @@ def _audit_visual_reward(audit: dict, info: dict, reward: float) -> None:
     audit.update(components)
     for name in _VISUAL_MEASUREMENTS:
         audit[name] = None if info.get(name) is None else _finite(info[name], name)
-    for name in ("stall_penalty_episode_total", "refuel_events_paid", *_TOPPLE_MEASUREMENTS):
+    topple_version = info.get("topple_detector_version", 1)
+    if type(topple_version) is not int or topple_version not in (1, 2):
+        raise CollectionError("unknown topple detector version")
+    audit["topple_detector_version"] = topple_version
+    for name in ("stall_penalty_episode_total", "refuel_events_paid",
+                 *_TOPPLE_MEASUREMENTS, *_TOPPLE_V2_MEASUREMENTS):
+        if topple_version == 2 and name == "topple_risk_outward_rate_deg_s":
+            continue
         if audit.get(name) is not None and audit[name] < 0:
             raise CollectionError("visual reward counters must be nonnegative")
     confirmed = info.get("topple_risk_confirmed", False)
-    if type(confirmed) is not bool:
+    if type(confirmed) is not bool or (topple_version == 2 and "topple_risk_confirmed" not in info):
         raise CollectionError("topple risk confirmation must be an explicit boolean")
     audit["topple_risk_confirmed"] = confirmed
+    persisting = info.get("topple_risk_persisting", False)
+    if type(persisting) is not bool or (topple_version == 1 and persisting):
+        raise CollectionError("topple risk persistence must match its detector version")
+    if topple_version == 2 and "topple_risk_persisting" not in info:
+        raise CollectionError("topple excursion lacks explicit persistence evidence")
+    audit["topple_risk_persisting"] = persisting
     if audit.get("refuel_events_paid") is not None and audit["refuel_events_paid"] % 1:
         raise CollectionError("paid refuel count must be integral")
     if type(info.get("refuel_detected")) is not bool:
@@ -447,7 +507,9 @@ def _audit_visual_reward(audit: dict, info: dict, reward: float) -> None:
                 or audit["stall_penalty_episode_total"]+1e-9 < -components["reward_stall"]):
             raise CollectionError("stall penalty lacks measured posture/distance/time/cap evidence")
         _finite(info["distance_m"], "stall measured distance")
-    if components["reward_topple_risk"] < 0:
+    if topple_version == 2:
+        _audit_topple_excursion(audit, info, -components["reward_topple_risk"])
+    elif components["reward_topple_risk"] < 0:
         if any(audit.get(name) is None for name in _TOPPLE_MEASUREMENTS):
             raise CollectionError("topple risk penalty lacks confirmed pose/time/cap evidence")
         dt, sustained, samples, outward, rate, charged, incident, total = (
@@ -510,7 +572,8 @@ def _extend_terminal(row: dict, previous_info: dict, extension: TerminalBeforeDi
             name: row["audit"].get(name, 0.0 if name == "reward_topple_risk" else None)
             for name in (*_REWARD_COMPONENTS, *_VISUAL_MEASUREMENTS,
                 "distance_m", "refuel_detected", "visual_reward_suppressed", "outcome_observation_captured_at",
-                "refuel_detection_mode", "topple_risk_confirmed",
+                "refuel_detection_mode", "topple_detector_version", "topple_risk_confirmed",
+                "topple_risk_persisting",
                 "outcome_source_sequence_id", "outcome_stream_epoch", "outcome_observation_generation",
                 "outcome_history_invalidations")}
         audit["terminal_extension_components"] = {name: extension_audit[name] for name in _REWARD_COMPONENTS}
@@ -518,7 +581,8 @@ def _extend_terminal(row: dict, previous_info: dict, extension: TerminalBeforeDi
         for name in _REWARD_COMPONENTS:
             audit[name] = row["audit"].get(name, 0.0) + extension_audit[name]
         if row["audit"].get("reward_topple_risk", 0.0) < 0:
-            for name in (*_TOPPLE_MEASUREMENTS, "topple_risk_confirmed"):
+            for name in (*_TOPPLE_MEASUREMENTS, *_TOPPLE_V2_MEASUREMENTS,
+                         "topple_detector_version", "topple_risk_confirmed", "topple_risk_persisting"):
                 audit[name] = row["audit"].get(name)
         # Preserve an event measured in the preceding gameplay part as well.
         audit["refuel_detected"] = row["audit"].get("refuel_detected", False) or extension_audit["refuel_detected"]
@@ -1146,6 +1210,18 @@ def run_training(
             save_checkpoint("checkpoint-latest.pt")
             event("update_completed", **result, **collection_metrics)
             publish("checkpointed")
+            boundary = consume_reward_boundary(directory, state)
+            if boundary and boundary.get("accepted") is True:
+                state["reward_boundary_request_id"] = boundary["request_id"]
+                state["reward_boundary_receipt"] = boundary
+                state["stop_reason"] = "planned_reward_revision"
+                event("reward_boundary_consumed", **boundary)
+                final_status = "stopped"
+                break
+            if boundary:
+                # Invalid/premature requests remain diagnostic, never a failed
+                # collection and never permission to interrupt active driving.
+                state["reward_boundary_request_check"] = boundary
         else:
             state["stop_reason"] = "update_limit"
     except CollectionCancelled:
@@ -1169,6 +1245,8 @@ def run_training(
                 error = exc
         publish(final_status)
         event("run_finished", status=final_status, updates_completed=state["updates_completed"],
+              stop_reason=state.get("stop_reason"),
+              reward_boundary_request_id=state.get("reward_boundary_request_id"),
               transitions_collected=state["transitions_collected"], environment_closed=state["environment_closed"],
               discarded_rollouts=state["discarded_rollouts"], collection_retries=state["collection_retries"],
               failed_collection_attempts=state["failed_collection_attempts"],

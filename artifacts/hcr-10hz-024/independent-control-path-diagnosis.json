@@ -1,0 +1,148 @@
+{
+  "schema_version": 1,
+  "kind": "independent_startup_lease_control_path_diagnosis",
+  "run_dir": "artifacts/hcr-10hz-024",
+  "failure_class": "startup_validation_failure_before_status_or_checkpoint",
+  "reported_failure": "previous held-action lease expired between decisions",
+  "completed_partial_validation_steps": 13,
+  "training_started": false,
+  "learning_claim": "No completed startup validation, rollout or optimizer update is inferred from13partial decisions. Keep original policy201 checkpoint.",
+  "absent_training_artifacts": {
+    "status.json": true,
+    "events.jsonl": true,
+    "validation.json": true,
+    "checkpoint-initial.pt": true,
+    "checkpoint-latest.pt": true
+  },
+  "original_resume_checkpoint": "artifacts/hcr-10hz-023/checkpoint-preserved-policy-201.pt",
+  "original_resume_sha256": "ae881bc074a6f98658a63d4db0f5506eca54703d7f1afec06d540528d48f9556",
+  "exact_evidence_sha256": {
+    "launch-error.json": "a2022f4a7b26bef1429cf5d816111a5d4fbee82804f179211b551908a8afe25e",
+    "runtime-profile.json": "844fd3fc1889f34a99b5eded439b1a6dfd2de3bc8200726cb957f5092068a1ed",
+    "capture-diagnostics-failure.json": "1f32bd3ace718828809440a616fe928884a2ff6bfdde43cb3ef84e1ffac23352",
+    "configuration.json": "105f11c0081e8c78b2e491ac67be789fea91579c462ddf0b9f31e29b2a9f1b6a",
+    "readiness.json": "ebb84e96d69207b409fdd0f2cf21604fc475138e51c8f7eef8f89449593d198e",
+    "failure-frames/manifest.json": "545a7673af1be4de4a95e24f4ee607fe4c304891097cfa9de6ae67412c6f7a78",
+    "src/dawn_rl/live_env.py": "7728700922f50bdf09c20d9769e070961cc55b6bfc1a691de5cef8390f599473",
+    "src/dawn_rl/live_training.py": "8137a158af1c0edf7b0ea33469967fbf6759477d20179ab4424f4115787777cc",
+    "scripts/hcr_monitor/launch_recovered_training.py": "acfe167cccdc35f4cef7fbd8d1a24fe358581e4be27b97dfc8ae75d69b9035ab"
+  },
+  "selection": {
+    "stream_epoch": 0,
+    "episode_id": 1,
+    "sequence_id": 208,
+    "captured_at": 141662.1197516403,
+    "published_at": 141662.130206333,
+    "observed_at": 141662.147399166,
+    "accepted_at": 141662.053490916,
+    "age_seconds": 0.027647525683278218,
+    "selection_limit_seconds": 0.04,
+    "outcome_deadline": 141662.22058047866,
+    "next_control_tick": 141662.2472779581,
+    "action_expires_at": 141662.22058047866,
+    "valid_frames": 4,
+    "reason": "selected"
+  },
+  "inference_interval": [
+    141662.177810375,
+    141662.219804625
+  ],
+  "image_interval": [
+    141662.177744708,
+    141662.177803333
+  ],
+  "failed_at": 141662.220754375,
+  "held_until": 141662.22058047866,
+  "next_control_tick": 141662.2472779581,
+  "arithmetic": {
+    "selection_to_collector_images_start_ms": 30.345542007125914,
+    "collector_images_ms": 0.05862500984221697,
+    "images_end_to_inference_start_ms": 0.007041991921141744,
+    "inference_ms": 41.99425000115298,
+    "inference_end_to_failure_latch_ms": 0.9497500141151249,
+    "input_age_at_inference_start_ms": 58.05873469216749,
+    "old_lease_remaining_at_selection_ms": 73.18131267675199,
+    "old_lease_remaining_at_inference_start_ms": 42.77010366786271,
+    "old_lease_remaining_at_inference_end_ms": 0.775853666709736,
+    "failure_latch_after_old_lease_ms": 0.17389634740538895,
+    "next_slot_remaining_at_failure_latch_ms": 26.523583073867485
+  },
+  "prior_inference_median_ms": 3.2447090197820216,
+  "overlapping_gc": [],
+  "near_failure_frames": [
+    {
+      "sequence_id": 208,
+      "captured_at": 141662.1197516403,
+      "received_at": 141662.127980666,
+      "published_at": 141662.130206333,
+      "generation": 125,
+      "invalidations": 101,
+      "valid_frames": 4
+    },
+    {
+      "sequence_id": 209,
+      "captured_at": 141662.1365045986,
+      "received_at": 141662.145605958,
+      "published_at": 141662.161004583,
+      "generation": 125,
+      "invalidations": 101,
+      "valid_frames": 4
+    },
+    {
+      "sequence_id": 210,
+      "captured_at": 141662.15454048727,
+      "received_at": 141662.16452225,
+      "published_at": 141662.200160583,
+      "generation": 125,
+      "invalidations": 101,
+      "valid_frames": 4
+    },
+    {
+      "sequence_id": 211,
+      "captured_at": 141662.17136854742,
+      "received_at": 141662.203672541,
+      "published_at": 141662.214834083,
+      "generation": 125,
+      "invalidations": 101,
+      "valid_frames": 4
+    }
+  ],
+  "observed_mechanism": "Selected genuine frame then synchronous post-selection processing and inference exhausted the remaining old source-bound held-action lease before replacement dispatch. The next control-slot deadline had not expired.",
+  "localization_limits": [
+    "The30.3455ms interval before collector image-copy includes visual reward, environment image copying and collector validation; those stages were not individually retained in this main wrapper.",
+    "The41.99425ms inference interval wraps model/action-distribution/integrity checks; CPU time and individual substages are unavailable.",
+    "The0.94975ms interval from inference end to failure latch includes transition audit, next loop checks, capture snapshot retrieval and failure diagnosis. The exact dispatch-check timestamp is not retained.",
+    "No evidence establishes host, source producer, GPU, GIL, or scheduler cause; wall-only durations cannot do so.",
+    "Source frame211 had published before inference returned; no subsequent wait for a new frame is proven."
+  ],
+  "repair_assessment": {
+    "proved_scoped_repair": null,
+    "automatic_unchanged_retry_justified": false,
+    "tighter_selection_counterfactual": "20ms selection would reject209/210/211, published at24.50/45.62/43.47ms age; no retained qualifying successor before the original lease deadline.",
+    "threshold_increase": "General80ms freshness already passed at58.059ms inputage; changing it cannot fix this failure. No lease relaxation recommended.",
+    "next_diagnostic": "Add bounded CPU/wall substage evidence to main launch profiling for visual reward, environment step, model forward/distribution and collector audit; native probe already retains more detailed stages. Diagnostic work is not a claimed repaired run."
+  },
+  "cleanup": {
+    "halt_confirmed": true,
+    "transport": {
+      "failure_code": null,
+      "closed": true,
+      "stop_requested": true,
+      "bridge_alive": false,
+      "guardian_alive": false,
+      "receive_progress": {
+        "stage": "stopped",
+        "entered_at": 141662.681572833,
+        "observed_at": 141662.7741705,
+        "source_sequence_id": 240,
+        "captured_at": 141662.66965145682,
+        "received_at": 141662.679844583,
+        "decoded_at": 141662.680100875,
+        "shared_published_at": 141662.680171833,
+        "grpc_deserialize_started_at": 141662.679481125,
+        "grpc_deserialize_completed_at": 141662.679645458,
+        "grpc_iterator_returned_at": 141662.679663208
+      }
+    }
+  }
+}

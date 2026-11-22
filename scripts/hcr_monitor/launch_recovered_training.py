@@ -1,7 +1,7 @@
 """Bounded timing observation around the unchanged live training CLI."""
 from pathlib import Path
 from collections import deque
-import argparse,datetime,gc,json,os,subprocess,time,hashlib,math,tempfile,fcntl,shlex,xml.etree.ElementTree as ET
+import argparse,datetime,gc,json,os,subprocess,time,hashlib,math,tempfile,fcntl,shlex,threading,xml.etree.ElementTree as ET
 
 
 def _require(condition, message):
@@ -212,7 +212,79 @@ def _export_capture_diagnostics(run, env, *, collection_index, passed):
  return status
 
 
-def _record_collection_profile(run, env, record, *, gc_events, inference, image_copy, collections, diagnostic_errors):
+class _BoundedStageProfile:
+ """Scalar-only collection trace; no file I/O or process-resource snapshots.
+
+ Nested stages overlap and must not be summed. Calling-thread CPU excludes
+ native worker threads; elapsed minus CPU is not a causal diagnosis.
+ """
+ def __init__(self, capacity=8192):
+  if type(capacity) is not int or not 1<=capacity<=32768:raise ValueError('invalid profile capacity')
+  self.rows=deque(maxlen=capacity);self.total=0;self.dropped=0;self.active=False
+
+ def measured(self, stage, original, legacy_rows=None):
+  def call(*args,**kwargs):
+   if not self.active:return original(*args,**kwargs)
+   started=time.monotonic();cpu_started=time.thread_time_ns()
+   try:return original(*args,**kwargs)
+   finally:
+    # Never replace the result or exception with a diagnostic append failure.
+    try:
+     ended=time.monotonic();cpu_seconds=(time.thread_time_ns()-cpu_started)/1e9
+     if legacy_rows is not None:legacy_rows.append((started,ended))
+     self.rows.append((stage,started,ended,cpu_seconds,threading.get_native_id()))
+     self.total+=1
+    except BaseException:
+     self.dropped+=1
+  return call
+
+ def snapshot(self, env):
+  halted=getattr(env,'_halted',False) is True;closed=getattr(env,'_closed',False) is True
+  result={'schema_version':1,'scope':'bounded_recent_collection_stages_only',
+          'available':halted or closed,'capacity':self.rows.maxlen,'total_entries':self.total,
+          'retained_entries':len(self.rows),'evicted_entries':max(0,self.total-len(self.rows)),
+          'diagnostic_append_failures':self.dropped,'halted':halted,'closed':closed,
+          'clock':'host_monotonic_seconds','cpu_scope':'calling_thread_cpu_only; native worker CPU is excluded',
+          'limitations':['Nested stage intervals overlap; do not sum them.',
+                        'Elapsed minus calling-thread CPU cannot identify scheduler, GIL, source or transport causation.',
+                        'Ring retains only recent entries; earlier collection/startup evidence may be evicted.',
+                        'Collection only: PPO optimization and model warmup are not traced.']}
+  if not result['available']:
+   result['reason']='halt_or_close_unconfirmed';return result
+  result['retained_started_at']=min((row[1] for row in self.rows),default=None)
+  result['retained_ended_at']=max((row[2] for row in self.rows),default=None)
+  result['entries']=[dict(zip(('stage','started_at','ended_at','thread_cpu_seconds','native_thread_id'),row)) for row in self.rows]
+  return result
+
+
+def _install_collection_stage_hooks(profile, training, model_class, env_class, inference, image_copy):
+ """Patch only known call boundaries; return an exact restoration callback."""
+ originals=[]
+ def hook(owner,name,stage,legacy=None,static=False):
+  original=owner.__dict__[name]
+  function=original.__func__ if static else original
+  replacement=profile.measured(stage,function,legacy)
+  originals.append((owner,name,original))
+  setattr(owner,name,staticmethod(replacement) if static else replacement)
+ try:
+  hook(training,'_sample','inference',inference)
+  hook(training,'_images','collector_images',image_copy)
+  hook(training,'_audit_observation','collector_observation_audit')
+  hook(training,'_audit_visual_reward','collector_visual_reward_audit')
+  hook(model_class,'forward','model_forward')
+  hook(model_class,'get_action_and_value','action_distribution')
+  hook(env_class,'step','environment_step')
+  hook(env_class,'_advance_reward','visual_reward')
+  hook(env_class,'_copy_images','environment_image_copy',static=True)
+ except BaseException:
+  for owner,name,original in reversed(originals):setattr(owner,name,original)
+  raise
+ def restore():
+  for owner,name,original in reversed(originals):setattr(owner,name,original)
+ return restore
+
+
+def _record_collection_profile(run, env, record, *, gc_events, inference, image_copy, collections, diagnostic_errors, stages=None):
  """Never replace a collector result/error with a post-halt reporting failure."""
  try:
   record['capture_diagnostics']=_export_capture_diagnostics(
@@ -224,6 +296,7 @@ def _record_collection_profile(run, env, record, *, gc_events, inference, image_
   payload={'automatic_gc_enabled':gc.isenabled(),'gc':list(gc_events),
            'inference':list(inference),'image_copy':list(image_copy),'collections':collections,
            'diagnostic_write_errors':list(diagnostic_errors)}
+  if stages is not None:payload['stages']=stages.snapshot(env)
   _atomic_write_diagnostics(run/'runtime-profile.json',payload)
  except BaseException as error:
   # Retain a fixed category for the next successful profile write. A failing
@@ -741,6 +814,144 @@ def _validate_completed_initial_checkpoint(manifest, previous, previous_state, r
          'rng_scope':'Action RNG may advance during no-learning startup validation; saved initial RNG is preserved.'}
 
 
+def _validate_planned_reward_revision(manifest, previous, state, resume, config_hash, *, new_window):
+ """Admit an explicitly requested clean reward revision in the SAME window.
+
+ This is separate from failed recovery and completed-canary admission. No
+ failed/discarded work can be relabeled a planned stop by this branch.
+ """
+ _require(not new_window,'planned reward revision must retain the original window')
+ approval=manifest.get('recovery_validation',{})
+ request=manifest.get('planned_reward_revision_request')
+ _require(approval.get('kind')=='user_authorized_reward_revision'
+          and isinstance(request,dict) and request.get('kind')=='user_authorized_reward_revision',
+          'explicit planned reward revision is missing')
+ request_id=request.get('id')
+ _require(isinstance(request_id,str) and 8<=len(request_id)<=160
+          and request_id.strip()==request_id and request.get('consumed') is False,
+          'planned reward revision request is invalid or consumed')
+ history=manifest.get('consumed_reward_revision_request_ids',[])
+ _require(isinstance(history,list) and all(isinstance(x,str) for x in history) and request_id not in history,
+          'planned reward revision request was already used')
+ _require(request.get('from_run_dir')==str(previous)
+          and request.get('window_id')==manifest.get('window_id')
+          and isinstance(request.get('window_id'),str) and bool(request['window_id'])
+          and request.get('monitor_stop_after_utc')==manifest.get('monitor_stop_after_utc'),
+          'planned reward revision predecessor/window/cutoff mismatch')
+ now=datetime.datetime.now(datetime.timezone.utc)
+ _require(_timestamp(state.get('started_at_utc'))<=_timestamp(request.get('requested_at_utc'))<=now
+          <_timestamp(manifest.get('monitor_stop_after_utc')),'planned reward revision request is expired or predates run')
+ _require(state.get('status')=='stopped' and state.get('stop_reason') in {'cancelled','planned_reward_revision'}
+          and state.get('environment_closed') is True and not state.get('error') and not state.get('cleanup_error'),
+          'planned reward predecessor did not stop cleanly at a checkpoint boundary')
+ for key in ('discarded_rollouts','failed_collection_attempts','discarded_completed_steps','collection_retries'):
+  _require(type(state.get(key)) is int and state[key]==0,'planned reward predecessor has '+key)
+ _require(state.get('limits',{}).get('max_collection_retries')==0
+          and state.get('last_rollout',{}).get('halt_confirmed') is True,
+          'planned reward predecessor lacks zero retries or confirmed halt')
+ count=state.get('updates_completed')
+ _require(type(count) is int and count>0,'planned reward predecessor has no completed update')
+ durable=state.get('durable_checkpoint') or {}
+ counters=durable.get('learner_counters') or {}
+ initial=state.get('initial_counters') or {}
+ names=('policy_version','optimizer_steps','rollouts_processed','transitions_processed')
+ _require(all(type(counters.get(k)) is int and type(initial.get(k)) is int and counters[k]>initial[k] for k in names)
+          and counters==state.get('learner_counters'),'planned reward durable counters did not advance cleanly')
+ _require(counters['policy_version']==initial['policy_version']+count
+          and counters['rollouts_processed']==initial['rollouts_processed']+count
+          and counters['transitions_processed']==initial['transitions_processed']+state.get('transitions_collected',-1),
+          'planned reward update/transition counters disagree')
+ _require(Path(state.get('last_checkpoint','missing')).resolve()==Path(durable.get('path','missing')).resolve()
+          and durable.get('sha256')==_sha256(resume)==request.get('checkpoint_sha256'),
+          'planned reward resume differs from final durable checkpoint')
+ old_config=previous/'configuration.json'
+ _require(request.get('old_config_sha256')==_sha256(old_config)
+          and request.get('new_config_sha256')==config_hash
+          and approval.get('reward_revision_request_id')==request_id,
+          'planned reward old/new configuration or approval binding mismatch')
+ old=json.loads(old_config.read_text());new=json.loads(Path(manifest['config']).read_text())
+ _require(set(old)==set(new) and all(old[k]==new[k] for k in old if k not in {'reward','visual_reward'}),
+          'planned reward revision changed non-reward configuration')
+ base_keys={'distance_scale','terminal_penalty'}
+ visual_keys={'refuel_bonus','stall_cost_per_second','stall_grace_seconds','stall_episode_cap','near_vertical_degrees'}
+ differences=[]
+ for group,allowed in (('reward',base_keys),('visual_reward',visual_keys)):
+  for key in set(old.get(group,{}))|set(new.get(group,{})):
+   if old.get(group,{}).get(key)!=new.get(group,{}).get(key):
+    _require(key in allowed or (group=='visual_reward' and key.startswith('topple_')),
+             'planned reward revision changed a measurement safeguard: '+group+'.'+key)
+    differences.append(group+'.'+key)
+ _require(bool(differences) and sorted(request.get('changed_parameters',[]))==sorted(differences),
+          'planned reward parameter diff is missing or differs from request')
+ for key,name in (('status_sha256','status.json'),('events_sha256','events.jsonl')):
+  _require(request.get(key)==_sha256(previous/name),'planned reward predecessor evidence changed: '+key)
+ raw=(previous/'events.jsonl').read_bytes()
+ _require(raw.endswith(b'\n'),'planned reward predecessor events are incomplete')
+ events=[json.loads(line) for line in raw.splitlines() if line.strip()]
+ updates=[e for e in events if e.get('event')=='update_completed']
+ _require(len(updates)==count and all(e.get('updated') is True for e in updates)
+          and not any(e.get('event') in {'failed_collection','collection_discarded'} for e in events),
+          'planned reward predecessor contains failed work or mismatched completed updates')
+ _require(updates[-1].get('policy_version')==counters['policy_version']
+          and updates[-1].get('total_optimizer_steps')==counters['optimizer_steps']
+          and sum(e.get('rollout_steps',0) for e in updates)==state['transitions_collected'],
+          'planned reward final update differs from durable checkpoint')
+ final=events[-1] if events else {}
+ _require(final.get('event')=='run_finished' and final.get('status')=='stopped'
+          and final.get('environment_closed') is True and final.get('durable_checkpoint')==durable
+          and final.get('updates_completed')==count and final.get('transitions_collected')==state['transitions_collected']
+          and all(final.get(k)==0 for k in ('discarded_rollouts','collection_retries','failed_collection_attempts','discarded_completed_steps')),
+          'planned reward final event does not match clean durable status')
+ if state['stop_reason']=='planned_reward_revision':
+  receipt_path=previous/'reward-boundary-consumed.json'
+  _require(receipt_path.is_file(),'planned reward boundary receipt is missing')
+  receipt=json.loads(receipt_path.read_text())
+  _require(receipt.get('accepted') is True and receipt.get('request_id')==state.get('reward_boundary_request_id')
+           ==request.get('boundary_request_id') and receipt.get('durable_checkpoint')==durable
+           and receipt.get('window_id')==manifest['window_id']
+           and receipt.get('monitor_stop_after_utc')==manifest['monitor_stop_after_utc'],
+           'planned reward boundary receipt differs from durable stop')
+ evidence=request.get('evidence')
+ _require(isinstance(evidence,dict),'planned reward evidence references are missing')
+ loaded={}
+ for key in ('review','cleanup','native'):
+  ref=evidence.get(key,{})
+  path=Path(ref.get('path','missing'))
+  _require(path.is_file() and ref.get('sha256')==_sha256(path),'planned reward evidence missing/changed: '+key)
+  loaded[key]=json.loads(path.read_text())
+ cleanup=loaded['cleanup'];transport=cleanup.get('cleanup_transport_diagnostics')
+ inventory=cleanup.get('worker_exit_inventory')
+ retained_transport=(isinstance(transport,dict) and transport.get('failure_code') is None
+                     and all(transport.get(k) is v for k,v in (('closed',True),('stop_requested',True),('bridge_alive',False),('guardian_alive',False))))
+ observed_inventory=(isinstance(inventory,dict) and inventory.get('scan_succeeded') is True
+                     and inventory.get('scope')=='all_python_multiprocessing_spawn_workers_and_trainer_children'
+                     and inventory.get('matching_processes')==[]
+                     and inventory.get('trainer_pid')==manifest.get('pid')
+                     and cleanup.get('process_identity')==manifest.get('process_identity')
+                     and _timestamp(inventory.get('observed_at_utc'))>=_timestamp(durable.get('saved_at_utc')))
+ _require(cleanup.get('from_run_dir')==str(previous) and cleanup.get('trainer_absent') is True
+          and cleanup.get('environment_closed') is True and (retained_transport or observed_inventory),
+          'planned reward cleanup lacks absent trainer and directly evidenced exited transport workers')
+ native=loaded['native'];episodes=native.get('episodes')
+ _require(native.get('passed') is True and native.get('config_sha256')==config_hash
+          and native.get('checkpoint_sha256')==request['checkpoint_sha256']
+          and native.get('optimizer_updates')==0 and native.get('initial_counters')==native.get('final_counters')
+          and native.get('initial_counters')==[counters[k] for k in ('policy_version','optimizer_steps','transitions_processed')],
+          'planned reward native validation lacks exact config/checkpoint/no-learning binding')
+ _require(isinstance(episodes,list) and len(episodes)>0
+          and all(e.get('passed') is True and e.get('metrics',{}).get('halt_confirmed') is True
+                  and e.get('metrics',{}).get('transitions',0)>=100 for e in episodes),
+          'planned reward native validation lacks complete passed collections')
+ native_sources=native.get('source_sha256',{})
+ _require(isinstance(native_sources,dict) and set(str(p) for p in Path('src/dawn_rl').glob('*.py'))<=native_sources.keys()
+          and all(Path(p).is_file() and _sha256(Path(p))==h for p,h in native_sources.items()),
+          'planned reward native validation source identity changed')
+ native_cleanup=native.get('cleanup_transport_diagnostics',{})
+ _require(native.get('environment_closed') is True and native_cleanup.get('failure_code') is None
+          and all(native_cleanup.get(k) is v for k,v in (('closed',True),('stop_requested',True),('bridge_alive',False),('guardian_alive',False))),
+          'planned reward native validation cleanup is incomplete')
+
+
 def _preflight(manifest, run, resume, *, new_window):
  old_command=subprocess.run(['ps','-p',str(manifest['pid']),'-o','command='],capture_output=True,text=True).stdout
  if manifest['process_command_marker'] in old_command:raise RuntimeError('Existing trainer still active')
@@ -752,7 +963,11 @@ def _preflight(manifest, run, resume, *, new_window):
  else:
   previous_state=_startup_failure_predecessor(manifest,previous,resume,old_command,new_window=new_window)
  approval=manifest.get('recovery_validation',{})
- if previous_state.get('status')=='completed':
+ planned=approval.get('kind')=='user_authorized_reward_revision'
+ if planned:
+  _require(not new_window,'planned reward revision cannot open a new window')
+  _require(previous_state.get('status')=='stopped','planned reward revision predecessor must be cleanly stopped')
+ elif previous_state.get('status')=='completed':
   _require(not new_window,'completed canary continuation must retain its original window')
   _require(previous_state.get('environment_closed') is True,'completed canary cleanup was not confirmed')
   _require(previous_state.get('stop_reason')=='update_limit'
@@ -778,6 +993,8 @@ def _preflight(manifest, run, resume, *, new_window):
  if hashlib.sha256(Path(configuration['race_calibration']).read_bytes()).hexdigest()!=expected_calibration:raise RuntimeError('Calibration hash mismatch')
  if approval.get('from_run_dir')!=str(previous):raise RuntimeError('Recovery evidence is not for the current failed run')
  config_hash=hashlib.sha256(config_bytes).hexdigest()
+ if planned:
+  _validate_planned_reward_revision(manifest,previous,previous_state,resume,config_hash,new_window=new_window)
  _validate_recovery_evidence(approval,previous,config_hash)
  _runtime_settings(manifest)
  if not new_window:_training_budget(manifest,datetime.datetime.now(datetime.timezone.utc))
@@ -805,6 +1022,8 @@ def main():
  os.environ.update(_runtime_settings(manifest)['cpu_runtime_environment'])
  import dawn_rl.live_training as training
  from dawn_rl.live_cli import main as live_main
+ from dawn_rl.hud_policy import HudImpalaActorCritic
+ from dawn_rl.live_env import LiveRaceEnv
  # Serialize actual launches and repeat all checks against the current manifest.
  # --check reaches neither this lock nor any manifest write or trainer creation.
  with manifest_path.with_suffix('.lock').open('a') as lock:
@@ -831,40 +1050,43 @@ def main():
   for old_key in ('failure_code','verification_file','process_alive','observed_distance_m'):
    manifest.pop(old_key,None)
   manifest['recovery_validation']['consumed']=True
+  if manifest['recovery_validation'].get('kind')=='user_authorized_reward_revision':
+   revision=manifest['planned_reward_revision_request']
+   revision.update(consumed=True,consumed_at_utc=now.isoformat(),to_run_dir=str(run))
+   manifest.setdefault('consumed_reward_revision_request_ids',[]).append(revision['id'])
   manifest['launch_configuration_identity']={'path':manifest['config'],'sha256':config_hash,'validated_at_utc':now.isoformat()}
   _atomic_write_manifest(manifest_path,manifest)
+ os.environ['HCR_TRAINING_WINDOW_ID']=manifest['window_id']
+ os.environ['HCR_TRAINING_CUTOFF_UTC']=manifest['monitor_stop_after_utc']
  gc_events=deque(maxlen=2000);inference=deque(maxlen=2000);image_copy=deque(maxlen=2000);collections=[]
  diagnostic_errors=deque(maxlen=32)
+ stages=_BoundedStageProfile();last_environment=[None]
  gc_starts={}
  def record_gc(phase,info):
   now=time.monotonic();generation=info['generation']
   if phase=='start':gc_starts[generation]=now
   else:gc_events.append({'generation':generation,'start':gc_starts.pop(generation,now),'end':now,'collected':info['collected']})
- def profile_function(original,rows):
-  def measured(*args,**kwargs):
-   before=time.monotonic()
-   try:return original(*args,**kwargs)
-   finally:rows.append((before,time.monotonic()))
-  return measured
  original_collect=training.collect_rollout
  def collect(*args,**kwargs):
   before=time.monotonic();passed=False
+  stages.active=True
   try:
    result=original_collect(*args,**kwargs);passed=True;return result
   finally:
+   stages.active=False
    # Original collector has already attempted halt/release. No I/O in callbacks
    # or in the live action/perception loop.
    try:
     env=args[1] if len(args)>1 else kwargs.get('env')
+    last_environment[0]=env
     _record_collection_profile(run,env,{'start':before,'end':time.monotonic(),'passed':passed},
        gc_events=gc_events,inference=inference,image_copy=image_copy,collections=collections,
-       diagnostic_errors=diagnostic_errors)
+       diagnostic_errors=diagnostic_errors,stages=stages)
    except BaseException:
     # Last-resort diagnostic failures must not replace the original collector
     # outcome, including an exception raised before halt could be confirmed.
     pass
- training._sample=profile_function(training._sample,inference)
- training._images=profile_function(training._images,image_copy)
+ restore_stages=_install_collection_stage_hooks(stages,training,HudImpalaActorCritic,LiveRaceEnv,inference,image_copy)
  training.collect_rollout=collect
  gc.callbacks.append(record_gc)
  print('Training with timing observation; budget',budget,'PID',os.getpid(),flush=True)
@@ -872,6 +1094,17 @@ def main():
  args=['train','--config',manifest['config'],'--resume',manifest['resume_checkpoint'],'--run-dir',str(run),'--device','cpu','--validation-steps',str(settings['validation_steps']),'--rollout-steps',str(settings['rollout_steps']),'--torch-threads',str(settings['torch_threads']),'--max-updates',str(settings['max_updates']),'--max-transitions',str(settings['max_transitions']),'--max-seconds',str(budget),'--max-collection-retries','0','--authorization-file',manifest['authorization_file'],'--menu-command',manifest['menu_command'],'--dashboard-dir','artifacts/network-dashboard']
  if settings['override_discounts']:args.append('--override-discounts')
  try:return live_main(args)
- finally:gc.callbacks.remove(record_gc)
+ finally:
+  stages.active=False
+  training.collect_rollout=original_collect
+  restore_stages()
+  gc.callbacks.remove(record_gc)
+  # A failed halt may not permit export at collection exit. Once live_main
+  # has closed the environment, retain the same bounded ring independently.
+  try:
+   env=last_environment[0]
+   if env is not None and getattr(env,'_closed',False) is True:
+    _atomic_write_diagnostics(run/'runtime-profile-stages-final.json',stages.snapshot(env))
+  except BaseException:pass
 
 if __name__=='__main__':raise SystemExit(main())

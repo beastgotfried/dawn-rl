@@ -1,0 +1,199 @@
+{
+  "schema_version": 1,
+  "kind": "independent_native_v2_canary_audit",
+  "passed": true,
+  "completed_at_utc": "2026-11-22T11:53:23.182873+00:00",
+  "canary": "artifacts/pipeline-repair-20261122/native-10hz-lease250-001",
+  "expected_action_lease_seconds": 0.25,
+  "episodes": [
+    {
+      "index": 0,
+      "transitions": 411,
+      "stream_epochs": [
+        0
+      ],
+      "observed_source_hz": 60.000417405716185,
+      "reported_action_hz": 10.000692761403625,
+      "independent_action_hz": 10.000692761403625,
+      "action_interval_p95_ms": 100.91101904690731,
+      "action_interval_max_ms": 105.6526250031311,
+      "preinference_age_max_ms": 36.83573834132403,
+      "source_age_at_schedule_p95_ms": 33.99224906752352,
+      "outcome_selection_age_max_ms": 28.570807800861076,
+      "history_target_error_max_ms": 1.4112313510850072,
+      "halt_confirmed": true,
+      "termination_reason": "terminal",
+      "maximum_measured_distance_m": 357.0,
+      "source_sequence_gaps": 0,
+      "consumer_overwritten_frames": 0
+    },
+    {
+      "index": 1,
+      "transitions": 430,
+      "stream_epochs": [
+        1
+      ],
+      "observed_source_hz": 60.00073275488062,
+      "reported_action_hz": 9.999653595911887,
+      "independent_action_hz": 9.999653595911887,
+      "action_interval_p95_ms": 101.87267520232126,
+      "action_interval_max_ms": 116.76337500102818,
+      "preinference_age_max_ms": 37.24400111241266,
+      "source_age_at_schedule_p95_ms": 34.72122873790795,
+      "outcome_selection_age_max_ms": 27.619293105090037,
+      "history_target_error_max_ms": 1.403872185619548,
+      "halt_confirmed": true,
+      "termination_reason": "terminal",
+      "maximum_measured_distance_m": 348.0,
+      "source_sequence_gaps": 0,
+      "consumer_overwritten_frames": 0
+    },
+    {
+      "index": 2,
+      "transitions": 507,
+      "stream_epochs": [
+        2
+      ],
+      "observed_source_hz": 60.00012100806112,
+      "reported_action_hz": 9.999724949856706,
+      "independent_action_hz": 9.999724949856706,
+      "action_interval_p95_ms": 101.04307300935034,
+      "action_interval_max_ms": 106.10858298605308,
+      "preinference_age_max_ms": 36.12276291823946,
+      "source_age_at_schedule_p95_ms": 34.58886526932474,
+      "outcome_selection_age_max_ms": 28.15847855526954,
+      "history_target_error_max_ms": 1.2421925785019994,
+      "halt_confirmed": true,
+      "termination_reason": "terminal",
+      "maximum_measured_distance_m": 360.0,
+      "source_sequence_gaps": 0,
+      "consumer_overwritten_frames": 0
+    }
+  ],
+  "transitions": 1348,
+  "optimizer_updates": 0,
+  "initial_counters": [
+    201,
+    6718,
+    76192
+  ],
+  "final_counters": [
+    201,
+    6718,
+    76192
+  ],
+  "checkpoint_unchanged": true,
+  "environment_closed": true,
+  "transport_cleanup": {
+    "failure_code": null,
+    "closed": true,
+    "stop_requested": true,
+    "bridge_alive": false,
+    "guardian_alive": false,
+    "receive_progress": {
+      "stage": "stopped",
+      "entered_at": 142631.364071375,
+      "observed_at": 142631.612794375,
+      "source_sequence_id": 3378,
+      "captured_at": 142631.35277194594,
+      "received_at": 142631.361684375,
+      "decoded_at": 142631.361916,
+      "shared_published_at": 142631.361991833,
+      "grpc_deserialize_started_at": 142631.361312625,
+      "grpc_deserialize_completed_at": 142631.36150675,
+      "grpc_iterator_returned_at": 142631.361525
+    }
+  },
+  "evidence": [
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-10hz-lease250-001/report.json",
+      "sha256": "8ba4e840f2b61e41de69f7cb6f041638af3d552132f1aeb0cf4424877519dff9",
+      "bytes": 162600
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-10hz-lease250-001/configuration.json",
+      "sha256": "8ffe334c9503298d1e8fffaf76af925b281a2f8599ce6f798e938128e69d40d3",
+      "bytes": 2634
+    },
+    {
+      "path": "artifacts/hcr-10hz-023/checkpoint-preserved-policy-201.pt",
+      "sha256": "ae881bc074a6f98658a63d4db0f5506eca54703d7f1afec06d540528d48f9556",
+      "bytes": 19588683
+    },
+    {
+      "path": "configs/calibrations/hcr1-1200x540-v5.json",
+      "sha256": "0da771724b84ccb1c2b6bc9f845f196e56684bd8462c9d92fbdc32a21432a92e",
+      "bytes": 350740
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-10hz-lease250-001/transitions-00.jsonl",
+      "sha256": "42e8ec39e0b1b190dcc2fa112e1ccc25c0b3fa751f880c5cd5d761d055eb111e",
+      "bytes": 1262980
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-10hz-lease250-001/transitions-01.jsonl",
+      "sha256": "edce7c6042bae61053398fb7197eb7a3453510cdfcec54a25c885fd29ff1fd60",
+      "bytes": 1326914
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-10hz-lease250-001/transitions-02.jsonl",
+      "sha256": "5a8a7cbc8cec9cb7f2dfb895c92f83d41b175435d520e2d63b1a2574cc92c67b",
+      "bytes": 1561434
+    }
+  ],
+  "reward_audit": {
+    "path": "artifacts/pipeline-repair-20261122/native-10hz-lease250-001/independent-reward-audit.json",
+    "sha256": "db769bbfa9429bb38175b731fd97359ac4efa7ee0d94f79894c2322e3de04e52",
+    "bytes": 2170
+  },
+  "native_source_sha256": {
+    "src/dawn_rl/__init__.py": "7e22751be982956509f0ee08900640ed8013483619b31ee88392d2759adb1ec7",
+    "src/dawn_rl/android.py": "a089b0093cc94df916242ee2fc60edd473bab7932d43f2834d8e78cc755229e2",
+    "src/dawn_rl/dashboard.py": "e47089ea5eca69cf697e45737c50ff6609259be4c129747b3a1ad9312e75e69a",
+    "src/dawn_rl/dashboard_sample.py": "924dbda759cd9a22e951b1df41005a510dcc4b7b78cbcb43ac1412b54711e4f9",
+    "src/dawn_rl/emulator_stream.py": "27baaa9dbf3beb399eccc602434b64edb2163603779eb11381ced29fbb98b4e7",
+    "src/dawn_rl/env.py": "ad93af5e024300f9661540993a600879420d4dc3310e3baec69e785b308dd1a4",
+    "src/dawn_rl/episode_review.py": "5e16ccf9c9a30bbd41781b4339216baa7dd127fc7725f416440ba94c692eb9a3",
+    "src/dawn_rl/fuel_vision.py": "7383435b34179be3fd66c0a675f1f5b48afcdc396842ce363a022c31e7522cd6",
+    "src/dawn_rl/hcr.py": "c2bd00bab4fc6ee5051bbbdea5344a3fc7651246e69e4b80a2a928596ecd8b70",
+    "src/dawn_rl/hcr_device.py": "2fc73beaeb42048f8db30b855b6f356a2a67c0d33bd3ef3ee9804b119e85ec7c",
+    "src/dawn_rl/hcr_parsewave.py": "520478d6ca2c9a34f23d72af30bef61f4d052e1954f5645a64381ebdb6cdb1ab",
+    "src/dawn_rl/hud_observations.py": "b3056fa1d8590df5f264b031f7e6a4edf438917b4bb161aa93d369f936d0d26a",
+    "src/dawn_rl/hud_policy.py": "d61b0230bfe6d2af3f642a80863a4e61f0cf2429d13a21242a35a7a07ab3d3e1",
+    "src/dawn_rl/live_cli.py": "2d80f6cd36a291c3f415f2b8ba2d12d87a7e673b968a1be7518adc765d1e684c",
+    "src/dawn_rl/live_env.py": "7728700922f50bdf09c20d9769e070961cc55b6bfc1a691de5cef8390f599473",
+    "src/dawn_rl/live_training.py": "8137a158af1c0edf7b0ea33469967fbf6759477d20179ab4424f4115787777cc",
+    "src/dawn_rl/menu_controls.py": "c9c5ea74e3a4fd1fd89fd133eaae8c763e70ba0c1bf49b846e676fd6f05df457",
+    "src/dawn_rl/network_telemetry.py": "cb5b3c42863a42cc4be4a49870634c160d6dcec337ab66a352f2841c5f54444a",
+    "src/dawn_rl/neuron_graph.py": "5e1965482f4a43b5fca57f7e9a0d3754e5fd60dcfe3e375513ff99a1f67f2063",
+    "src/dawn_rl/observations.py": "2c2328b276e5c23fdaee4bfe2c539751a06793fe497330bc1b457e5935af1868",
+    "src/dawn_rl/parsewave.py": "206acf39b40bef1b77adcbdbba0ae35857ea95dbf8ad3abce6a1e84f422f67ca",
+    "src/dawn_rl/policy.py": "4aab1efb72072b28164520a9fbb70dc0f0f572522386e186710a54d9f858127d",
+    "src/dawn_rl/policy_check.py": "560b14e447bb36fe05a1c796c14819632e0b5484de160c41cb7edee41eb3b57a",
+    "src/dawn_rl/pose_vision.py": "d5bcd8374e0a8e1208bf073d806a5a5e4858c0eefc65a0347e304c9d968487f2",
+    "src/dawn_rl/ppo.py": "2fbeee7c7282331eb37d1605e9fc3b3fdc0048a3ad0da101aebc3bc1615157c8",
+    "src/dawn_rl/preflight.py": "8242c9ec934ba09ad78f07ff8591359acf8370dcfbaf4fcc1bd70e584a75aeee",
+    "src/dawn_rl/race_vision.py": "1e875907544eba01fbd1a6ac3b1cdc1b890b192107809b8fa767e79d94b519c5",
+    "src/dawn_rl/realtime.py": "0794ba19a1e34d6aeefaefbc718b8b746e20b68cbe83fdfc9ebfddfaa18bbc30",
+    "src/dawn_rl/realtime_check.py": "6c753f9e392edf8c6da692ce769eef9e0dfa91b10dd91fb2d1a2e385b77e5ba5",
+    "src/dawn_rl/stream_frames.py": "33e8a298ceb8de71e096afc4db3e955971186ccc4642464d1b47cd278d9d1c08",
+    "src/dawn_rl/thread_runtime.py": "2df994041340ec9d3be7edc36f42ca7a48a6407d1ad68948426ad2caecc2ab39",
+    "src/dawn_rl/training.py": "bfef2c174b2550e8da123d02da47f922f506680acac1d4256bbf88b509ceba10",
+    "src/dawn_rl/training_boundary.py": "294be1c22c2e858e54d03ee79e5c3c3ebe10de1f419a354a793aa3c792d005ed",
+    "src/dawn_rl/trajectory.py": "86a37f506f124ad9fa9c5518c7a9bc633ffe0a2fbafebd568ab4e4c018894c73",
+    "src/dawn_rl/visual_reward.py": "6f3410a342ef20588f65041280c5a537398049d60fd036ad5199eff582202657"
+  },
+  "audit_source_sha256": {
+    "scripts/hcr_monitor/record_monitor_verification.py": "219786b3931cfab707b799933f630b8ea6145ccbd6c1efd277855461b9ab6a8d",
+    "artifacts/pipeline-repair-20261122/reward-v2-checks/audit_native_canary_v2.py": "cc58962168bf7180598cab1df531fecbdba048e90a80fc3ff12744fe48e9377f"
+  },
+  "error_count": 0,
+  "error_counts": {},
+  "error_examples": [],
+  "scope": "Completed native no-learning collections only. Reported source60Hz corroborated by source telemetry; action cadence independently computed from retained ACK times. No optimizer learning or effective game-input latency measurement is claimed.",
+  "limitations": [
+    "Scalar/history provenance audit is not independent pixel ground truth.",
+    "Post-exit report and file integrity are checked here; root independently confirms exact process exit.",
+    "Canary success does not guarantee full-window stability or policy improvement."
+  ]
+}

@@ -41,6 +41,7 @@ ALL_COMPONENTS = (*COMPONENTS, TOPPLE_COMPONENT)
 TOPPLE_FIELDS = ('topple_risk_dt_seconds', 'topple_risk_sustained_seconds',
     'topple_risk_sample_count', 'topple_risk_outward_degrees', 'topple_risk_outward_rate_deg_s',
     'topple_risk_charged_seconds', 'topple_penalty_incident_total', 'topple_penalty_episode_total')
+TOPPLE_V2_FIELDS = ('topple_risk_anchor_angle_deg', 'topple_risk_peak_angle_deg')
 REFUEL_FIELDS = ('refuel_event_timestamp', 'refuel_minimum_increase',
                  'refuel_confirmation_samples', 'refuel_confirmation_seconds',
                  'refuel_source_sequence_id')
@@ -50,7 +51,8 @@ VISUAL_DEFAULTS = dict(refuel_bonus=1.0, stall_cost_per_second=0.05,
     stall_grace_seconds=3.0, stall_episode_cap=2.0, near_vertical_degrees=80.0,
     max_sample_gap_seconds=0.25, pending_refuel_seconds=4.0,
     topple_cost_per_second=0.0, topple_tilt_degrees=65.0, topple_sustain_seconds=0.15,
-    topple_min_rotation_degrees=14.0, topple_incident_cap=0.5, topple_episode_cap=1.0)
+    topple_min_rotation_degrees=14.0, topple_incident_cap=0.5, topple_episode_cap=1.0,
+    topple_detector_version=1)
 
 
 def _number(value):
@@ -182,6 +184,89 @@ class _ToppleEvidence:
         return result
 
 
+class _ToppleEvidenceV2:
+    """Replay a continuous excursion independently of the production tracker.
+
+    Retained measurements determine every state transition. Claimed anchors,
+    peaks, persistence flags and charges are outputs to verify, never inputs.
+    Episode accounting belongs to the containing rollout; observation loss
+    clears incident evidence without refunding the episode budget.
+    """
+    def __init__(self):
+        self.episode_paid = 0.0
+        self.clear()
+
+    def clear(self):
+        self.first_time = self.previous_time = self.previous_angle = None
+        self.anchor = self.peak = 0.0
+        self.count = 0
+        self.confirmed = False
+        self.incident_paid = 0.0
+
+    def update(self, record, contiguous, cfg):
+        angle = record.get('body_angle_deg')
+        stamp = record.get('outcome_observation_captured_at')
+        valid = (_number(angle) and -180 <= angle <= 180 and _number(stamp) and stamp >= 0
+                 and _integer(record.get('outcome_source_sequence_id'))
+                 and all(_integer(record.get(k)) for k in STREAM_FIELDS)
+                 and _number(record.get('distance_m')) and not record.get('reward_deferred')
+                 and not record.get('terminated') and record.get('visual_reward_suppressed') is None)
+        result = {name: 0.0 for name in (*TOPPLE_FIELDS, *TOPPLE_V2_FIELDS)}
+        result.update(reward_topple_risk=0.0, topple_risk_confirmed=False,
+                      topple_risk_persisting=False, topple_risk_sample_count=0)
+        if not contiguous:
+            self.clear()
+        if not valid or cfg['topple_cost_per_second'] == 0:
+            self.clear()
+        else:
+            severity = abs(angle)
+            step = 0.0
+            speed = 0.0
+            if self.previous_time is not None:
+                step = stamp-self.previous_time
+                wrapped = (angle-self.previous_angle+180) % 360-180
+                acceptable_step = (0 < step <= cfg['max_sample_gap_seconds']
+                                   and abs(wrapped) <= 45 and abs(wrapped)/step <= 360)
+                drawdown = self.peak-severity
+                retained_incident = (severity >= 60 and drawdown < 10 if self.confirmed
+                                     else severity >= cfg['topple_tilt_degrees'] and drawdown <= 5)
+                if not acceptable_step or not retained_incident:
+                    self.clear()
+                    step = 0.0
+                else:
+                    speed = (severity-abs(self.previous_angle))/step
+            if self.previous_time is None and severity >= cfg['topple_tilt_degrees']:
+                self.first_time = stamp
+                self.anchor = self.peak = severity
+            if self.first_time is not None:
+                was_confirmed = self.confirmed
+                self.count += 1
+                self.peak = max(self.peak, severity)
+                elapsed = stamp-self.first_time
+                excursion = max(0.0, severity-self.anchor)
+                self.confirmed = (was_confirmed or (self.count >= 3
+                    and elapsed >= cfg['topple_sustain_seconds']
+                    and excursion >= cfg['topple_min_rotation_degrees']))
+                # The confirmation row is evidence only. Charge this interval
+                # only if its previous observation had already confirmed risk.
+                charged = step if was_confirmed else 0.0
+                cost = min(charged*cfg['topple_cost_per_second'],
+                           max(0.0, cfg['topple_incident_cap']-self.incident_paid),
+                           max(0.0, cfg['topple_episode_cap']-self.episode_paid))
+                self.incident_paid += cost
+                self.episode_paid += cost
+                result.update(reward_topple_risk=-cost,
+                    topple_risk_confirmed=self.confirmed, topple_risk_persisting=was_confirmed,
+                    topple_risk_dt_seconds=step, topple_risk_sustained_seconds=elapsed,
+                    topple_risk_sample_count=self.count, topple_risk_outward_degrees=excursion,
+                    topple_risk_outward_rate_deg_s=speed, topple_risk_charged_seconds=charged,
+                    topple_risk_anchor_angle_deg=self.anchor, topple_risk_peak_angle_deg=self.peak)
+                self.previous_time, self.previous_angle = stamp, angle
+        result.update(topple_penalty_incident_total=self.incident_paid,
+                      topple_penalty_episode_total=self.episode_paid)
+        return result
+
+
 def audit_rewards(events, configuration):
     """Pure audit of recorded transitions; no trainer, device or filesystem calls.
 
@@ -199,6 +284,9 @@ def audit_rewards(events, configuration):
     if (not 0 < cfg['topple_tilt_degrees'] < 180 or cfg['topple_sustain_seconds'] <= 0
             or not 0 < cfg['topple_min_rotation_degrees'] <= 90 or cfg['max_sample_gap_seconds'] <= 0):
         raise ValueError('Reward audit requires valid topple confirmation bounds')
+    topple_version = cfg['topple_detector_version']
+    if type(topple_version) is not int or topple_version not in (1, 2):
+        raise ValueError('Reward audit requires supported integer topple detector version')
     topple_enabled = enabled and cfg['topple_cost_per_second'] > 0
     previous = {}
     states = {}
@@ -292,6 +380,10 @@ def audit_rewards(events, configuration):
             continue
         if topple_enabled and TOPPLE_COMPONENT not in event:
             error(event, 'configured_topple_component_missing')
+        if topple_enabled or (enabled and topple_version == 2) or 'topple_detector_version' in event:
+            row_version = event.get('topple_detector_version', 1)
+            if type(row_version) is not int or row_version != topple_version:
+                error(event, 'topple_row_version_invalid_or_configuration_mismatch')
         components = {name: event.get(name, 0.0) for name in ALL_COMPONENTS}
         for name, value in components.items():
             totals[name] += value
@@ -334,7 +426,7 @@ def audit_rewards(events, configuration):
             if record['reward_deferred'] and any(components.values()):
                 error(event, 'pre_terminal_deferred_reward_not_zero')
 
-        state = states.setdefault(rollout, {'paid': 0, 'stall': 0.0, 'last': None, 'pending': {}, 'seen': set(), 'stall_started': None, 'fuel': _FuelEvidence(), 'topple': _ToppleEvidence(), 'version': None})
+        state = states.setdefault(rollout, {'paid': 0, 'stall': 0.0, 'last': None, 'pending': {}, 'seen': set(), 'stall_started': None, 'fuel': _FuelEvidence(), 'topple': (_ToppleEvidenceV2() if topple_version == 2 else _ToppleEvidence()), 'version': None})
         last = state['last']
         stamp = record.get('outcome_observation_captured_at')
         sequence = record.get('outcome_source_sequence_id')
@@ -367,11 +459,16 @@ def audit_rewards(events, configuration):
             error(event, 'fuel_fraction_out_of_bounds')
         if angle is not None and (not _number(angle) or not -180 <= angle <= 180):
             error(event, 'body_angle_out_of_bounds')
-        has_topple_evidence = (topple_enabled or any(name in record for name in TOPPLE_FIELDS)
-                              or 'topple_risk_confirmed' in record)
+        has_topple_evidence = (topple_enabled or (enabled and topple_version == 2)
+                              or any(name in record for name in (*TOPPLE_FIELDS, *TOPPLE_V2_FIELDS))
+                              or 'topple_risk_confirmed' in record or 'topple_detector_version' in record
+                              or 'topple_risk_persisting' in record)
         expected_topple = state['topple'].update(record, contiguous, cfg)
         if has_topple_evidence:
             topple_checked += 1
+            observed_version = record.get('topple_detector_version', 1)
+            if type(observed_version) is not int or observed_version != topple_version:
+                error(event, 'topple_detector_version_invalid_or_configuration_mismatch')
             if (not _number(stamp) or stamp < 0 or not _integer(sequence)
                     or not all(_integer(value) for value in context)):
                 error(event, 'topple_source_provenance_invalid')
@@ -379,13 +476,20 @@ def audit_rewards(events, configuration):
             if type(confirmed) is not bool or confirmed is not expected_topple['topple_risk_confirmed']:
                 error(event, 'topple_confirmation_not_supported_by_observations')
             topple_confirmed += expected_topple['topple_risk_confirmed']
-            for name in TOPPLE_FIELDS:
+            if topple_version == 2:
+                persisting = record.get('topple_risk_persisting')
+                if type(persisting) is not bool or persisting is not expected_topple['topple_risk_persisting']:
+                    error(event, 'topple_persistence_not_supported_by_observations')
+            fields = (*TOPPLE_FIELDS, *TOPPLE_V2_FIELDS) if topple_version == 2 else TOPPLE_FIELDS
+            for name in fields:
                 value = record.get(name)
-                if not _number(value) or value < 0:
+                signed_rate = topple_version == 2 and name == 'topple_risk_outward_rate_deg_s'
+                if not _number(value) or (value < 0 and not signed_rate):
                     error(event, 'topple_provenance_invalid:'+name)
                 elif not _close(value, expected_topple[name]):
                     error(event, 'topple_provenance_disagrees_with_observations:'+name)
-            if not _integer(record.get('topple_risk_sample_count')) or record.get('topple_risk_sample_count', 0) > 3:
+            if (not _integer(record.get('topple_risk_sample_count'))
+                    or (topple_version == 1 and record.get('topple_risk_sample_count', 0) > 3)):
                 error(event, 'topple_sample_count_invalid')
         if not _close(components[TOPPLE_COMPONENT], expected_topple[TOPPLE_COMPONENT]):
             error(event, 'topple_penalty_rate_or_cap_mismatch')
@@ -493,6 +597,7 @@ def audit_rewards(events, configuration):
         'refuel_events_detected': detected_count, 'refuel_events_paid': paid_count,
         'refuel_reward_total': totals['reward_refuel'], 'stall_penalty_total': -totals['reward_stall'],
         'topple_risk_enabled': topple_enabled, 'topple_penalty_total': -totals[TOPPLE_COMPONENT],
+        'topple_detector_version': topple_version,
         'topple_charges_checked': topple_checked, 'topple_confirmations_reconstructed': topple_confirmed,
         'maximum_episode_topple_penalty': max_episode_topple,
         'maximum_incident_topple_penalty': max_incident_topple,

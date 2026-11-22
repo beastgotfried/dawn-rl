@@ -28,6 +28,15 @@ def config(**kwargs):
                                 width=4, height=2, **kwargs)
 
 
+def diagnostic_transport():
+    """Construct only the local lifecycle stores read by diagnostics."""
+    transport = EmulatorStreamTransport.__new__(EmulatorStreamTransport)
+    transport._close_requested = False
+    transport._thread_qos = {}
+    transport._shared = SimpleNamespace(receive_diagnostics=lambda: {}, capture_trace=None)
+    return transport
+
+
 def test_capture_trace_is_opt_in_and_requires_a_boolean():
     import multiprocessing as mp
     from dawn_rl.emulator_stream import _SharedFrame
@@ -146,8 +155,9 @@ def test_credentials_not_exposed_in_config_repr():
 def test_slower_decision_profile_keeps_an_explicit_bounded_source_lease():
     assert config().max_action_age_seconds == .1
     assert config(max_action_age_seconds=.2).max_action_age_seconds == .2
-    with pytest.raises(ValueError, match="200 ms"):
-        config(max_action_age_seconds=.20001)
+    assert config(max_action_age_seconds=.25).max_action_age_seconds == .25
+    with pytest.raises(ValueError, match="250 ms"):
+        config(max_action_age_seconds=.25001)
 
 
 @pytest.mark.parametrize("code,expected", [
@@ -157,7 +167,7 @@ def test_slower_decision_profile_keeps_an_explicit_bounded_source_lease():
     (b"\xffprivate-session-token", "unknown_transport_failure"),
 ])
 def test_failure_diagnostics_are_safe_without_live_workers_or_device_calls(code, expected):
-    transport = EmulatorStreamTransport.__new__(EmulatorStreamTransport)
+    transport = diagnostic_transport()
     transport._closed = False
     transport._error = None
     transport._errors = SimpleNamespace(value=code)
@@ -166,7 +176,8 @@ def test_failure_diagnostics_are_safe_without_live_workers_or_device_calls(code,
     transport._guardian = SimpleNamespace(is_alive=lambda: True)
     diagnostics = transport.diagnostics()
     assert diagnostics == {"failure_code": expected, "closed": False, "stop_requested": True,
-                           "bridge_alive": False, "guardian_alive": True}
+                           "close_requested": False, "bridge_alive": False, "guardian_alive": True,
+                           "thread_qos": {}, "receive_progress": {}}
     with pytest.raises(RuntimeError, match=expected) as failed:
         transport._check()
     assert "private-session-token" not in str(failed.value)
@@ -176,7 +187,7 @@ def test_failure_diagnostics_are_safe_without_live_workers_or_device_calls(code,
 
 
 def test_clean_close_is_not_misreported_as_worker_failure():
-    transport = EmulatorStreamTransport.__new__(EmulatorStreamTransport)
+    transport = diagnostic_transport()
     transport._closed, transport._error = True, None
     transport._errors = SimpleNamespace(value=b"")
     transport._stop = SimpleNamespace(is_set=lambda: True)
@@ -255,7 +266,7 @@ def test_actual_clock_failure_crosses_shared_diagnostics_without_arbitrary_text(
     assert set(details["clock"]) == set(clock_diagnostics())
     assert details["clock"]["offset_low_change_seconds"] == pytest.approx(-0.003)
     assert "private-session-token" not in json.dumps(details)
-    transport = EmulatorStreamTransport.__new__(EmulatorStreamTransport)
+    transport = diagnostic_transport()
     transport._closed, transport._error = True, None
     transport._errors = SimpleNamespace(value=b"frame_stream_failed")
     transport._stop = SimpleNamespace(is_set=lambda: True)

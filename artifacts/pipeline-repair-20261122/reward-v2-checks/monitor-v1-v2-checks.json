@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "passed": true,
+  "test_count": 95,
+  "failures": 0,
+  "errors": 0,
+  "xml_file": "artifacts/pipeline-repair-20261122/reward-v2-checks/monitor-v1-v2-checks.xml",
+  "xml_sha256": "7b2446745ca5c7051e4d7a0c9373ec05e1068ef00bf829a69483a0a9622c10c1",
+  "source_sha256": {
+    "scripts/hcr_monitor/record_monitor_verification.py": "219786b3931cfab707b799933f630b8ea6145ccbd6c1efd277855461b9ab6a8d",
+    "tests/test_monitor_topple_risk.py": "48e5caa81c595f61c908bcb8e664a7d8476e8b6cb74d1b0b2d4cc57802b88364",
+    "tests/test_monitor_topple_risk_v2.py": "a8b424a2e102defe897c3b5614d92f61f814b674e86d87d14bd4b7bb45cbc8e4",
+    "src/dawn_rl/visual_reward.py": "6f3410a342ef20588f65041280c5a537398049d60fd036ad5199eff582202657"
+  },
+  "archive_replay_report": "artifacts/pipeline-repair-20261122/reward-v2-checks/archived-trajectory-replay/report.json",
+  "archive_replay_sha256": "bf63938220ef6e34799dd48d7266c517c344409c0d9b50f5607006977c51114f",
+  "historical_v1_fully_verified": true,
+  "production_and_independent_replay_match": true,
+  "negative_control_region_zero_cost": true,
+  "scope": "Offline after explicit stopped-clear; original completed rewards and learner state unchanged. No native/device/Torch activity."
+}

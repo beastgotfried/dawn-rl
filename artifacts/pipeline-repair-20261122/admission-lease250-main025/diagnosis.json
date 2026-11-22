@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "kind": "failed_startup_lease_timeline_review",
+  "created_at_utc": "2026-11-22T11:54:44.109886+00:00",
+  "from_run_dir": "artifacts/hcr-10hz-024",
+  "failure_preserved": true,
+  "training_started": false,
+  "failed_startup_partial_steps": 13,
+  "evidence": {
+    "failure": {
+      "path": "artifacts/hcr-10hz-024/launch-error.json",
+      "sha256": "a2022f4a7b26bef1429cf5d816111a5d4fbee82804f179211b551908a8afe25e"
+    },
+    "timeline": {
+      "path": "artifacts/hcr-10hz-024/failure-timeline-analysis.json",
+      "sha256": "892592f8b33dc0a2067d158d71793283ab14c63643ef170acb58206d20bc0663"
+    },
+    "native": {
+      "path": "artifacts/pipeline-repair-20261122/native-10hz-lease250-001/report.json",
+      "sha256": "8ba4e840f2b61e41de69f7cb6f041638af3d552132f1aeb0cf4424877519dff9"
+    },
+    "independent_reward_audit": {
+      "path": "artifacts/pipeline-repair-20261122/native-10hz-lease250-001/independent-reward-audit.json",
+      "sha256": "db769bbfa9429bb38175b731fd97359ac4efa7ee0d94f79894c2322e3de04e52"
+    },
+    "independent_native_summary": {
+      "path": "artifacts/pipeline-repair-20261122/native-10hz-lease250-001/independent-native-summary.json",
+      "sha256": "9ce85408e2c35e9404f0515a1cf6155aeca19b1dec5230f1d86e885d9668fc3c"
+    },
+    "reward_replay": {
+      "path": "artifacts/pipeline-repair-20261122/reward-v2-checks/archived-trajectory-replay/report.json",
+      "sha256": "bf63938220ef6e34799dd48d7266c517c344409c0d9b50f5607006977c51114f"
+    }
+  },
+  "measured_mechanism": "30.345542ms unsplit post-selection interval plus41.994250ms inference exhausted the prior lease.",
+  "attribution_limit": "No demonstrated host/source/GIL/GPU/preview root cause; no fabricated startup counters or status."
+}

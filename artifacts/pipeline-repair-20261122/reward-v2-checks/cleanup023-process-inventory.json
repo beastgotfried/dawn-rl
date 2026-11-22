@@ -1,0 +1,67 @@
+{
+  "schema_version": 1,
+  "kind": "independent_post_planned_stop_process_inventory",
+  "from_run_dir": "artifacts/hcr-10hz-023",
+  "observed_at_utc": "2026-11-22T11:30:12.129448+00:00",
+  "process_identity": {
+    "pid": 96820,
+    "started_at": "Sun Nov 22 16:28:04 2026",
+    "command": ".venv/bin/python artifacts/native-session-002/launch_recovered_training.py --run-dir artifacts/hcr-10hz-023 --resume artifacts/hcr-20hz-022/checkpoint-preserved-policy-167.pt --new-window",
+    "argv": [
+      ".venv/bin/python",
+      "artifacts/native-session-002/launch_recovered_training.py",
+      "--run-dir",
+      "artifacts/hcr-10hz-023",
+      "--resume",
+      "artifacts/hcr-20hz-022/checkpoint-preserved-policy-167.pt",
+      "--new-window"
+    ]
+  },
+  "trainer_absent": true,
+  "trainer_pid_matches": [],
+  "environment_closed": true,
+  "environment_closed_evidence": "Original stopped status and matching run_finished event. No synthetic native cleanup_transport_diagnostics flags were created.",
+  "worker_exit_inventory": {
+    "scan_succeeded": true,
+    "scope": "all_python_multiprocessing_spawn_workers_and_trainer_children",
+    "trainer_pid": 96820,
+    "observed_at_utc": "2026-11-22T11:30:12.129448+00:00",
+    "matching_processes": [],
+    "inventory_sha256": "19cd0ba6eb3e5381fae5e7fb40a85f05a5d7ed56174b631f0d199a27486b58a4"
+  },
+  "original_worker_pid_identities_available": false,
+  "original_cleanup_transport_diagnostics_available": false,
+  "latest_capture_halted": true,
+  "latest_capture_closed": false,
+  "last_collection_passed": true,
+  "last_rollout_halt_confirmed": true,
+  "updates_completed": 34,
+  "durable_checkpoint": {
+    "path": "/Users/beastgotfried/.t3/projects/dawn-rl/artifacts/hcr-10hz-023/checkpoint-latest.pt",
+    "sha256": "ae881bc074a6f98658a63d4db0f5506eca54703d7f1afec06d540528d48f9556",
+    "learner_counters": {
+      "policy_version": 201,
+      "optimizer_steps": 6718,
+      "rollouts_processed": 201,
+      "transitions_processed": 76192
+    },
+    "saved_at_utc": "2026-11-22T11:26:47.563520+00:00"
+  },
+  "status_sha256": "2ea7a875d86299ccdb0a0fcabb9c7167e41f2e625dbe444e2f7757b1e23fdbcd",
+  "events_sha256": "dab59348d9d18f19abab55b6bf2bacfc4d10ff0541c8e1046450dcf2ee0dd9a1",
+  "evidence_sha256": {
+    "artifacts/hcr-10hz-023/runtime-profile.json": "3b125abdff7e0fad37bd78f45031ec63e4038da09793678e9ca49ba1173db611",
+    "artifacts/hcr-10hz-023/readiness.json": "dd52eed67f995bf22f5079e9a03f9ada296a37bc64504e840d383f3e9fd85560",
+    "artifacts/hcr-10hz-023/capture-diagnostics-latest.json": "9a94f2c714ccb8f923dac7f492f7b1e95cd3651e665b452e69d8c5256b82d5cf"
+  },
+  "worker_model_source": {
+    "file": "src/dawn_rl/emulator_stream.py",
+    "sha256": "9c4aacbfb5d04e3c94df93f98446ecceff0446c461665a8d8844d0968f45a90f",
+    "fact": "Transport uses multiprocessing spawn for bridge and input-release guardian. close() raises if either remains alive."
+  },
+  "limitations": [
+    "Original worker PIDs and a native post-close diagnostics snapshot were not retained. Global process inventory independently found no Python multiprocessing spawn workers and no children of trainer96820.",
+    "readiness.json is configuration-only, not native cleanup evidence. Latest capture diagnostics were taken after halt before close and report closed=false.",
+    "No fresh release RPC, native observation, or device interaction was performed; preserved preview untouched."
+  ]
+}

@@ -1,0 +1,390 @@
+{
+  "schema_version": 1,
+  "kind": "implemented_v1_v2_archived_scalar_trajectory_replay",
+  "created_at_utc": "2026-11-22T11:28:10.614011+00:00",
+  "source_evidence": [
+    {
+      "path": "artifacts/hcr-10hz-023/events.jsonl",
+      "sha256": "dab59348d9d18f19abab55b6bf2bacfc4d10ff0541c8e1046450dcf2ee0dd9a1",
+      "bytes": 40356872
+    },
+    {
+      "path": "artifacts/hcr-10hz-023/configuration.json",
+      "sha256": "bd1f38e9fa761751fd88045748b0174d41597624285793e74fd5b4d66ffd304b",
+      "bytes": 2598
+    },
+    {
+      "path": "artifacts/hcr-10hz-023/status.json",
+      "sha256": "2ea7a875d86299ccdb0a0fcabb9c7167e41f2e625dbe444e2f7757b1e23fdbcd",
+      "bytes": 5535
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-10hz-topple-003/report.json",
+      "sha256": "158f49e8ad044c93d349be02172e1ed2807550cf500cdfffdc96d1af922c9a85",
+      "bytes": 162942
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-10hz-topple-003/transitions-00.jsonl",
+      "sha256": "20b0c14ff18ff11758c21b13d4db857548c8a8a143ce93c339f920cfc670dee2",
+      "bytes": 1842509
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-10hz-topple-003/configuration.json",
+      "sha256": "bd1f38e9fa761751fd88045748b0174d41597624285793e74fd5b4d66ffd304b",
+      "bytes": 2598
+    }
+  ],
+  "implementation_sha256": {
+    "src/dawn_rl/visual_reward.py": "6f3410a342ef20588f65041280c5a537398049d60fd036ad5199eff582202657",
+    "scripts/hcr_monitor/record_monitor_verification.py": "219786b3931cfab707b799933f630b8ea6145ccbd6c1efd277855461b9ab6a8d",
+    "artifacts/pipeline-repair-20261122/reward-analysis-410m/replay_gradual_topple_v2.py": "2dcb0b76db2a33e954a8e7df3a1062ff12a5db113d70a3074c33fe87fadfcf7c"
+  },
+  "candidate_visual_reward_configuration": {
+    "refuel_bonus": 1.0,
+    "stall_cost_per_second": 0.05,
+    "stall_grace_seconds": 3.0,
+    "stall_episode_cap": 2.0,
+    "near_vertical_degrees": 80.0,
+    "max_sample_gap_seconds": 0.25,
+    "pending_refuel_seconds": 4.0,
+    "topple_cost_per_second": 0.25,
+    "topple_tilt_degrees": 65.0,
+    "topple_sustain_seconds": 0.15,
+    "topple_min_rotation_degrees": 14.0,
+    "topple_incident_cap": 0.5,
+    "topple_episode_cap": 1.0,
+    "topple_detector_version": 2
+  },
+  "original_v1_audit": {
+    "snapshot_transitions": 12706,
+    "rollouts": 34,
+    "checked_deltas": 12708,
+    "mismatches": 0,
+    "exclusions": {
+      "first_measurements": 0,
+      "terminal_transitions": 0,
+      "missing_distance_observations": 76
+    },
+    "distance_scale": 0.1,
+    "passed": true,
+    "component_audit": {
+      "enabled_by_configuration": true,
+      "shaped_transitions": 12706,
+      "component_totals": {
+        "reward_progress": 1024.9000000001543,
+        "reward_terminal": -145.0,
+        "reward_refuel": 90.0,
+        "reward_stall": -1.4733424782752993,
+        "reward_topple_risk": -4.862375593185425
+      },
+      "recorded_total_reward": 963.5642819286907,
+      "refuel_events_detected": 90,
+      "refuel_events_paid": 90,
+      "refuel_reward_total": 90.0,
+      "stall_penalty_total": 1.4733424782752993,
+      "topple_risk_enabled": true,
+      "topple_penalty_total": 4.862375593185425,
+      "topple_detector_version": 1,
+      "topple_charges_checked": 12706,
+      "topple_confirmations_reconstructed": 207,
+      "maximum_episode_topple_penalty": 0.3040969967842102,
+      "maximum_incident_topple_penalty": 0.250003457069397,
+      "episode_topple_cap": 1.0,
+      "incident_topple_cap": 0.5,
+      "maximum_episode_stall_penalty": 0.3850057482719421,
+      "episode_stall_cap": 2.0,
+      "deferred_transitions": 47,
+      "evidence_errors": 0,
+      "evidence_error_counts": {},
+      "evidence_error_examples": [],
+      "passed": true,
+      "stall_charges_checked": 12706,
+      "fuel_detections_reconstructed_from_samples": true,
+      "scope": "Independent reconstruction from retained fuel fractions, posture, distance and timestamps; every stall/topple charge including zeros, with source continuity and separate incident/episode topple caps. Not independent source-pixel ground truth. Rollout boundaries are episode resets."
+    },
+    "coverage": {
+      "terminal_distance_unavailable": 29,
+      "terminal_progress_checked": 29
+    },
+    "coverage_complete": true,
+    "fully_verified": true,
+    "scope": "All measurable progress including terminal and missing-distance zero terms, plus first rows with explicit reset baselines. Legacy missing baselines remain unverified; passed only describes checked evidence, fully_verified requires complete baseline coverage."
+  },
+  "cases": [
+    {
+      "label": "main_behavior_175",
+      "role": "recorded_gradual_outward_example",
+      "completed_update_publication": {
+        "policy_version": 176,
+        "updated": true,
+        "collected_steps": 531,
+        "total_optimizer_steps": 6105
+      },
+      "transitions": 531,
+      "maximum_measured_distance_m": 419.0,
+      "region_rows": 104,
+      "region_max_abs_angle_deg": 179.41238665013975,
+      "region_ineligible_rows": 0,
+      "v1": {
+        "episode_cost": -0.20006901025772095,
+        "region_cost": -0.20006901025772095,
+        "region_confirmed_rows": 8,
+        "region_charged_rows": 8,
+        "first_confirmation_approach_360_430m": {
+          "index": 483,
+          "timestamp": 139788.9696573696,
+          "distance_m": 412.0,
+          "angle_deg": 91.07313636457076,
+          "reward_topple_risk": -0.024996459484100342
+        },
+        "first_charge_approach_360_430m": {
+          "index": 483,
+          "timestamp": 139788.9696573696,
+          "distance_m": 412.0,
+          "angle_deg": 91.07313636457076,
+          "reward_topple_risk": -0.024996459484100342
+        }
+      },
+      "v2": {
+        "episode_cost": -0.5,
+        "region_cost": -0.5,
+        "region_confirmed_rows": 28,
+        "region_charged_rows": 20,
+        "first_confirmation_approach_360_430m": {
+          "index": 483,
+          "timestamp": 139788.9696573696,
+          "distance_m": 412.0,
+          "angle_deg": 91.07313636457076,
+          "reward_topple_risk": -0.0
+        },
+        "first_charge_approach_360_430m": {
+          "index": 484,
+          "timestamp": 139789.06985349272,
+          "distance_m": 413.0,
+          "angle_deg": 99.12107418497776,
+          "reward_topple_risk": -0.025049030780792236
+        }
+      },
+      "independent_replay_mismatches": 0,
+      "mismatch_examples": []
+    },
+    {
+      "label": "main_behavior_179",
+      "role": "recorded_gradual_outward_example",
+      "completed_update_publication": {
+        "policy_version": 180,
+        "updated": true,
+        "collected_steps": 538,
+        "total_optimizer_steps": 6223
+      },
+      "transitions": 538,
+      "maximum_measured_distance_m": 410.0,
+      "region_rows": 99,
+      "region_max_abs_angle_deg": 179.36064437679275,
+      "region_ineligible_rows": 0,
+      "v1": {
+        "episode_cost": -0.3040969967842102,
+        "region_cost": -0.27490073442459106,
+        "region_confirmed_rows": 11,
+        "region_charged_rows": 11,
+        "first_confirmation_approach_360_430m": {
+          "index": 488,
+          "timestamp": 140046.50282616232,
+          "distance_m": 410.0,
+          "angle_deg": 90.87247621555868,
+          "reward_topple_risk": -0.029164254665374756
+        },
+        "first_charge_approach_360_430m": {
+          "index": 488,
+          "timestamp": 140046.50282616232,
+          "distance_m": 410.0,
+          "angle_deg": 90.87247621555868,
+          "reward_topple_risk": -0.029164254665374756
+        }
+      },
+      "v2": {
+        "episode_cost": -0.741686224937439,
+        "region_cost": -0.7208392024040222,
+        "region_confirmed_rows": 34,
+        "region_charged_rows": 29,
+        "first_confirmation_approach_360_430m": {
+          "index": 488,
+          "timestamp": 140046.50282616232,
+          "distance_m": 410.0,
+          "angle_deg": 90.87247621555868,
+          "reward_topple_risk": -0.0
+        },
+        "first_charge_approach_360_430m": {
+          "index": 489,
+          "timestamp": 140046.60289997671,
+          "distance_m": 410.0,
+          "angle_deg": 97.17232084483885,
+          "reward_topple_risk": -0.02501845359802246
+        }
+      },
+      "independent_replay_mismatches": 0,
+      "mismatch_examples": []
+    },
+    {
+      "label": "main_behavior_180",
+      "role": "recorded_gradual_outward_example",
+      "completed_update_publication": {
+        "policy_version": 181,
+        "updated": true,
+        "collected_steps": 480,
+        "total_optimizer_steps": 6272
+      },
+      "transitions": 480,
+      "maximum_measured_distance_m": 390.0,
+      "region_rows": 51,
+      "region_max_abs_angle_deg": 178.965085292972,
+      "region_ineligible_rows": 0,
+      "v1": {
+        "episode_cost": -0.16672970056533815,
+        "region_cost": -0.10418075323104858,
+        "region_confirmed_rows": 4,
+        "region_charged_rows": 4,
+        "first_confirmation_approach_360_430m": {
+          "index": 409,
+          "timestamp": 140109.7028092823,
+          "distance_m": 379.0,
+          "angle_deg": 82.53035822305519,
+          "reward_topple_risk": -0.01661648750305176
+        },
+        "first_charge_approach_360_430m": {
+          "index": 409,
+          "timestamp": 140109.7028092823,
+          "distance_m": 379.0,
+          "angle_deg": 82.53035822305519,
+          "reward_topple_risk": -0.01661648750305176
+        }
+      },
+      "v2": {
+        "episode_cost": -1.0,
+        "region_cost": -0.7039872407913208,
+        "region_confirmed_rows": 45,
+        "region_charged_rows": 29,
+        "first_confirmation_approach_360_430m": {
+          "index": 398,
+          "timestamp": 140108.5861992321,
+          "distance_m": 371.0,
+          "angle_deg": 85.26185504721727,
+          "reward_topple_risk": -0.0
+        },
+        "first_charge_approach_360_430m": {
+          "index": 399,
+          "timestamp": 140108.68604130362,
+          "distance_m": 372.0,
+          "angle_deg": 84.7301562039904,
+          "reward_topple_risk": -0.02496051788330078
+        }
+      },
+      "independent_replay_mismatches": 0,
+      "mismatch_examples": []
+    },
+    {
+      "label": "main_behavior_176",
+      "role": "successful_390_430m_crossing",
+      "completed_update_publication": {
+        "policy_version": 177,
+        "updated": true,
+        "collected_steps": 666,
+        "total_optimizer_steps": 6125
+      },
+      "transitions": 666,
+      "maximum_measured_distance_m": 496.0,
+      "region_rows": 68,
+      "region_max_abs_angle_deg": 51.58645599002629,
+      "region_ineligible_rows": 4,
+      "v1": {
+        "episode_cost": -0.1999195098876953,
+        "region_cost": 0.0,
+        "region_confirmed_rows": 0,
+        "region_charged_rows": 0,
+        "first_confirmation_approach_360_430m": null,
+        "first_charge_approach_360_430m": null
+      },
+      "v2": {
+        "episode_cost": -0.7248982191085815,
+        "region_cost": 0.0,
+        "region_confirmed_rows": 0,
+        "region_charged_rows": 0,
+        "first_confirmation_approach_360_430m": null,
+        "first_charge_approach_360_430m": null
+      },
+      "independent_replay_mismatches": 0,
+      "mismatch_examples": []
+    },
+    {
+      "label": "main_behavior_181",
+      "role": "successful_390_430m_crossing",
+      "completed_update_publication": {
+        "policy_version": 182,
+        "updated": true,
+        "collected_steps": 713,
+        "total_optimizer_steps": 6296
+      },
+      "transitions": 713,
+      "maximum_measured_distance_m": 537.0,
+      "region_rows": 57,
+      "region_max_abs_angle_deg": 47.90916416907587,
+      "region_ineligible_rows": 0,
+      "v1": {
+        "episode_cost": -0.21667649745941162,
+        "region_cost": 0.0,
+        "region_confirmed_rows": 0,
+        "region_charged_rows": 0,
+        "first_confirmation_approach_360_430m": null,
+        "first_charge_approach_360_430m": null
+      },
+      "v2": {
+        "episode_cost": -0.566677451133728,
+        "region_cost": 0.0,
+        "region_confirmed_rows": 0,
+        "region_charged_rows": 0,
+        "first_confirmation_approach_360_430m": null,
+        "first_charge_approach_360_430m": null
+      },
+      "independent_replay_mismatches": 0,
+      "mismatch_examples": []
+    },
+    {
+      "label": "canary003_episode0",
+      "role": "recovered_high_tilt_crossing_negative_control",
+      "completed_update_publication": null,
+      "transitions": 627,
+      "maximum_measured_distance_m": 496.0,
+      "region_rows": 59,
+      "region_max_abs_angle_deg": 73.74860811823805,
+      "region_ineligible_rows": 1,
+      "v1": {
+        "episode_cost": -0.15838220119476318,
+        "region_cost": 0.0,
+        "region_confirmed_rows": 0,
+        "region_charged_rows": 0,
+        "first_confirmation_approach_360_430m": null,
+        "first_charge_approach_360_430m": null
+      },
+      "v2": {
+        "episode_cost": -0.7000648379325867,
+        "region_cost": 0.0,
+        "region_confirmed_rows": 0,
+        "region_charged_rows": 0,
+        "first_confirmation_approach_360_430m": null,
+        "first_charge_approach_360_430m": null
+      },
+      "independent_replay_mismatches": 0,
+      "mismatch_examples": []
+    }
+  ],
+  "all_production_independent_and_original_v1_comparisons_passed": true,
+  "negative_control_region_zero_cost": true,
+  "scope": "Hypothetical candidate reward on already recorded accepted scalar poses/actions. No pixel inference, no retraining, no native operations; original returns are unchanged.",
+  "limitations": [
+    "These are selected diagnostic examples and crossing controls, not a held-out performance evaluation.",
+    "A confirmed row is not necessarily charged: v2 charges only intervals after prior confirmation and applies caps.",
+    "No contact, terrain, airborne, landing, action causality or guaranteed policy improvement is established.",
+    "A successful crossing is local390\u2013430m behavior, not a claim that the full episode succeeded.",
+    "The earlier bounded-window predicate replay is superseded; these outputs use the implemented constant-memory v2 semantics."
+  ]
+}

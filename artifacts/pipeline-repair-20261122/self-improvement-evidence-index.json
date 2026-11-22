@@ -1,0 +1,176 @@
+{
+  "schema_version": 1,
+  "created_at_utc": "2026-11-22T11:58:02.717129+00:00",
+  "window_id": "20261122T105805447206Z",
+  "cutoff_utc": "2026-11-22T12:58:05.447206+00:00",
+  "current_run": "artifacts/hcr-10hz-025",
+  "state": "training_resumed_two_updates_verified_window_incomplete",
+  "files": [
+    {
+      "path": "artifacts/hcr-10hz-024/failure-timeline-analysis.json",
+      "sha256": "892592f8b33dc0a2067d158d71793283ab14c63643ef170acb58206d20bc0663",
+      "bytes": 63823
+    },
+    {
+      "path": "artifacts/hcr-10hz-024/failure-timeline-analysis.md",
+      "sha256": "b57a8c8df489bec790341e09bcf3a33c91c05e5a9d37d0af04ce56c538e3440b",
+      "bytes": 3149
+    },
+    {
+      "path": "artifacts/hcr-10hz-024/independent-control-path-diagnosis.json",
+      "sha256": "5bacd8882b55b61e76353c24c3c050c7c0ef9699a0d4a02df5cc2e3b53836fd0",
+      "bytes": 6833
+    },
+    {
+      "path": "artifacts/hcr-10hz-024/startup-verification.json",
+      "sha256": "8e4e36534cab61912f358ecfb41ceeb3fbb8c0a79e3897346a1c8dfc8a5a76b6",
+      "bytes": 1375
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/admission-lease250-main025/checks.json",
+      "sha256": "df8c5f080c068c8bf27042fdbcfbaf06a09e709ef13ba01031414d66e0dba91d",
+      "bytes": 10164
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/admission-lease250-main025/diagnosis.json",
+      "sha256": "75c587604155f3d99ed6504cd61a7c1f0c7da585b96b025d6c747b1ec4e19c0e",
+      "bytes": 1766
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/admission-lease250-main025/repair-report.json",
+      "sha256": "415b8f458be47076afa16ebb135d83a58c29485080dbe2a5ee65e92817d36054",
+      "bytes": 11285
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/admission-reward-v2-main024/checks.json",
+      "sha256": "dbc95bfd673a5c1eab5fd02463845625bf63bc5b705701eafb3d86c8af59185b",
+      "bytes": 9127
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/admission-reward-v2-main024/diagnosis.json",
+      "sha256": "5f1e641a02a4d525b968cfd8352138b65ddd29e3ed353e86d9aa44d50d770406",
+      "bytes": 2101
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/admission-reward-v2-main024/repair-report.json",
+      "sha256": "4b35f03992d805d8ae1631b6595c9a047bf99f49c2c28bfb817bdefb79e17291",
+      "bytes": 9777
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/learning_watch.py",
+      "sha256": "cdc95a211e61c2c6723efa48a8c3bf3d2794fe2199a7911463b24348a421527a",
+      "bytes": 41463
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/lease-250ms-checks/boundary-profile-current.json",
+      "sha256": "6c43e1183a3fe8e8223bfe4ee2f6c69c96265182c8f436731827b554fe735657",
+      "bytes": 7225
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/lease-250ms-checks/boundary-profile-current.xml",
+      "sha256": "8800601a250103f71b47589a77837993b1c0d50dcf178f8d13bf0d1c2da9219c",
+      "bytes": 23259
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/lease-250ms-checks/focused-checks.json",
+      "sha256": "76c26bdef1cdad183e860d44ed3bdc394796a9d066a794311f59552dca73790c",
+      "bytes": 8432
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/lease-250ms-checks/focused-checks.xml",
+      "sha256": "ce9269b1c37571e63c72587ce54ca59de837813ea5fdf1b646361b5ef5dcd11c",
+      "bytes": 14567
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/lease250-headroom/mitigation-decision.json",
+      "sha256": "7e6d890d4bd05ce65dd505258df40858933dc162ada296a99b886884cd8ee245",
+      "bytes": 2050
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-10hz-lease250-001/independent-native-summary.json",
+      "sha256": "9ce85408e2c35e9404f0515a1cf6155aeca19b1dec5230f1d86e885d9668fc3c",
+      "bytes": 9663
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-10hz-lease250-001/independent-reward-audit.json",
+      "sha256": "db769bbfa9429bb38175b731fd97359ac4efa7ee0d94f79894c2322e3de04e52",
+      "bytes": 2170
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-10hz-topple-v2-001/independent-native-summary.json",
+      "sha256": "bd5b439879fac0129cc048593a48bc1617136973215261b020be7acf0988a014",
+      "bytes": 8644
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-10hz-topple-v2-001/independent-reward-audit.json",
+      "sha256": "3d01a81834a4e56dc2cd0e074b2201d3fb28ca5bf497f86313787d6228fd36e8",
+      "bytes": 2195
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/prepare_lease250_admission.py",
+      "sha256": "1d44f62780cd46500b5458be8b678e460b5b70e9ee43c5e83db29abca003c146",
+      "bytes": 22033
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/prepare_reward_v2_admission.py",
+      "sha256": "934e84bc8733d95c517d0d06282b6a268c7a871fc50a477d5b0b549150917947",
+      "bytes": 19555
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/reward-analysis-410m/replay_gradual_topple_v2.py",
+      "sha256": "2dcb0b76db2a33e954a8e7df3a1062ff12a5db113d70a3074c33fe87fadfcf7c",
+      "bytes": 14964
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/reward-loop-correctness-checks.json",
+      "sha256": "a24663a7a3dd01d6f2e7496fe47705eb1b926864fde9332bcecc3dbcd0f80e7f",
+      "bytes": 2879
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/reward-v2-checks/archived-trajectory-replay/report.json",
+      "sha256": "bf63938220ef6e34799dd48d7266c517c344409c0d9b50f5607006977c51114f",
+      "bytes": 14200
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/reward-v2-checks/archived-trajectory-replay/report.md",
+      "sha256": "486661164237ac844159befbdb2fa510d341036efffaddd47d3a283216a4caa3",
+      "bytes": 1572
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/reward-v2-checks/audit_native_canary_v2.py",
+      "sha256": "cc58962168bf7180598cab1df531fecbdba048e90a80fc3ff12744fe48e9377f",
+      "bytes": 15760
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/reward-v2-checks/cleanup023-process-inventory.json",
+      "sha256": "d2699ba338e356a8d9e239272fcbf639470b0604e87197f48b2c9a1c2223c148",
+      "bytes": 3426
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/reward-v2-checks/monitor-v1-v2-checks.json",
+      "sha256": "c7309e2124768beb8e484d7f19d5964efb907b1ca62355961fa67bd1a4a9d84d",
+      "bytes": 1243
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/reward-v2-checks/monitor-v1-v2-checks.xml",
+      "sha256": "7b2446745ca5c7051e4d7a0c9373ec05e1068ef00bf829a69483a0a9622c10c1",
+      "bytes": 14831
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/reward-v2-checks/reward-collector-checks.json",
+      "sha256": "a0849dde988a5f1a101d11bbfc26a0badc63eceaf984dcb3e1e7feebc1128a76",
+      "bytes": 1524
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/reward-v2-checks/reward-collector-checks.xml",
+      "sha256": "02a391d2da256ec256645642e299b4355e08bfa2b194de8effb0f850d3dcb5ec",
+      "bytes": 48827
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/reward_loop.py",
+      "sha256": "7e7c0daf38dc1578d6c9f48afba814de55591d525246862a60dc7afa11841294",
+      "bytes": 17223
+    }
+  ],
+  "scope": "Versioned reward loop, positive/negative replay, native admission, original024startup failure and explicitly authorized250ms leaseheadroom. Rawtrajectories/checkpoints/images/traces/privateauthorization remainlocal. Scores not yet proven improved; root cause of spike unresolved."
+}

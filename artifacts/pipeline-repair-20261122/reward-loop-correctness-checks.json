@@ -1,0 +1,98 @@
+{
+  "schema_version": 1,
+  "kind": "lightweight_stdlib_fixture_checks",
+  "passed": true,
+  "checks": [
+    {
+      "name": "active new saved configuration identified with no status/events/update",
+      "status": "passed"
+    },
+    {
+      "name": "zero-update new version has zero terminal cohort",
+      "status": "passed"
+    },
+    {
+      "name": "old terminal cohort never fills new version admission",
+      "status": "passed"
+    },
+    {
+      "name": "fallback diagnostics only current reward version",
+      "status": "passed"
+    },
+    {
+      "name": "twenty same-version terminals produce disjoint decline cohorts",
+      "status": "passed"
+    },
+    {
+      "name": "admission without update is not applied",
+      "status": "passed"
+    },
+    {
+      "name": "retained decline restored and linked not acknowledged",
+      "status": "passed"
+    },
+    {
+      "name": "startup failure stays mechanical and unapplied",
+      "status": "passed"
+    },
+    {
+      "name": "first checkpointed new-version update archives applied candidate without benefit claim",
+      "status": "passed"
+    },
+    {
+      "name": "previous decline remains actionable until acknowledged",
+      "status": "passed"
+    },
+    {
+      "name": "pending review persists over repeated invocations",
+      "status": "passed"
+    },
+    {
+      "name": "explicit bound diagnosis disposition resolves review",
+      "status": "passed"
+    },
+    {
+      "name": "unbound disposition cannot clear review",
+      "status": "passed"
+    },
+    {
+      "name": "new ten-terminal review work is persisted",
+      "status": "passed"
+    },
+    {
+      "name": "red-team trigger not lost next invocation",
+      "status": "passed"
+    },
+    {
+      "name": "user park outranks pending revision",
+      "status": "passed"
+    },
+    {
+      "name": "final fifteen minutes does not start fresh revision on stopped run",
+      "status": "passed"
+    },
+    {
+      "name": "previously begun clean validation may finish before fixed cutoff",
+      "status": "passed"
+    },
+    {
+      "name": "rejected candidate archived rather than perpetually validated",
+      "status": "passed"
+    },
+    {
+      "name": "changed candidate binding becomes stale",
+      "status": "passed"
+    },
+    {
+      "name": "both writers use complete atomic outputs without leftover temporary files",
+      "status": "passed"
+    }
+  ],
+  "check_count": 21,
+  "source_sha256": {
+    "artifacts/pipeline-repair-20261122/reward_loop.py": "7e7c0daf38dc1578d6c9f48afba814de55591d525246862a60dc7afa11841294",
+    "artifacts/pipeline-repair-20261122/learning_watch.py": "cdc95a211e61c2c6723efa48a8c3bf3d2794fe2199a7911463b24348a421527a"
+  },
+  "scope": "Temporary scalar/JSON fixtures, no Torch/tests/native/trainer/signals. Actual loop refresh is separate.",
+  "completed_at_utc": "2026-11-22T11:41:04.531934+00:00"
+}

@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "kind": "planned_reward_revision_review",
+  "created_at_utc": "2026-11-22T11:35:30.338989+00:00",
+  "from_run_dir": "artifacts/hcr-10hz-023",
+  "intended_next_run_dir": "artifacts/hcr-10hz-024",
+  "reason": "Version1 loses slow outward motion and resets on tiny measured reversals; version2 retains a bounded scalar excursion.",
+  "review": {
+    "path": "artifacts/pipeline-repair-20261122/reward-v2-checks/archived-trajectory-replay/report.json",
+    "sha256": "bf63938220ef6e34799dd48d7266c517c344409c0d9b50f5607006977c51114f"
+  },
+  "native": {
+    "path": "artifacts/pipeline-repair-20261122/native-10hz-topple-v2-001/report.json",
+    "sha256": "14588ec4a466c887d77677875eb27d9ae7fb7649363dfc0eb4d1ccd740399e15"
+  },
+  "independent_reward_audit": {
+    "path": "artifacts/pipeline-repair-20261122/native-10hz-topple-v2-001/independent-reward-audit.json",
+    "sha256": "3d01a81834a4e56dc2cd0e074b2201d3fb28ca5bf497f86313787d6228fd36e8"
+  },
+  "independent_native_summary": {
+    "path": "artifacts/pipeline-repair-20261122/native-10hz-topple-v2-001/independent-native-summary.json",
+    "sha256": "bd5b439879fac0129cc048593a48bc1617136973215261b020be7acf0988a014"
+  },
+  "cleanup": {
+    "path": "artifacts/pipeline-repair-20261122/reward-v2-checks/cleanup023-process-inventory.json",
+    "sha256": "d2699ba338e356a8d9e239272fcbf639470b0604e87197f48b2c9a1c2223c148"
+  },
+  "limitations": [
+    "These are selected diagnostic examples and crossing controls, not a held-out performance evaluation.",
+    "A confirmed row is not necessarily charged: v2 charges only intervals after prior confirmation and applies caps.",
+    "No contact, terrain, airborne, landing, action causality or guaranteed policy improvement is established.",
+    "A successful crossing is local390\u2013430m behavior, not a claim that the full episode succeeded.",
+    "The earlier bounded-window predicate replay is superseded; these outputs use the implemented constant-memory v2 semantics."
+  ],
+  "predecessor_remains_clean_stopped": true,
+  "historical_failed_reports_remain_failed": true
+}

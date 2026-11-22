@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "verified_at_utc": "2026-11-22T11:48:45.533355+00:00",
+  "window_id": "20261122T105805447206Z",
+  "cutoff_utc": "2026-11-22T12:58:05.447206+00:00",
+  "training_started": false,
+  "completed_updates": 0,
+  "partial_validation_steps": 13,
+  "learning_origin_checkpoint": "artifacts/hcr-10hz-023/checkpoint-preserved-policy-201.pt",
+  "learning_origin_policy_version": 201,
+  "learning_origin_sha256": "ae881bc074a6f98658a63d4db0f5506eca54703d7f1afec06d540528d48f9556",
+  "status_artifact_exists": false,
+  "events_artifact_exists": false,
+  "validation_pass_artifact_exists": false,
+  "cleanup_transport_diagnostics": {
+    "failure_code": null,
+    "closed": true,
+    "stop_requested": true,
+    "bridge_alive": false,
+    "guardian_alive": false,
+    "receive_progress": {
+      "stage": "stopped",
+      "entered_at": 141662.681572833,
+      "observed_at": 141662.7741705,
+      "source_sequence_id": 240,
+      "captured_at": 141662.66965145682,
+      "received_at": 141662.679844583,
+      "decoded_at": 141662.680100875,
+      "shared_published_at": 141662.680171833,
+      "grpc_deserialize_started_at": 141662.679481125,
+      "grpc_deserialize_completed_at": 141662.679645458,
+      "grpc_iterator_returned_at": 141662.679663208
+    }
+  },
+  "scope": "Originalstartupfailed; no trainingcounter artifacts or localcheckpoint manufactured."
+}

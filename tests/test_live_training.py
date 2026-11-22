@@ -33,6 +33,40 @@ def test_history_audit_records_real_sources_and_clears_history_for_terminal():
     assert "outcome_history_frame_timestamps" not in audit
 
 
+def test_planned_reward_stop_consumes_only_after_complete_update_checkpoint(trainer, tmp_path, monkeypatch):
+    from dawn_rl import live_training
+    env = FakeRace(trainer, length=4)
+    observed = []
+
+    def consume(directory, state):
+        events = [json.loads(line) for line in (directory / "events.jsonl").read_text().splitlines()]
+        assert env.halted and state["last_rollout"]["halt_confirmed"]
+        assert state["status"] == "checkpointed" and events[-1]["event"] == "update_completed"
+        assert (directory / "checkpoint-latest.pt").is_file()
+        assert state["durable_checkpoint"]["learner_counters"] == state["learner_counters"]
+        observed.append(state["updates_completed"])
+        return {"accepted": True, "request_id": "revision-fixture"}
+
+    monkeypatch.setattr(live_training, "consume_reward_boundary", consume)
+    result = run_training(trainer, env, tmp_path, limits=TrainingLimits(max_updates=3))
+    assert observed == [1] and env.resets == env.halt_count == 1 and env.closed
+    assert result["status"] == "stopped" and result["stop_reason"] == "planned_reward_revision"
+    assert result["reward_boundary_request_id"] == "revision-fixture"
+    assert result["updates_completed"] == 1 and result["failed_collection_attempts"] == result["discarded_rollouts"] == 0
+    events = [json.loads(line) for line in (tmp_path / "events.jsonl").read_text().splitlines()]
+    assert events[-2]["event"] == "reward_boundary_consumed"
+    assert events[-1]["event"] == "run_finished" and events[-1]["reward_boundary_request_id"] == "revision-fixture"
+
+
+def test_invalid_reward_boundary_request_does_not_stop_or_fail_training(trainer, tmp_path, monkeypatch):
+    from dawn_rl import live_training
+    env = FakeRace(trainer, length=4)
+    monkeypatch.setattr(live_training, "consume_reward_boundary", lambda *_: {"accepted": False, "reason": "window_mismatch"})
+    result = run_training(trainer, env, tmp_path, limits=TrainingLimits(max_updates=2))
+    assert result["status"] == "completed" and result["updates_completed"] == 2
+    assert result["failed_collection_attempts"] == 0 and env.resets == 2
+
+
 @pytest.mark.parametrize("change", [
     {"history_frame_sequence_ids": [1, 3, 3, 7]},
     {"history_frame_timestamps": [1.0, 1.067, 1.033, 1.1]},

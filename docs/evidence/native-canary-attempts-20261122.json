@@ -270,6 +270,105 @@
           }
         }
       ]
+    },
+    {
+      "passed": false,
+      "error_type": "LiveTimingError",
+      "collection_failure": {
+        "prior_error": {
+          "error_type": "LiveTimingError",
+          "reason": "timing_guard"
+        },
+        "phase": "action",
+        "completed_partial_steps": 172,
+        "termination_reason": null,
+        "halt_confirmed": true
+      },
+      "environment_closed": true,
+      "initial_counters": [
+        165,
+        5850,
+        61943
+      ],
+      "final_counters": [
+        165,
+        5850,
+        61943
+      ],
+      "optimizer_updates": 0,
+      "cpu_runtime_environment": {
+        "OMP_WAIT_POLICY": "PASSIVE",
+        "KMP_BLOCKTIME": "0"
+      },
+      "name": "native-20hz-008",
+      "sha256": "0fc504ab26366010dc200567c4b95a51abe2a19d218ebe8933041acb213112d6",
+      "episodes": [
+        {
+          "index": 0,
+          "passed": true,
+          "metrics": {
+            "transitions": 372,
+            "reward_progress": 15.700000000000001,
+            "reward_terminal": -5.0,
+            "reward_refuel": 1.0,
+            "scheduled_action_hz": 20.0012578063221,
+            "observed_source_hz": 59.946210291365865,
+            "publication_age_p95_ms": 12.12554805460968,
+            "source_age_at_schedule_p95_ms": 22.81218366988469,
+            "inference_p95_ms": 4.035398093401454
+          }
+        }
+      ]
+    },
+    {
+      "passed": false,
+      "error_type": "LiveTimingError",
+      "collection_failure": {
+        "prior_error": {
+          "error_type": "LiveTimingError",
+          "reason": "timing_guard"
+        },
+        "phase": "action",
+        "completed_partial_steps": 73,
+        "termination_reason": null,
+        "halt_confirmed": true
+      },
+      "environment_closed": true,
+      "initial_counters": [
+        165,
+        5850,
+        61943
+      ],
+      "final_counters": [
+        165,
+        5850,
+        61943
+      ],
+      "optimizer_updates": 0,
+      "cpu_runtime_environment": {
+        "OMP_WAIT_POLICY": "PASSIVE",
+        "KMP_BLOCKTIME": "0"
+      },
+      "torch_threads": 1,
+      "name": "native-20hz-009",
+      "sha256": "0057d9d1ec2d6c984846be52d5ac897317935a76fc88704dec95f8a354e4c5af",
+      "episodes": [
+        {
+          "index": 0,
+          "passed": true,
+          "metrics": {
+            "transitions": 364,
+            "reward_progress": 16.1,
+            "reward_terminal": -5.0,
+            "reward_refuel": 1.0,
+            "scheduled_action_hz": 19.996704078235155,
+            "observed_source_hz": 60.001291605276386,
+            "publication_age_p95_ms": 11.831039783282906,
+            "source_age_at_schedule_p95_ms": 18.10525915134349,
+            "inference_p95_ms": 3.717187503207242
+          }
+        }
+      ]
     }
   ]
 }

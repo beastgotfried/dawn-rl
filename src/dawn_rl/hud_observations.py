@@ -62,10 +62,20 @@ class HudCalibration:
             object.__setattr__(self, name, roi)
 
 
+@dataclass(frozen=True)
+class _PreparedHudFrame:
+    calibration: HudCalibration
+    scene: np.ndarray
+    fuel: np.ndarray
+    rpm: np.ndarray
+
+
 class _OwnedRgbFrameStack(FrameStack):
     """Prepare the builder's already-owned RGB image without copying it again."""
 
     def _prepare(self, frame: np.ndarray | Image.Image) -> np.ndarray:
+        if isinstance(frame, _PreparedHudFrame):
+            return frame.scene
         if not isinstance(frame, Image.Image) or frame.mode != "RGB":
             return super()._prepare(frame)
         scale = min(self.width / frame.width, self.height / frame.height)
@@ -149,6 +159,38 @@ class HudObservationBuilder:
             return np.ascontiguousarray(np.asarray(resized, dtype=np.uint8).transpose(2, 0, 1))
 
         return image, crop(self.calibration.fuel_roi, FUEL_SHAPE), crop(self.calibration.rpm_roi, RPM_SHAPE)
+
+    def prepare_frame(self, frame: np.ndarray | Image.Image) -> _PreparedHudFrame:
+        """Prepare owned pixels without reading or changing temporal history."""
+        image, fuel, rpm = self._prepare(frame)
+        scene = self._stack._prepare(image)
+        for pixels in (scene, fuel, rpm):
+            pixels.flags.writeable = False
+        return _PreparedHudFrame(self.calibration, scene, fuel, rpm)
+
+    def _check_prepared(self, prepared: _PreparedHudFrame) -> None:
+        if not isinstance(prepared, _PreparedHudFrame) or prepared.calibration != self.calibration:
+            raise ValueError("prepared frame must use this HUD calibration")
+
+    def _update_prepared(self, prepared: _PreparedHudFrame, *, timestamp_seconds: float,
+                         sequence_id: int, reset: bool) -> dict[str, np.ndarray]:
+        if not reset and not self.valid_frames:
+            raise RuntimeError("reset() must be called before append()")
+        self._check_prepared(prepared)
+        operation = self._stack.reset if reset else self._stack.append
+        screen = operation(prepared, timestamp_seconds=timestamp_seconds, sequence_id=sequence_id)
+        self._fuel, self._rpm = prepared.fuel, prepared.rpm
+        return {"screen": screen, "fuel": self._fuel.copy(), "rpm": self._rpm.copy()}
+
+    def reset_prepared(self, prepared: _PreparedHudFrame, *, timestamp_seconds: float,
+                       sequence_id: int) -> dict[str, np.ndarray]:
+        return self._update_prepared(prepared, timestamp_seconds=timestamp_seconds,
+                                     sequence_id=sequence_id, reset=True)
+
+    def append_prepared(self, prepared: _PreparedHudFrame, *, timestamp_seconds: float,
+                        sequence_id: int) -> dict[str, np.ndarray]:
+        return self._update_prepared(prepared, timestamp_seconds=timestamp_seconds,
+                                     sequence_id=sequence_id, reset=False)
 
     def _update(
         self, frame: np.ndarray | Image.Image, *, timestamp_seconds: float,
@@ -281,6 +323,11 @@ class FreshHeadHudObservationBuilder(HudObservationBuilder):
 
     def _update(self, frame: np.ndarray | Image.Image, *, timestamp_seconds: float,
                 sequence_id: int, reset: bool) -> dict[str, np.ndarray]:
+        timestamp, sequence = self._validate_update(timestamp_seconds, sequence_id, reset)
+        prepared = self.prepare_frame(frame)
+        return self._commit_prepared(prepared, timestamp, sequence, reset)
+
+    def _validate_update(self, timestamp_seconds, sequence_id, reset):
         if not reset and not self._history:
             raise RuntimeError("reset() must be called before append()")
         timestamp, sequence = _frame_metadata(timestamp_seconds, sequence_id)
@@ -289,19 +336,26 @@ class FreshHeadHudObservationBuilder(HudObservationBuilder):
                 raise ValueError("timestamp_seconds must strictly increase")
             if sequence <= self._history[-1][1]:
                 raise ValueError("sequence_id must strictly increase")
+        return timestamp, sequence
+
+    def _update_prepared(self, prepared: _PreparedHudFrame, *, timestamp_seconds: float,
+                         sequence_id: int, reset: bool) -> dict[str, np.ndarray]:
+        timestamp, sequence = self._validate_update(timestamp_seconds, sequence_id, reset)
+        self._check_prepared(prepared)
+        return self._commit_prepared(prepared, timestamp, sequence, reset)
+
+    def _commit_prepared(self, prepared, timestamp, sequence, reset):
         # All metadata and image validation precedes mutation, as in the
         # default builder. The raw source/Pillow image is not retained.
-        image, fuel, rpm = self._prepare(frame)
-        scene = self._stack._prepare(image)
         if reset:
             self._history.clear()
             self._started_at = timestamp
-        self._history.append((timestamp, sequence, scene))
+        self._history.append((timestamp, sequence, prepared.scene))
         earliest_needed = timestamp - 3 * self._period - self.nearest_tolerance_seconds
         while len(self._history) > 1 and self._history[0][0] < earliest_needed - _HISTORY_TIME_EPSILON:
             self._history.popleft()
         self._selected = self._choose_history()
-        self._fuel, self._rpm = fuel, rpm
+        self._fuel, self._rpm = prepared.fuel, prepared.rpm
         return self.observation()
 
     def observation(self) -> dict[str, np.ndarray]:

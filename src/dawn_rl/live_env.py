@@ -7,6 +7,7 @@ Menu taps are confined to the observed reset/pause state machine.
 from __future__ import annotations
 
 from collections import deque
+from concurrent.futures import Future
 from dataclasses import dataclass, field
 import math
 import threading
@@ -114,6 +115,9 @@ class RaceSnapshot:
     clock_offset_drift_seconds: float | None = None
     recognition_cpu_seconds: float | None = None
     history_cpu_seconds: float | None = None
+    preprocessing_started_at: float | None = None
+    preprocessing_completed_at: float | None = None
+    preprocessing_cpu_seconds: float | None = None
 
 
 _MAX_DIAGNOSTIC_FRAME_BYTES = 4 * 1024 * 1024
@@ -165,7 +169,8 @@ def _safe_frame_metadata(value):
     for name in ("captured_at", "received_at", "published_at", "distance_m", "distance_confidence", "state_confidence",
                  "decoded_at", "shared_published_at", "shared_taken_at", "recognition_started_at",
                  "recognition_completed_at", "history_completed_at", "clock_offset_drift_seconds",
-                 "recognition_cpu_seconds", "history_cpu_seconds"):
+                 "recognition_cpu_seconds", "history_cpu_seconds", "preprocessing_started_at",
+                 "preprocessing_completed_at", "preprocessing_cpu_seconds"):
         result[name] = _diagnostic_number(value.get(name))
     for name in ("sequence_id", "generation", "invalidations", "valid_frames"):
         result[name] = _diagnostic_integer(value.get(name))
@@ -189,7 +194,8 @@ def _snapshot_metadata(sample: RaceSnapshot | None) -> dict | None:
             "invalidations", "valid_frames", "frame_timestamps", "frame_sequence_ids",
             "decoded_at", "shared_published_at", "shared_taken_at", "recognition_started_at",
             "recognition_completed_at", "history_completed_at", "clock_offset_drift_seconds",
-            "recognition_cpu_seconds", "history_cpu_seconds")},
+            "recognition_cpu_seconds", "history_cpu_seconds", "preprocessing_started_at",
+            "preprocessing_completed_at", "preprocessing_cpu_seconds")},
     })
 
 
@@ -269,6 +275,71 @@ class _SourceCadence:
         return True
 
 
+class _HudPreprocessor:
+    """One owned preparation job at a time; no source-frame queue or history."""
+
+    def __init__(self, builder):
+        self._builder = builder
+        self._condition = threading.Condition()
+        self._frame = None
+        self._future = None
+        self._stop = False
+        self.qos = {}
+        self._thread = threading.Thread(target=self._run, name="dawn-hud-preparation", daemon=True)
+        self._thread.start()
+
+    def submit(self, pixels):
+        with self._condition:
+            if self._stop or (self._future is not None and not self._future.done()):
+                raise LiveEnvironmentError("HUD preparation already active or closed")
+            self._future = Future()
+            self._frame = pixels
+            self._condition.notify()
+            return self._future
+
+    def _run(self):
+        try:
+            self.qos = {"preprocessing_" + key: value
+                        for key, value in request_interactive_thread_qos().items()}
+        except BaseException as error:
+            with self._condition:
+                self._stop = True
+                self._frame = None
+                if self._future is not None and not self._future.done():
+                    self._future.set_exception(error)
+            return
+        while True:
+            with self._condition:
+                while self._frame is None and not self._stop:
+                    self._condition.wait()
+                if self._stop:
+                    return
+                pixels, future = self._frame, self._future
+                self._frame = None
+            try:
+                started = time.monotonic()
+                cpu_started = time.thread_time_ns()
+                prepared = self._builder.prepare_frame(pixels)
+                cpu = (time.thread_time_ns() - cpu_started) / 1_000_000_000
+                future.set_result((prepared, started, time.monotonic(), cpu))
+            except BaseException as error:
+                future.set_exception(error)
+            finally:
+                pixels = None
+
+    def close(self):
+        with self._condition:
+            self._stop = True
+            if self._frame is not None:
+                self._frame = None
+                if not self._future.done():
+                    self._future.set_exception(LiveEnvironmentError("HUD preparation closed"))
+            self._condition.notify()
+        self._thread.join(timeout=1.0)
+        if self._thread.is_alive():
+            raise LiveEnvironmentError("HUD preparation did not stop")
+
+
 class RaceCapture:
     """Continuous perception/history worker, separate from policy decisions.
 
@@ -305,12 +376,18 @@ class RaceCapture:
         self._metrics = deque(maxlen=18000)
         self._recent_frames = deque(maxlen=32)
         self._thread_qos: dict[str, int] = {}
+        self._preprocessor = _HudPreprocessor(self.builder)
         self._thread = threading.Thread(target=self._run, name="dawn-race-perception", daemon=True)
-        self._thread.start()
+        try:
+            self._thread.start()
+        except BaseException:
+            self._preprocessor.close()
+            raise
 
     def _run(self):
         period = 1.0 / self.timing.capture_hz
         cadence = _SourceCadence(period)
+        previous_gameplay = False
         try:
             self._thread_qos = {"capture_" + key: value
                                 for key, value in request_interactive_thread_qos().items()}
@@ -338,11 +415,17 @@ class RaceCapture:
                                  frame.captured_at - self._last_processed_capture
                                  > self.timing.max_history_gap_seconds)
                 self._last_processed_capture = frame.captured_at
+                # Speculate only after gameplay. Prepared pixels carry no
+                # temporal state and are discarded if recognition changes it.
+                preparation = self._preprocessor.submit(frame.pixels) if previous_gameplay else None
                 recognition_started = time.monotonic()
                 recognition_cpu_started = time.thread_time_ns()
                 reading = self.vision.analyze(frame.pixels)
                 recognition_cpu = (time.thread_time_ns() - recognition_cpu_started) / 1_000_000_000
                 recognition_completed = time.monotonic()
+                previous_gameplay = reading.state == "gameplay"
+                if previous_gameplay and preparation is None:
+                    preparation = self._preprocessor.submit(frame.pixels)
                 history_cpu_started = time.thread_time_ns()
                 # Only publication/state transitions hold the consumer lock.
                 # The sole capture worker owns the expensive HUD builder.
@@ -355,9 +438,9 @@ class RaceCapture:
                                frame.captured_at - self._last_gameplay_capture > self.timing.max_history_gap_seconds)
                         if self._reset or gap:
                             self._generation += 1
-                            operation = self.builder.reset
+                            operation = self.builder.reset_prepared
                         else:
-                            operation = self.builder.append
+                            operation = self.builder.append_prepared
                     else:
                         self._generation += 1
                         self._reset = True
@@ -367,8 +450,11 @@ class RaceCapture:
                             (self._latest.generation != generation or
                              self._latest.invalidations != self._invalidations)):
                         self._latest = None
+                preprocessing_started = preprocessing_completed = preprocessing_cpu = None
+                if preparation is not None:
+                    prepared, preprocessing_started, preprocessing_completed, preprocessing_cpu = preparation.result()
                 if reading.state == "gameplay":
-                    images = operation(frame.pixels, timestamp_seconds=frame.captured_at,
+                    images = operation(prepared, timestamp_seconds=frame.captured_at,
                                        sequence_id=frame.sequence_id)
                     valid_frames = self.builder.valid_frames
                 history_cpu = (time.thread_time_ns() - history_cpu_started) / 1_000_000_000
@@ -393,12 +479,14 @@ class RaceCapture:
                                                 getattr(frame, "shared_taken_at", None),
                                                 recognition_started, recognition_completed, history_completed,
                                                 getattr(frame, "clock_offset_drift_seconds", None),
-                                                recognition_cpu, history_cpu)
+                                                recognition_cpu, history_cpu,
+                                                preprocessing_started, preprocessing_completed, preprocessing_cpu)
                     stages = (frame.received_at, self._latest.decoded_at,
                               self._latest.shared_published_at, self._latest.shared_taken_at,
                               recognition_started, recognition_completed, history_completed, published)
                     self._metrics.append((frame.captured_at, published, reading.state, stages,
-                                          (recognition_cpu, history_cpu)))
+                                          (recognition_cpu, history_cpu),
+                                          (preprocessing_started, preprocessing_completed, preprocessing_cpu)))
                     self._recent_frames.append(_snapshot_metadata(self._latest))
                     self._condition.notify_all()
         except BaseException as exc:
@@ -439,7 +527,7 @@ class RaceCapture:
             rows = [row for row in rows if row[0] >= started_at]
         if ended_at is not None:
             rows = [row for row in rows if row[0] <= ended_at]
-        result = {"observations_processed": len(rows), **self._thread_qos}
+        result = {"observations_processed": len(rows), **self._thread_qos, **self._preprocessor.qos}
         if len(rows) >= 2 and rows[-1][0] > rows[0][0]:
             result["observed_source_hz"] = (len(rows) - 1) / (rows[-1][0] - rows[0][0])
             intervals = np.diff([row[0] for row in rows]) * 1000
@@ -470,6 +558,13 @@ class RaceCapture:
                 for suffix, samples in (("cpu", cpu), ("non_cpu", non_cpu)):
                     result.update({f"{name}_{suffix}_{p}_ms": float(np.percentile(samples, q))
                                    for p, q in (("p50", 50), ("p95", 95), ("p99", 99))})
+            preparation = [row[5] for row in rows if row[5][0] is not None]
+            if preparation:
+                for name, samples in (
+                        ("preprocessing", [(end-start)*1000 for start, end, cpu in preparation]),
+                        ("preprocessing_cpu", [cpu*1000 for start, end, cpu in preparation])):
+                    result.update({f"{name}_{p}_ms": float(np.percentile(samples, q))
+                                   for p, q in (("p50", 50), ("p95", 95), ("p99", 99))})
         return result
 
     def reset_metrics(self):
@@ -490,8 +585,11 @@ class RaceCapture:
         with self._condition:
             self._condition.notify_all()
         self._thread.join(timeout=1.0)
-        if self._thread.is_alive():
-            raise LiveEnvironmentError("frame source did not honor read timeout on close")
+        try:
+            if self._thread.is_alive():
+                raise LiveEnvironmentError("frame source did not honor read timeout on close")
+        finally:
+            self._preprocessor.close()
 
 
 class LiveRaceEnv:

@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "snapshot_date": "2026-11-22",
-  "status": "offline_evidence_complete_native_validation_pending",
+  "status": "measured_optimizations_complete_native_admission_blocked",
   "scope": "Archived real-frame and retained-measurement replay, plus explicitly isolated boundary probes; not native20Hz validation or causal policy evaluation.",
   "planned_resume": {
     "policy": 165,
@@ -444,9 +444,11 @@
     ]
   },
   "native_validation": {
-    "status": "pending",
+    "status": "blocked_by_native_timing_fault",
     "optimizer_updates_claimed": 0,
-    "effective_game_input_latency_measured": false
+    "effective_game_input_latency_measured": false,
+    "latest_attempt": "native-20hz-009",
+    "two_hour_training_window_started": false
   },
   "sources": [
     {
@@ -484,6 +486,18 @@
     {
       "path": "artifacts/pipeline-repair-20261122/pose/comparison-report.json",
       "sha256": "a7983657b6eafe2a70e150512ff5e8472b8ca6712147204c84894b47446b9513"
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/perception/overlap-report.json",
+      "sha256": "017237aa1ca73d613fdc2f3c2e5557dff18e88cd53e72dc5b7490bb5170e5445"
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/source-only-latency-002/report.json",
+      "sha256": "57e484a2008fafb7ee336ab2f25291dd3ba2a512752d89cce62fd3cc9a985606"
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-003-009-aggregate.json",
+      "sha256": "c79cffd9a3eb222cbcfd8382aa7bd56fdf926fb199a06abc07c6467193fc8e3c"
     }
   ],
   "pose_optimization": {
@@ -552,5 +566,385 @@
       }
     },
     "passed": true
+  },
+  "bounded_perception_overlap": {
+    "scope": "archived RGB preparation overlap; no device or training",
+    "frames": 1412,
+    "builder_comparisons": 2824,
+    "pixel_and_metadata_mismatches": 0,
+    "worker_shutdowns_confirmed": 2,
+    "source_sha256": {
+      "src/dawn_rl/live_env.py": "c7a7cf1abbdd002e959d6f6da77ac140ea97449a065af5d6627da5e3c32cae74",
+      "src/dawn_rl/hud_observations.py": "b3056fa1d8590df5f264b031f7e6a4edf438917b4bb161aa93d369f936d0d26a"
+    },
+    "paired_overlap_measurement": {
+      "samples_per_version_per_frame": 92,
+      "previous_65m": {
+        "serial_p50_ms": 2.118083,
+        "parallel_p50_ms": 1.4995835,
+        "serial_p95_ms": 2.35819115,
+        "parallel_p95_ms": 1.74848285
+      },
+      "current_67m": {
+        "serial_p50_ms": 2.142188,
+        "parallel_p50_ms": 1.486646,
+        "serial_p95_ms": 2.3224413,
+        "parallel_p95_ms": 1.8056167
+      }
+    },
+    "notes": [
+      "Paired timing used one preprocessing executor before installing the equivalent one-outstanding-job worker; actual native pipeline remains to be measured.",
+      "Original chronological history selection, metadata guards, generation invalidation, RGB pixel transforms and output copy isolation retained.",
+      "history_cpu now measures capture-thread commit/wait caller CPU; preprocessing wall/threadCPU are exported separately.",
+      "Worker surviving bounded close prevents environment closure confirmation.",
+      "No test suite, device operation or training was run."
+    ]
+  },
+  "paused_source_only": {
+    "kind": "paused_source_only_latency_diagnosis",
+    "passed": true,
+    "duration_requested_seconds": 20.0,
+    "delivered_frames": 1199,
+    "delivered_sequence_gaps": 0,
+    "latency_ms": {
+      "source_to_receipt": {
+        "p50": 8.064231296884827,
+        "p95": 9.42029228026513,
+        "p99": 9.929306385456583,
+        "max": 18.777661651256494
+      },
+      "source_to_decode": {
+        "p50": 8.351668628165498,
+        "p95": 9.684843257127794,
+        "p99": 10.272717786428984,
+        "max": 19.047869645874016
+      },
+      "source_to_shared_publication": {
+        "p50": 8.424622559687123,
+        "p95": 9.761301398975775,
+        "p99": 10.345401885861063,
+        "max": 19.141161639709026
+      },
+      "source_to_take": {
+        "p50": 8.634113008156419,
+        "p95": 9.95499028795166,
+        "p99": 10.529834202898199,
+        "max": 19.382369646336883
+      },
+      "source_to_delivery": {
+        "p50": 8.673238015035167,
+        "p95": 10.000211233273149,
+        "p99": 10.577145859715527,
+        "max": 19.458911643596366
+      },
+      "decode": {
+        "p50": 0.2781670045806095,
+        "p95": 0.34718270180746913,
+        "p99": 0.4126558377174659,
+        "max": 0.8504580036969855
+      },
+      "shared_publication": {
+        "p50": 0.0728330051060766,
+        "p95": 0.10321220324840397,
+        "p99": 0.1319576730020344,
+        "max": 0.27358300576452166
+      },
+      "shared_wait_and_take": {
+        "p50": 0.2099999983329326,
+        "p95": 0.2684999941266142,
+        "p99": 0.30743400478968386,
+        "max": 1.4380840002559125
+      }
+    },
+    "receipt_age_ge_20ms_frames": 0,
+    "longest_receipt_age_ge_20ms_run": {
+      "frames": 0,
+      "first_sequence": null,
+      "last_sequence": null,
+      "capture_span_ms": 0,
+      "max_receipt_age_ms": 0
+    },
+    "torch_loaded": false,
+    "driving_actions": 0,
+    "ui_actions": 0,
+    "limitations": [
+      "Captured timestamps retain the existing conservative same-host clock mapping.",
+      "Release ACKs acknowledge scheduling; no effective-input timing claim.",
+      "This is source-only diagnosis, not native training admission."
+    ]
+  },
+  "native_canary_aggregate": {
+    "schema_version": 1,
+    "scope": "No-learning diagnostic probes003\u2013009. Counts include one120-step rollout-limit controls smoke, three completed terminal rollouts, and six failed discarded collections. Different pipeline revisions and sampling trajectories prevent causal comparison. Distances are listed individually and are not summed or presented as learned quality gains.",
+    "admission_ready": false,
+    "probes": [
+      {
+        "probe": 3,
+        "directory": "artifacts/pipeline-repair-20261122/native-controls-003",
+        "reported_probe_passed": true,
+        "scope": "120-step controls smoke only",
+        "completed_rollouts": [
+          {
+            "index": 0,
+            "retained_rows": 120,
+            "terminal": false,
+            "truncated": true,
+            "boundary": "rollout_limit",
+            "last_trusted_distance_m": 43.0,
+            "maximum_trusted_distance_m": 43.0,
+            "terminal_distance_available": null,
+            "reward_components": {
+              "reward_progress": 4.300000000000002,
+              "reward_terminal": 0.0,
+              "reward_refuel": 0.0,
+              "reward_stall": 0.0
+            },
+            "total_reward": 4.300000000000002,
+            "reward_fully_verified": true,
+            "reward_mismatches": 0,
+            "reward_evidence_errors": 0,
+            "scheduled_action_hz": 19.992191987247235,
+            "reported_source_hz": 60.00050430934246,
+            "lease_expirations": 0,
+            "independent_guard_errors": null,
+            "independent_guard_audit_available": false,
+            "reported_transport_source_sequence_gaps": 0,
+            "reported_transport_consumer_overwritten_frames": 2,
+            "transitions_sha256": "08b6c77d15e40de581fb426cc3bc5dfc0d26b24bc0bc1eb6a1bc547e8f9256ce"
+          }
+        ],
+        "completed_retained_rows": 120,
+        "reported_failed_partial_steps": 0,
+        "failed_partial_phase": null,
+        "failure_reason": null,
+        "failed_partial_scheduled_action_hz": null,
+        "failed_partial_reported_source_hz": null,
+        "reported_halt_confirmed": true,
+        "reported_environment_closed": true,
+        "optimizer_updates": 0,
+        "learner_counters_unchanged": true,
+        "report_sha256": "4d2e896980898592893cfc7a166a7bc51f5b5280d15a8800e2f108008f7dcd83",
+        "config_sha256": "b136f9a9e39ffd9d6f5dbbff848ccff22224e0490250b392674d348f439e7b29"
+      },
+      {
+        "probe": 4,
+        "directory": "artifacts/pipeline-repair-20261122/native-20hz-004",
+        "reported_probe_passed": false,
+        "scope": "Multi-episode admission probe failed",
+        "completed_rollouts": [],
+        "completed_retained_rows": 0,
+        "reported_failed_partial_steps": 571,
+        "failed_partial_phase": "action",
+        "failure_reason": "frame_stream_timeout",
+        "failed_partial_scheduled_action_hz": 19.99749277049227,
+        "failed_partial_reported_source_hz": 60.00080173217869,
+        "reported_halt_confirmed": true,
+        "reported_environment_closed": true,
+        "optimizer_updates": 0,
+        "learner_counters_unchanged": true,
+        "report_sha256": "6e1b7776c312f3d02bd63f73aec47a6c8065c0344e154051c8ba29ad08e81e55",
+        "config_sha256": "b136f9a9e39ffd9d6f5dbbff848ccff22224e0490250b392674d348f439e7b29"
+      },
+      {
+        "probe": 5,
+        "directory": "artifacts/pipeline-repair-20261122/native-20hz-005",
+        "reported_probe_passed": false,
+        "scope": "Multi-episode admission probe failed",
+        "completed_rollouts": [],
+        "completed_retained_rows": 0,
+        "reported_failed_partial_steps": 238,
+        "failed_partial_phase": "action",
+        "failure_reason": "frame_stream_timeout",
+        "failed_partial_scheduled_action_hz": 19.999897819935267,
+        "failed_partial_reported_source_hz": 59.99910369347522,
+        "reported_halt_confirmed": true,
+        "reported_environment_closed": true,
+        "optimizer_updates": 0,
+        "learner_counters_unchanged": true,
+        "report_sha256": "9775c6049361fd19a7e404ee1afa385db4edbea44ff8227d46940c3e83eaba52",
+        "config_sha256": "b136f9a9e39ffd9d6f5dbbff848ccff22224e0490250b392674d348f439e7b29"
+      },
+      {
+        "probe": 6,
+        "directory": "artifacts/pipeline-repair-20261122/native-20hz-006",
+        "reported_probe_passed": false,
+        "scope": "Multi-episode admission probe failed",
+        "completed_rollouts": [],
+        "completed_retained_rows": 0,
+        "reported_failed_partial_steps": 187,
+        "failed_partial_phase": "inference",
+        "failure_reason": "stale_before_inference",
+        "failed_partial_scheduled_action_hz": 20.00378565331305,
+        "failed_partial_reported_source_hz": 59.9985055854482,
+        "reported_halt_confirmed": true,
+        "reported_environment_closed": true,
+        "optimizer_updates": 0,
+        "learner_counters_unchanged": true,
+        "report_sha256": "beb7e882ecaecd19e1dc269d43244cd4255e6381a014ce131796f0c8a36cf66a",
+        "config_sha256": "b136f9a9e39ffd9d6f5dbbff848ccff22224e0490250b392674d348f439e7b29"
+      },
+      {
+        "probe": 7,
+        "directory": "artifacts/pipeline-repair-20261122/native-20hz-007",
+        "reported_probe_passed": false,
+        "scope": "Multi-episode admission probe failed",
+        "completed_rollouts": [
+          {
+            "index": 0,
+            "retained_rows": 394,
+            "terminal": true,
+            "truncated": false,
+            "boundary": "terminal",
+            "last_trusted_distance_m": 154.0,
+            "maximum_trusted_distance_m": 154.0,
+            "terminal_distance_available": false,
+            "reward_components": {
+              "reward_progress": 15.399999999999963,
+              "reward_terminal": -5.0,
+              "reward_refuel": 1.0,
+              "reward_stall": 0.0
+            },
+            "total_reward": 11.39999999999997,
+            "reward_fully_verified": true,
+            "reward_mismatches": 0,
+            "reward_evidence_errors": 0,
+            "scheduled_action_hz": 19.999909033487196,
+            "reported_source_hz": 60.0007620601135,
+            "lease_expirations": 0,
+            "independent_guard_errors": 0,
+            "independent_guard_audit_available": true,
+            "reported_transport_source_sequence_gaps": 0,
+            "reported_transport_consumer_overwritten_frames": 2,
+            "transitions_sha256": "009db93a365d46949df9c6a6bea55982e6a1654d25491c45b895c3fa9bc812b5"
+          }
+        ],
+        "completed_retained_rows": 394,
+        "reported_failed_partial_steps": 142,
+        "failed_partial_phase": "action",
+        "failure_reason": "frame_stream_timeout",
+        "failed_partial_scheduled_action_hz": 19.998748659856766,
+        "failed_partial_reported_source_hz": 60.00037429145483,
+        "reported_halt_confirmed": true,
+        "reported_environment_closed": true,
+        "optimizer_updates": 0,
+        "learner_counters_unchanged": true,
+        "report_sha256": "ebe36e90473c570c02456aa9a77b0f74dc6b3f1cb4ddb4a46763c0a55e45bc5b",
+        "config_sha256": "b136f9a9e39ffd9d6f5dbbff848ccff22224e0490250b392674d348f439e7b29"
+      },
+      {
+        "probe": 8,
+        "directory": "artifacts/pipeline-repair-20261122/native-20hz-008",
+        "reported_probe_passed": false,
+        "scope": "Multi-episode admission probe failed",
+        "completed_rollouts": [
+          {
+            "index": 0,
+            "retained_rows": 372,
+            "terminal": true,
+            "truncated": false,
+            "boundary": "terminal",
+            "last_trusted_distance_m": 157.0,
+            "maximum_trusted_distance_m": 157.0,
+            "terminal_distance_available": false,
+            "reward_components": {
+              "reward_progress": 15.699999999999962,
+              "reward_terminal": -5.0,
+              "reward_refuel": 1.0,
+              "reward_stall": 0.0
+            },
+            "total_reward": 11.699999999999974,
+            "reward_fully_verified": true,
+            "reward_mismatches": 0,
+            "reward_evidence_errors": 0,
+            "scheduled_action_hz": 20.0012578063221,
+            "reported_source_hz": 59.946210291365865,
+            "lease_expirations": 0,
+            "independent_guard_errors": 0,
+            "independent_guard_audit_available": true,
+            "reported_transport_source_sequence_gaps": 0,
+            "reported_transport_consumer_overwritten_frames": 2,
+            "transitions_sha256": "0a04da1f50ba133b7b7488c4f2f000970ed9ad5b13757ded3d156b4597f2a77c"
+          }
+        ],
+        "completed_retained_rows": 372,
+        "reported_failed_partial_steps": 172,
+        "failed_partial_phase": "action",
+        "failure_reason": "timing_guard",
+        "failed_partial_scheduled_action_hz": 19.997836687834194,
+        "failed_partial_reported_source_hz": 60.00014888467049,
+        "reported_halt_confirmed": true,
+        "reported_environment_closed": true,
+        "optimizer_updates": 0,
+        "learner_counters_unchanged": true,
+        "report_sha256": "0fc504ab26366010dc200567c4b95a51abe2a19d218ebe8933041acb213112d6",
+        "config_sha256": "b136f9a9e39ffd9d6f5dbbff848ccff22224e0490250b392674d348f439e7b29"
+      },
+      {
+        "probe": 9,
+        "directory": "artifacts/pipeline-repair-20261122/native-20hz-009",
+        "reported_probe_passed": false,
+        "scope": "Multi-episode admission probe failed",
+        "completed_rollouts": [
+          {
+            "index": 0,
+            "retained_rows": 364,
+            "terminal": true,
+            "truncated": false,
+            "boundary": "terminal",
+            "last_trusted_distance_m": 161.0,
+            "maximum_trusted_distance_m": 161.0,
+            "terminal_distance_available": false,
+            "reward_components": {
+              "reward_progress": 16.099999999999962,
+              "reward_terminal": -5.0,
+              "reward_refuel": 1.0,
+              "reward_stall": 0.0
+            },
+            "total_reward": 12.09999999999998,
+            "reward_fully_verified": true,
+            "reward_mismatches": 0,
+            "reward_evidence_errors": 0,
+            "scheduled_action_hz": 19.996704078235155,
+            "reported_source_hz": 60.001291605276386,
+            "lease_expirations": 0,
+            "independent_guard_errors": 0,
+            "independent_guard_audit_available": true,
+            "reported_transport_source_sequence_gaps": 0,
+            "reported_transport_consumer_overwritten_frames": 2,
+            "transitions_sha256": "9f49131833504f3c8af7fdb861657763ef6538651f81434433fd6b30242f4f99"
+          }
+        ],
+        "completed_retained_rows": 364,
+        "reported_failed_partial_steps": 73,
+        "failed_partial_phase": "action",
+        "failure_reason": "timing_guard",
+        "failed_partial_scheduled_action_hz": 19.979801669189165,
+        "failed_partial_reported_source_hz": 59.99361279604534,
+        "reported_halt_confirmed": true,
+        "reported_environment_closed": true,
+        "optimizer_updates": 0,
+        "learner_counters_unchanged": true,
+        "report_sha256": "0057d9d1ec2d6c984846be52d5ac897317935a76fc88704dec95f8a354e4c5af",
+        "config_sha256": "b136f9a9e39ffd9d6f5dbbff848ccff22224e0490250b392674d348f439e7b29"
+      }
+    ],
+    "totals": {
+      "probes": 7,
+      "completed_retained_rollouts": 4,
+      "completed_true_terminal_rollouts": 3,
+      "completed_truncated_rollouts": 1,
+      "completed_retained_rows": 1250,
+      "known_discarded_failed_partial_rows": 1383,
+      "failed_multi_episode_probes": 6,
+      "optimizer_updates": 0,
+      "all_reported_closed": true,
+      "all_learner_counters_unchanged": true
+    },
+    "limitations": [
+      "Rates describe accepted completed rows or reported partial-epoch diagnostics; they do not demonstrate per-tick deadlines or input-effective cadence.",
+      "Independent reward reconstruction uses retained measurements and is not independent source-pixel truth.",
+      "Partial counts are reported exact validated prefixes; failed partial rows are not promoted into completed trajectories.",
+      "Passing one controls smoke or one completed episode does not admit a multi-episode training run."
+    ]
   }
 }

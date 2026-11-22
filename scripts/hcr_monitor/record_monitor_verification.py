@@ -415,8 +415,9 @@ def main():
             ['ps', '-p', str(m[key]['pid']), '-o', 'command='],
             capture_output=True, text=True,
         ).stdout.strip()
-        expected = m[key]['command']
-        v[key] = {'pid': m[key]['pid'], 'process_matches': actual == expected, 'command': actual}
+        expected = m[key].get('command') or m[key].get('process_identity', {}).get('command')
+        v[key] = {'pid': m[key]['pid'], 'process_matches': bool(actual and expected and actual == expected),
+                  'command': actual, 'expected_command_recorded': bool(expected)}
     deadline_report = ROOT / ('artifacts/native-session-002/deadline-' + m['window_id'] + '.json')
     v['deadline_guard_report_exists'] = deadline_report.exists()
     v['progress_since_previous_verification'] = {

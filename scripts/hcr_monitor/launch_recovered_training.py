@@ -47,6 +47,9 @@ def _validate_recovery_evidence(approval, previous, config_hash):
            'emulator_stream','stream_frames','fuel_vision','visual_reward','policy','hud_policy')}
  required.update(str(path.resolve().relative_to(Path.cwd().resolve())) for path in
                  (Path(__file__),Path(__file__).with_name('watch_training_deadline.py')))
+ required.update(str(path) for path in Path('src/dawn_rl').glob('*.py'))
+ required.update('artifacts/native-session-002/'+name+'.py' for name in
+                 ('launch_recovered_training','watch_training_deadline','record_monitor_verification','verify_current_run'))
  _require(isinstance(source,dict) and required<=source.keys(),'critical source identities are incomplete')
  for name,digest in source.items():
   path=Path(name)

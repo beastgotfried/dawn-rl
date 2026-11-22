@@ -1,0 +1,10 @@
+{
+  "recorded_at_utc": "2026-11-22T15:58:27.705266+00:00",
+  "query": "Read-only macOS kernel/powerd/timed messages in local21:19:29\u201321:19:39, bracketing source gap",
+  "log": {
+    "path": "artifacts/hcr-10hz-029/source-gap-host-log-context.txt",
+    "sha256": "43ce90f1e2651312d297d4d0d35fc184cfc92c94c642e81883fd92b221f3b62a"
+  },
+  "result": "Only power assertion/wake-notification entries are present in this query; no specific source-gap cause is established. This is not a producer scheduler trace and absence of a log event is not proof that no scheduling or rendering delay occurred.",
+  "causal_attribution": null
+}

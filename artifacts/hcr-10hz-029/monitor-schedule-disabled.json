@@ -1,0 +1,8 @@
+{
+  "confirmed_at_utc": "2026-11-22T16:13:54.277940+00:00",
+  "tool": "mcp__t3_code__schedule_task",
+  "scheduledTaskId": "scheduled-task:38161eff-9002-4423-b7ea-567800ad4b83",
+  "enabled": false,
+  "nextRunAt": null,
+  "scope": "Only manifest scheduled task updated; schedules were not listed."
+}

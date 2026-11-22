@@ -1,0 +1,371 @@
+{
+  "action_and_slot": {
+    "failure_latched_at": 156893.695482833,
+    "held_action": 0,
+    "held_until": 0.0,
+    "last_action_ack": 156893.600982666,
+    "next_control_slot": 156893.79516746104,
+    "outcome_selected_at": 156893.69542975,
+    "sampled_action": 0,
+    "scope": "The acknowledged action was COAST. No held pedal lease was active at failure; next control slot still had time remaining.",
+    "selected_outcome_age_ms": 26.328801672,
+    "selection_limit_ms": 40.0,
+    "slot_remaining_at_failure_ms": 99.684628047
+  },
+  "actions_taken": "Read retained metadata/source and two saved PNGs; wrote this audit only. No tests, source/config/manifest changes, optimizer reconstruction, device operations or launch.",
+  "cleanup": {
+    "environment_closed": true,
+    "halt_confirmed": true,
+    "scope": "Retained failure/cleanup evidence; this audit performed no fresh process or device operations.",
+    "transport": {
+      "bridge_alive": false,
+      "closed": true,
+      "failure_code": null,
+      "guardian_alive": false,
+      "stop_requested": true
+    }
+  },
+  "conclusion": {
+    "classification": "Actual source-timestamp interval breach with valid gameplay recognition, not an unknown-screen recognition failure, stale selected outcome, inference overrun or held-input lease expiration.",
+    "immediate_cause": "Consecutive delivered native source timestamps3264\u21923265 differ by76.952ms, exceeding the75ms history-discontinuity guard. Capture correctly increments invalidations and resets real history. The subsequent action outcome belongs to that new invalidation/generation and is correctly rejected.",
+    "recommendation": "Preserve the stopped completed checkpoint and original fixed cutoff. Do not reuse failed partials, cross the reset history, fabricate missing frames or raise the gap limit merely to admit this failure. Require a concrete upstream cause and scoped validated repair before recovery.",
+    "scoped_repair_established": false,
+    "unchanged_relaunch_supported": false,
+    "underlying_cause_limit": "The native message metadata and outstanding gRPC read localize the missing interval before application frame handling. They do not distinguish emulator frame generation/render scheduling, service/transport backpressure, host scheduling or other upstream causes. No preview or host-load causal claim is supported.",
+    "underlying_cause_resolved": false
+  },
+  "counter_ownership": {
+    "completed_updates": 43,
+    "durable_checkpoint": {
+      "learner_counters": {
+        "optimizer_steps": 9626,
+        "policy_version": 307,
+        "rollouts_processed": 307,
+        "transitions_processed": 119640
+      },
+      "path": "/Users/beastgotfried/.t3/projects/dawn-rl/artifacts/hcr-10hz-029/checkpoint-latest.pt",
+      "saved_at_utc": "2026-11-22T15:48:39.555181+00:00",
+      "sha256": "333fd2aa6e8b1e25c36c3605f195edc35263d329a6568087f229008904b110d8"
+    },
+    "failed_partial_rows_excluded": 522,
+    "failed_partial_trained": false,
+    "preserved_checkpoint": {
+      "bytes": 19588683,
+      "path": "artifacts/hcr-10hz-029/checkpoint-preserved-policy-307.pt",
+      "sha256": "333fd2aa6e8b1e25c36c3605f195edc35263d329a6568087f229008904b110d8"
+    },
+    "submitted_training_rows": 18044
+  },
+  "critical_frame_timings": [
+    {
+      "captured_at": 156893.56885976408,
+      "clock_offset_drift_seconds": 0.0002913475036621094,
+      "distance_m": 472.0,
+      "generation": 126,
+      "grpc_deserialize_started_at": 156893.576962375,
+      "grpc_next_started_at": 156893.560958916,
+      "invalidations": 104,
+      "preprocessing_ms": 1.582625002,
+      "published_at": 156893.579518166,
+      "receipt_to_decode_ms": 0.247666991,
+      "receipt_to_publication_ms": 2.237707988,
+      "received_at": 156893.577280458,
+      "recognition_ms": 1.581167016,
+      "sequence_id": 3263,
+      "shared_publication_to_take_ms": 0.178833987,
+      "source_to_deserialize_entry_ms": 8.102610911,
+      "source_to_receipt_ms": 8.420693921,
+      "state": "gameplay",
+      "state_confidence": 1.0,
+      "valid_frames": 4
+    },
+    {
+      "captured_at": 156893.58552379225,
+      "clock_offset_drift_seconds": 0.00029206275939941406,
+      "distance_m": 472.0,
+      "generation": 126,
+      "grpc_deserialize_started_at": 156893.592510708,
+      "grpc_next_started_at": 156893.577621333,
+      "invalidations": 104,
+      "preprocessing_ms": 1.516082993,
+      "published_at": 156893.595730916,
+      "receipt_to_decode_ms": 0.282708992,
+      "receipt_to_publication_ms": 2.86787498,
+      "received_at": 156893.592863041,
+      "recognition_ms": 1.495415985,
+      "sequence_id": 3264,
+      "shared_publication_to_take_ms": 0.268333999,
+      "source_to_deserialize_entry_ms": 6.986915745,
+      "source_to_receipt_ms": 7.339248754,
+      "state": "gameplay",
+      "state_confidence": 1.0,
+      "valid_frames": 4
+    },
+    {
+      "captured_at": 156893.66247577284,
+      "clock_offset_drift_seconds": 0.00029158592224121094,
+      "distance_m": 472.0,
+      "generation": 127,
+      "grpc_deserialize_started_at": 156893.671426125,
+      "grpc_next_started_at": 156893.59324325,
+      "invalidations": 105,
+      "preprocessing_ms": 2.132666996,
+      "published_at": 156893.675059541,
+      "receipt_to_decode_ms": 0.290041993,
+      "receipt_to_publication_ms": 3.264583007,
+      "received_at": 156893.671794958,
+      "recognition_ms": 2.549290977,
+      "sequence_id": 3265,
+      "shared_publication_to_take_ms": 0.226667005,
+      "source_to_deserialize_entry_ms": 8.950352145,
+      "source_to_receipt_ms": 9.319185163,
+      "state": "gameplay",
+      "state_confidence": 1.0,
+      "valid_frames": 1
+    },
+    {
+      "captured_at": 156893.66910094832,
+      "clock_offset_drift_seconds": 0.0002925395965576172,
+      "distance_m": 472.0,
+      "generation": 127,
+      "grpc_deserialize_started_at": 156893.678206166,
+      "grpc_next_started_at": 156893.67218125,
+      "invalidations": 105,
+      "preprocessing_ms": 1.931583014,
+      "published_at": 156893.681546583,
+      "receipt_to_decode_ms": 0.308832998,
+      "receipt_to_publication_ms": 2.968957997,
+      "received_at": 156893.678577625,
+      "recognition_ms": 2.22033402,
+      "sequence_id": 3266,
+      "shared_publication_to_take_ms": 0.252083992,
+      "source_to_deserialize_entry_ms": 9.105217672,
+      "source_to_receipt_ms": 9.476676671,
+      "state": "gameplay",
+      "state_confidence": 1.0,
+      "valid_frames": 1
+    }
+  ],
+  "diagnostic_coverage": {
+    "capture_trace_drop_count_exact": true,
+    "capture_trace_dropped_events": 8,
+    "capture_trace_overwritten_events": 0,
+    "critical_trace_ordinal_span": [
+      26105,
+      26128
+    ],
+    "critical_trace_ordinals_contiguous": true,
+    "perception_trace_overwritten": 0,
+    "scope": "Eight dropped diagnostic records are not eight dropped source frames. All source-boundary records needed for3264\u21923265 are retained with consecutive ordinals.",
+    "selection_trace_overwritten": 10635
+  },
+  "fixed_cutoff_utc": "2026-11-22T16:12:49.783082+00:00",
+  "gc_and_telemetry": {
+    "gc_checked_interval": [
+      156893.58552379225,
+      156893.695482833
+    ],
+    "gc_overlap": [],
+    "limitations": [
+      "Nested stage intervals overlap; do not sum them.",
+      "Elapsed minus calling-thread CPU cannot identify scheduler, GIL, source or transport causation.",
+      "Ring retains only recent entries; earlier collection/startup evidence may be evicted.",
+      "Collection only: PPO optimization and model warmup are not traced."
+    ],
+    "process_telemetry_scope": "These retained main-run stage records expose wall time and calling-thread CPU, not producer/render completion timestamps, complete process scheduler traces or contemporaneous preview-load attribution.",
+    "stage_profile_has_process_resource_deltas": false
+  },
+  "history_transition": {
+    "all_critical_frames_recognized_gameplay": true,
+    "generation_after": 127,
+    "generation_before": 126,
+    "invalidating_sequence": 3265,
+    "invalidations_after": 105,
+    "invalidations_before": 104,
+    "previous_decision_sequence": 3263,
+    "rejected_outcome_sequence": 3266,
+    "reset_sequence_slots": [
+      3266,
+      3266,
+      3266,
+      3266
+    ],
+    "reset_slots_scope": "Repeated reset placeholders are explicitly marked valid_frames1; they were not admitted as four genuine policy history frames.",
+    "reset_timestamp_slots": [
+      156893.66910094832,
+      156893.66910094832,
+      156893.66910094832,
+      156893.66910094832
+    ],
+    "source_code_path": "RaceCapture._run source_gap/processed_gap > max_history_gap_seconds increments invalidations; gameplay gap resets builder; LiveRaceEnv.step rejects sample.invalidations != previous.invalidations.",
+    "valid_frames_after": 1,
+    "valid_frames_before": 4
+  },
+  "kind": "independent_source_history_gap_failure_audit",
+  "last_completed_computation": {
+    "categorical_finish_ms": 0.157417002,
+    "decision_source_sequence": 3263,
+    "invalid_outcome_received_no_forward": true,
+    "model_forward_ms": 3.929458006,
+    "prepared_forward": {
+      "ended_at": 156893.599741333,
+      "native_thread_id": 2794647,
+      "stage": "prepared_forward",
+      "started_at": 156893.5955975,
+      "thread_cpu_seconds": 0.003828375
+    },
+    "scope": "Last completed forward and measurement ran on3263; invalidation was rejected before measuring or forwarding3266.",
+    "visual_measurement_ms": 2.637583995
+  },
+  "original_evidence": [
+    {
+      "bytes": 80926,
+      "path": "artifacts/hcr-10hz-029/launch-error.json",
+      "sha256": "83a31fae78f32d2d91da9f97db351396a71bde05a736424ef8e202c53414bb25"
+    },
+    {
+      "bytes": 8668,
+      "path": "artifacts/hcr-10hz-029/status.json",
+      "sha256": "bec255cf99c52cfacb8c37d080472b27f65d5269e9f34a428005678f75a3fcb1"
+    },
+    {
+      "bytes": 2991,
+      "path": "artifacts/hcr-10hz-029/configuration.json",
+      "sha256": "be7a6b720984450235cc9ec48bc9ae83f53e34f23d89bea4982371b859fe532f"
+    },
+    {
+      "bytes": 1527227,
+      "path": "artifacts/hcr-10hz-029/runtime-profile.json",
+      "sha256": "56da056c8fa954c6e1d34d9aa0236e1fc428726e2f2ce5764c8c4e3670599a67"
+    },
+    {
+      "bytes": 1219866,
+      "path": "artifacts/hcr-10hz-029/runtime-profile-stages-final.json",
+      "sha256": "236fdff46281e8ce7fc8884f7f97fda228b8b36fb9061fef742a02651ff31389"
+    },
+    {
+      "bytes": 13794944,
+      "path": "artifacts/hcr-10hz-029/capture-diagnostics-failure.json",
+      "sha256": "267120f1069dddf09527f068611bc03e688ab68db5bcc513449dcf1b9534f517"
+    },
+    {
+      "bytes": 277900,
+      "path": "artifacts/hcr-10hz-029/failure-frames/previous.png",
+      "sha256": "8336865b83943fee9ddc0940d298a9dfe42d63c8cde57beeffe1bbf143d566ce"
+    },
+    {
+      "bytes": 278968,
+      "path": "artifacts/hcr-10hz-029/failure-frames/current.png",
+      "sha256": "1dc2cc40dc83afccff126233afedd878b167fbb6f8e0efdd664528eb07eef84c"
+    },
+    {
+      "bytes": 35510,
+      "path": "artifacts/hcr-10hz-029/trajectory-evidence/collection-0044/manifest.json",
+      "sha256": "f40771e883d497a3533e3f3e984c983eabacef46feda6d5e8edd614a5389c7f9"
+    },
+    {
+      "bytes": 19588683,
+      "path": "artifacts/hcr-10hz-029/checkpoint-preserved-policy-307.pt",
+      "sha256": "333fd2aa6e8b1e25c36c3605f195edc35263d329a6568087f229008904b110d8"
+    }
+  ],
+  "original_failure": {
+    "collection_failure": {
+      "completed_partial_steps": 522,
+      "halt_confirmed": true,
+      "phase": "action",
+      "prior_error": {
+        "error_type": "LiveEnvironmentError",
+        "reason": "outcome_source_invalid"
+      },
+      "termination_reason": null
+    },
+    "diagnostic": "invalid screen or source gap during an action",
+    "original_evidence_unchanged": true,
+    "status": "failed",
+    "type": "LiveEnvironmentError"
+  },
+  "png_review": {
+    "observation": "Both show normal gameplay at472m with HUD and the car visible; no pause/menu/terminal overlay. No physics/contact or source-gap cause inferred from two images.",
+    "reviewed_both_original_pngs": true
+  },
+  "recorded_at_utc": "2026-11-22T15:55:03.627285+00:00",
+  "recorder": {
+    "final_distance_m": 472,
+    "final_distance_outside_retained_regions": true,
+    "no_recorder_causal_claim": true,
+    "record_errors": 0,
+    "record_max_ms": 0.11908300803042948,
+    "record_p95_ms": 0.07238989637698978
+  },
+  "run_dir": "artifacts/hcr-10hz-029",
+  "schema_version": 1,
+  "source_gap": {
+    "after_sequence": 3265,
+    "before_sequence": 3264,
+    "consumer_overwrites_whole_epoch": 0,
+    "deserialize_entry_interval_ms": 78.915416991,
+    "excess_over_limit_ms": 1.951980591,
+    "history_gap_limit_ms": 75.0,
+    "mapped_source_interval_ms": 76.951980591,
+    "next_enter_to_deserialize_entry_ms": 78.182874975,
+    "next_source_interval_ms": 6.625175476,
+    "raw_metadata_scope": "Raw protobuf timestampUs is forwarded unchanged by _ReceivedImage and mapped by NativeFrameDecoder; callback entry is not producer completion or network arrival.",
+    "raw_source_interval_ms": 76.952,
+    "raw_source_timestamp_us_after": 1795362574424610,
+    "raw_source_timestamp_us_before": 1795362574347658,
+    "reader_next_enter_before_gap": 156893.59324325,
+    "receiver_interval_ms": 78.931917,
+    "source_sequence_increment": 1,
+    "transport_source_sequence_gaps_whole_epoch": 0
+  },
+  "source_identity": [
+    {
+      "bytes": 95792,
+      "consumed_launch_sha256": "28ef39d2fab6556e3a2f49c6d21a65a18991a11706415b0b7d8a3f959ac5c5ae",
+      "matches_consumed_launch": true,
+      "path": "src/dawn_rl/live_env.py",
+      "sha256": "28ef39d2fab6556e3a2f49c6d21a65a18991a11706415b0b7d8a3f959ac5c5ae"
+    },
+    {
+      "bytes": 75325,
+      "consumed_launch_sha256": "6504685604cb37ba66bb8bb4f97df631729e30dd18bfe7a720de9a0d1d0d6b92",
+      "matches_consumed_launch": true,
+      "path": "src/dawn_rl/live_training.py",
+      "sha256": "6504685604cb37ba66bb8bb4f97df631729e30dd18bfe7a720de9a0d1d0d6b92"
+    },
+    {
+      "bytes": 58027,
+      "consumed_launch_sha256": "27baaa9dbf3beb399eccc602434b64edb2163603779eb11381ced29fbb98b4e7",
+      "matches_consumed_launch": true,
+      "path": "src/dawn_rl/emulator_stream.py",
+      "sha256": "27baaa9dbf3beb399eccc602434b64edb2163603779eb11381ced29fbb98b4e7"
+    },
+    {
+      "bytes": 19276,
+      "consumed_launch_sha256": "b3056fa1d8590df5f264b031f7e6a4edf438917b4bb161aa93d369f936d0d26a",
+      "matches_consumed_launch": true,
+      "path": "src/dawn_rl/hud_observations.py",
+      "sha256": "b3056fa1d8590df5f264b031f7e6a4edf438917b4bb161aa93d369f936d0d26a"
+    },
+    {
+      "bytes": 2871,
+      "consumed_launch_sha256": "c5ad3c30375d744bd7f288f49348c8ac08dba94ef9228caf134b6607b269edf7",
+      "matches_consumed_launch": true,
+      "path": "src/dawn_rl/visual_measurement_worker.py",
+      "sha256": "c5ad3c30375d744bd7f288f49348c8ac08dba94ef9228caf134b6607b269edf7"
+    },
+    {
+      "bytes": 95176,
+      "consumed_launch_sha256": "a156fde7f80b80819b4c7a1f7f5d75423d9b03eeb36f79b9cde0b91a382cf607",
+      "matches_consumed_launch": true,
+      "path": "scripts/hcr_monitor/launch_recovered_training.py",
+      "sha256": "a156fde7f80b80819b4c7a1f7f5d75423d9b03eeb36f79b9cde0b91a382cf607"
+    }
+  ],
+  "summary_metric_limit": {
+    "explanation": "LiveRaceEnv.metrics filters capture frames through _last_outcome_capture, which was not advanced by the rejected action. Its18.264ms summary therefore excludes the later76.952ms failing gap. The full retained trace is authoritative for failure diagnosis.",
+    "reported_source_interval_max_ms": 18.264055252075195
+  },
+  "window_id": "20261122T141249783082Z"
+}

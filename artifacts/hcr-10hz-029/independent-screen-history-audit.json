@@ -1,0 +1,682 @@
+{
+  "schema_version": 1,
+  "kind": "independent_screen_history_source_gap_audit",
+  "reviewed_at_utc": "2026-11-22T15:54:00.786002+00:00",
+  "run_dir": "artifacts/hcr-10hz-029",
+  "window_id": "20261122T141249783082Z",
+  "cutoff_utc": "2026-11-22T16:12:49.783082+00:00",
+  "read_only_scope": "Retained scalar traces, source/code inspection and two PNG calibration replays; no source/config/device/process changes, tests or native run.",
+  "finding": "Consecutive valid native source timestamps contain a76.952ms gap, exceeding the unchanged75ms history guard. Capture correctly increments invalidations/generation and resets history. The selected post-gap outcome is fresh gameplay but crosses the previous decision context, so environment rejects it. No unknown-screen recognition caused this invalidation.",
+  "diagnostic": "invalid screen or source gap during an action",
+  "mechanical_cause_localized": "genuine source timestamp discontinuity above configured history gap bound",
+  "underlying_producer_or_host_cause_proven": false,
+  "automatic_identical_retry_justified": false,
+  "guard": {
+    "configured_max_history_gap_seconds": 0.075,
+    "source_sequence_before": 3264,
+    "source_sequence_after": 3265,
+    "source_timestamp_us_before": 1795362574347658,
+    "source_timestamp_us_after": 1795362574424610,
+    "raw_source_gap_us": 76952,
+    "mapped_source_gap_ms": 76.95198059082031,
+    "excess_above_guard_ms": 1.9519805908203152,
+    "received_gap_ms": 78.93191699986346,
+    "generation_before": 126,
+    "generation_after": 127,
+    "invalidations_before": 104,
+    "invalidations_after": 105,
+    "valid_frames_before": 4,
+    "valid_frames_after": 1
+  },
+  "final_decision_and_outcome": {
+    "decision_source_sequence": 3263,
+    "outcome_source_sequence": 3266,
+    "outcome_state": "gameplay",
+    "outcome_valid_frames": 1,
+    "outcome_selection": {
+      "stream_epoch": 44,
+      "episode_id": 45,
+      "sequence_id": 3266,
+      "captured_at": 156893.66910094832,
+      "published_at": 156893.681546583,
+      "observed_at": 156893.69542975,
+      "accepted_at": 156893.600982666,
+      "age_seconds": 0.02632880167220719,
+      "selection_limit_seconds": 0.04,
+      "outcome_deadline": 156893.79516746104,
+      "next_control_tick": 156893.79516746104,
+      "action_expires_at": 156893.81885976408,
+      "valid_frames": 1,
+      "reason": "selected"
+    },
+    "next_control_tick_minus_failure_ms": 99.68462804681621,
+    "action": "coast; no held-pedal lease at failure",
+    "clock_drift_before_ms": 0.29206275939941406,
+    "clock_drift_after_ms": 0.29158592224121094
+  },
+  "critical_perception": [
+    {
+      "sequence_id": 3260,
+      "captured_at": 156893.51889676665,
+      "received_at": 156893.525849125,
+      "published_at": 156893.528192458,
+      "state": "gameplay",
+      "state_confidence": 1.0,
+      "distance_m": 471.0,
+      "generation": 126,
+      "invalidations": 104,
+      "valid_frames": 4,
+      "grpc_deserialize_started_at": 156893.525539041,
+      "grpc_iterator_returned_at": 156893.525690458,
+      "recognition_started_at": 156893.526410333,
+      "recognition_completed_at": 156893.5279205
+    },
+    {
+      "sequence_id": 3261,
+      "captured_at": 156893.53543681715,
+      "received_at": 156893.5428285,
+      "published_at": 156893.545354208,
+      "state": "gameplay",
+      "state_confidence": 1.0,
+      "distance_m": 471.0,
+      "generation": 126,
+      "invalidations": 104,
+      "valid_frames": 4,
+      "grpc_deserialize_started_at": 156893.5424875,
+      "grpc_iterator_returned_at": 156893.542654208,
+      "recognition_started_at": 156893.543467833,
+      "recognition_completed_at": 156893.545007208
+    },
+    {
+      "sequence_id": 3262,
+      "captured_at": 156893.55211681937,
+      "received_at": 156893.560591833,
+      "published_at": 156893.5631385,
+      "state": "gameplay",
+      "state_confidence": 1.0,
+      "distance_m": 472.0,
+      "generation": 126,
+      "invalidations": 104,
+      "valid_frames": 4,
+      "grpc_deserialize_started_at": 156893.560253166,
+      "grpc_iterator_returned_at": 156893.560429291,
+      "recognition_started_at": 156893.561174541,
+      "recognition_completed_at": 156893.562783958
+    },
+    {
+      "sequence_id": 3263,
+      "captured_at": 156893.56885976408,
+      "received_at": 156893.577280458,
+      "published_at": 156893.579518166,
+      "state": "gameplay",
+      "state_confidence": 1.0,
+      "distance_m": 472.0,
+      "generation": 126,
+      "invalidations": 104,
+      "valid_frames": 4,
+      "grpc_deserialize_started_at": 156893.576962375,
+      "grpc_iterator_returned_at": 156893.577129666,
+      "recognition_started_at": 156893.577825208,
+      "recognition_completed_at": 156893.579406375
+    },
+    {
+      "sequence_id": 3264,
+      "captured_at": 156893.58552379225,
+      "received_at": 156893.592863041,
+      "published_at": 156893.595730916,
+      "state": "gameplay",
+      "state_confidence": 1.0,
+      "distance_m": 472.0,
+      "generation": 126,
+      "invalidations": 104,
+      "valid_frames": 4,
+      "grpc_deserialize_started_at": 156893.592510708,
+      "grpc_iterator_returned_at": 156893.592688583,
+      "recognition_started_at": 156893.593551375,
+      "recognition_completed_at": 156893.595046791
+    },
+    {
+      "sequence_id": 3265,
+      "captured_at": 156893.66247577284,
+      "received_at": 156893.671794958,
+      "published_at": 156893.675059541,
+      "state": "gameplay",
+      "state_confidence": 1.0,
+      "distance_m": 472.0,
+      "generation": 127,
+      "invalidations": 105,
+      "valid_frames": 1,
+      "grpc_deserialize_started_at": 156893.671426125,
+      "grpc_iterator_returned_at": 156893.671618166,
+      "recognition_started_at": 156893.672442125,
+      "recognition_completed_at": 156893.674991416
+    },
+    {
+      "sequence_id": 3266,
+      "captured_at": 156893.66910094832,
+      "received_at": 156893.678577625,
+      "published_at": 156893.681546583,
+      "state": "gameplay",
+      "state_confidence": 1.0,
+      "distance_m": 472.0,
+      "generation": 127,
+      "invalidations": 105,
+      "valid_frames": 1,
+      "grpc_deserialize_started_at": 156893.678206166,
+      "grpc_iterator_returned_at": 156893.67841125,
+      "recognition_started_at": 156893.679283791,
+      "recognition_completed_at": 156893.681504125
+    },
+    {
+      "sequence_id": 3267,
+      "captured_at": 156893.68550676916,
+      "received_at": 156893.693515583,
+      "published_at": 156893.69635625,
+      "state": "gameplay",
+      "state_confidence": 1.0,
+      "distance_m": 472.0,
+      "generation": 127,
+      "invalidations": 105,
+      "valid_frames": 1,
+      "grpc_deserialize_started_at": 156893.693180375,
+      "grpc_iterator_returned_at": 156893.693347375,
+      "recognition_started_at": 156893.69412225,
+      "recognition_completed_at": 156893.696292208
+    },
+    {
+      "sequence_id": 3268,
+      "captured_at": 156893.70246786688,
+      "received_at": 156893.70924275,
+      "published_at": 156893.712788708,
+      "state": "gameplay",
+      "state_confidence": 1.0,
+      "distance_m": 473.0,
+      "generation": 127,
+      "invalidations": 105,
+      "valid_frames": 2,
+      "grpc_deserialize_started_at": 156893.708886875,
+      "grpc_iterator_returned_at": 156893.709072041,
+      "recognition_started_at": 156893.710328791,
+      "recognition_completed_at": 156893.712728
+    }
+  ],
+  "critical_native_trace": [
+    {
+      "ordinal": 26104,
+      "stage": "next_enter",
+      "monotonic_at": 156893.577621333,
+      "native_thread_id": 2837766,
+      "calling_thread_cpu_seconds": 3.798491,
+      "source_metadata_validated": false
+    },
+    {
+      "ordinal": 26105,
+      "stage": "deserialize_enter",
+      "monotonic_at": 156893.592510708,
+      "native_thread_id": 2837766,
+      "calling_thread_cpu_seconds": 3.798955125,
+      "source_metadata_validated": false
+    },
+    {
+      "ordinal": 26106,
+      "stage": "deserialize_end",
+      "monotonic_at": 156893.592672375,
+      "native_thread_id": 2837766,
+      "calling_thread_cpu_seconds": 3.799114541,
+      "source_metadata_validated": false,
+      "source_sequence_id": 3264,
+      "source_timestamp_us": 1795362574347658
+    },
+    {
+      "ordinal": 26107,
+      "stage": "iterator_return",
+      "monotonic_at": 156893.592688583,
+      "native_thread_id": 2837766,
+      "calling_thread_cpu_seconds": 3.799128791,
+      "source_metadata_validated": false,
+      "source_sequence_id": 3264,
+      "source_timestamp_us": 1795362574347658
+    },
+    {
+      "ordinal": 26108,
+      "stage": "decode_enter",
+      "monotonic_at": 156893.592719083,
+      "native_thread_id": 2837766,
+      "calling_thread_cpu_seconds": 3.799159333,
+      "source_metadata_validated": false,
+      "source_sequence_id": 3264,
+      "source_timestamp_us": 1795362574347658
+    },
+    {
+      "ordinal": 26109,
+      "stage": "decode_end",
+      "monotonic_at": 156893.59314575,
+      "native_thread_id": 2837766,
+      "calling_thread_cpu_seconds": 3.799612833,
+      "source_metadata_validated": true,
+      "source_sequence_id": 3264,
+      "source_timestamp_us": 1795362574347658,
+      "captured_at": 156893.58552379225
+    },
+    {
+      "ordinal": 26110,
+      "stage": "publish_enter",
+      "monotonic_at": 156893.593180666,
+      "native_thread_id": 2837766,
+      "calling_thread_cpu_seconds": 3.799620708,
+      "source_metadata_validated": true,
+      "source_sequence_id": 3264,
+      "source_timestamp_us": 1795362574347658,
+      "captured_at": 156893.58552379225
+    },
+    {
+      "ordinal": 26111,
+      "stage": "publish_end",
+      "monotonic_at": 156893.593239291,
+      "native_thread_id": 2837766,
+      "calling_thread_cpu_seconds": 3.7996795,
+      "source_metadata_validated": true,
+      "source_sequence_id": 3264,
+      "source_timestamp_us": 1795362574347658,
+      "captured_at": 156893.58552379225
+    },
+    {
+      "ordinal": 26112,
+      "stage": "next_enter",
+      "monotonic_at": 156893.59324325,
+      "native_thread_id": 2837766,
+      "calling_thread_cpu_seconds": 3.799683083,
+      "source_metadata_validated": false
+    },
+    {
+      "ordinal": 26113,
+      "stage": "deserialize_enter",
+      "monotonic_at": 156893.671426125,
+      "native_thread_id": 2837766,
+      "calling_thread_cpu_seconds": 3.800191958,
+      "source_metadata_validated": false
+    },
+    {
+      "ordinal": 26114,
+      "stage": "deserialize_end",
+      "monotonic_at": 156893.671600625,
+      "native_thread_id": 2837766,
+      "calling_thread_cpu_seconds": 3.800364625,
+      "source_metadata_validated": false,
+      "source_sequence_id": 3265,
+      "source_timestamp_us": 1795362574424610
+    },
+    {
+      "ordinal": 26115,
+      "stage": "iterator_return",
+      "monotonic_at": 156893.671618166,
+      "native_thread_id": 2837766,
+      "calling_thread_cpu_seconds": 3.800380166,
+      "source_metadata_validated": false,
+      "source_sequence_id": 3265,
+      "source_timestamp_us": 1795362574424610
+    },
+    {
+      "ordinal": 26116,
+      "stage": "decode_enter",
+      "monotonic_at": 156893.671648333,
+      "native_thread_id": 2837766,
+      "calling_thread_cpu_seconds": 3.800409875,
+      "source_metadata_validated": false,
+      "source_sequence_id": 3265,
+      "source_timestamp_us": 1795362574424610
+    },
+    {
+      "ordinal": 26117,
+      "stage": "decode_end",
+      "monotonic_at": 156893.672085,
+      "native_thread_id": 2837766,
+      "calling_thread_cpu_seconds": 3.800874291,
+      "source_metadata_validated": true,
+      "source_sequence_id": 3265,
+      "source_timestamp_us": 1795362574424610,
+      "captured_at": 156893.66247577284
+    },
+    {
+      "ordinal": 26118,
+      "stage": "publish_enter",
+      "monotonic_at": 156893.672121666,
+      "native_thread_id": 2837766,
+      "calling_thread_cpu_seconds": 3.800883,
+      "source_metadata_validated": true,
+      "source_sequence_id": 3265,
+      "source_timestamp_us": 1795362574424610,
+      "captured_at": 156893.66247577284
+    },
+    {
+      "ordinal": 26119,
+      "stage": "publish_end",
+      "monotonic_at": 156893.672176875,
+      "native_thread_id": 2837766,
+      "calling_thread_cpu_seconds": 3.800938416,
+      "source_metadata_validated": true,
+      "source_sequence_id": 3265,
+      "source_timestamp_us": 1795362574424610,
+      "captured_at": 156893.66247577284
+    },
+    {
+      "ordinal": 26120,
+      "stage": "next_enter",
+      "monotonic_at": 156893.67218125,
+      "native_thread_id": 2837766,
+      "calling_thread_cpu_seconds": 3.800942416,
+      "source_metadata_validated": false
+    },
+    {
+      "ordinal": 26121,
+      "stage": "deserialize_enter",
+      "monotonic_at": 156893.678206166,
+      "native_thread_id": 2837766,
+      "calling_thread_cpu_seconds": 3.801499583,
+      "source_metadata_validated": false
+    },
+    {
+      "ordinal": 26122,
+      "stage": "deserialize_end",
+      "monotonic_at": 156893.67839025,
+      "native_thread_id": 2837766,
+      "calling_thread_cpu_seconds": 3.801682041,
+      "source_metadata_validated": false,
+      "source_sequence_id": 3266,
+      "source_timestamp_us": 1795362574431235
+    },
+    {
+      "ordinal": 26123,
+      "stage": "iterator_return",
+      "monotonic_at": 156893.67841125,
+      "native_thread_id": 2837766,
+      "calling_thread_cpu_seconds": 3.80169975,
+      "source_metadata_validated": false,
+      "source_sequence_id": 3266,
+      "source_timestamp_us": 1795362574431235
+    },
+    {
+      "ordinal": 26124,
+      "stage": "decode_enter",
+      "monotonic_at": 156893.678441125,
+      "native_thread_id": 2837766,
+      "calling_thread_cpu_seconds": 3.801729333,
+      "source_metadata_validated": false,
+      "source_sequence_id": 3266,
+      "source_timestamp_us": 1795362574431235
+    },
+    {
+      "ordinal": 26125,
+      "stage": "decode_end",
+      "monotonic_at": 156893.678886458,
+      "native_thread_id": 2837766,
+      "calling_thread_cpu_seconds": 3.802211125,
+      "source_metadata_validated": true,
+      "source_sequence_id": 3266,
+      "source_timestamp_us": 1795362574431235,
+      "captured_at": 156893.66910094832
+    },
+    {
+      "ordinal": 26126,
+      "stage": "publish_enter",
+      "monotonic_at": 156893.678932458,
+      "native_thread_id": 2837766,
+      "calling_thread_cpu_seconds": 3.802220625,
+      "source_metadata_validated": true,
+      "source_sequence_id": 3266,
+      "source_timestamp_us": 1795362574431235,
+      "captured_at": 156893.66910094832
+    },
+    {
+      "ordinal": 26127,
+      "stage": "publish_end",
+      "monotonic_at": 156893.678999208,
+      "native_thread_id": 2837766,
+      "calling_thread_cpu_seconds": 3.802287708,
+      "source_metadata_validated": true,
+      "source_sequence_id": 3266,
+      "source_timestamp_us": 1795362574431235,
+      "captured_at": 156893.66910094832
+    }
+  ],
+  "critical_native_trace_ordinals_complete": true,
+  "pixels": [
+    {
+      "role": "previous",
+      "source_sequence_id": 3263,
+      "png": {
+        "path": "artifacts/hcr-10hz-029/failure-frames/previous.png",
+        "sha256": "8336865b83943fee9ddc0940d298a9dfe42d63c8cde57beeffe1bbf143d566ce"
+      },
+      "manifest_hash_verified": true,
+      "metadata_exactly_matches_latched_failure": true,
+      "current_calibration_replay": {
+        "state": "gameplay",
+        "distance_m": 472.0,
+        "confidence": 0.9719887955182073,
+        "terminal_reason": null,
+        "detail": "labelled glyph-template match",
+        "state_confidence": 1.0
+      },
+      "visual_inspection": "Unobstructed gameplay HUD472m and car on course; no terminal overlay or menu. Local scene motion between two frames."
+    },
+    {
+      "role": "current",
+      "source_sequence_id": 3266,
+      "png": {
+        "path": "artifacts/hcr-10hz-029/failure-frames/current.png",
+        "sha256": "1dc2cc40dc83afccff126233afedd878b167fbb6f8e0efdd664528eb07eef84c"
+      },
+      "manifest_hash_verified": true,
+      "metadata_exactly_matches_latched_failure": true,
+      "current_calibration_replay": {
+        "state": "gameplay",
+        "distance_m": 472.0,
+        "confidence": 0.9719887955182073,
+        "terminal_reason": null,
+        "detail": "labelled glyph-template match",
+        "state_confidence": 1.0
+      },
+      "visual_inspection": "Unobstructed gameplay HUD472m and car on course; no terminal overlay or menu. Local scene motion between two frames."
+    }
+  ],
+  "coverage": {
+    "capture_retained_events": 26425,
+    "capture_overwritten_events": 0,
+    "capture_dropped_events_total": 8,
+    "capture_drop_count_exact": true,
+    "perception_overwritten": 0,
+    "local_native_sequence_ids_complete": true,
+    "exact_gap_boundary_pixels_available": false,
+    "available_latched_pixel_sequences": [
+      3263,
+      3266
+    ],
+    "missing_pixel_sequences_for_gap_boundary": [
+      3264,
+      3265
+    ],
+    "missing_sequence_numbers_between_gap_boundaries": [],
+    "unobserved_intermediate_source_frames": "No intermediate source sequence number exists in received stream between3264and3265; cannot infer number/content of producer-internal frames or frames not emitted."
+  },
+  "stages_before_failure": [
+    {
+      "stage": "environment_image_copy",
+      "started_at": 156893.595336041,
+      "ended_at": 156893.595423125,
+      "thread_cpu_seconds": 3.4083e-05,
+      "native_thread_id": 2794647,
+      "wall_ms": 0.08708398672752082
+    },
+    {
+      "stage": "collector_images",
+      "started_at": 156893.595528958,
+      "ended_at": 156893.595593958,
+      "thread_cpu_seconds": 3.6708e-05,
+      "native_thread_id": 2794647,
+      "wall_ms": 0.06500000017695129
+    },
+    {
+      "stage": "visual_measurement",
+      "started_at": 156893.595391541,
+      "ended_at": 156893.598029125,
+      "thread_cpu_seconds": 0.002318542,
+      "native_thread_id": 2837717,
+      "wall_ms": 2.6375839952379465
+    },
+    {
+      "stage": "model_forward",
+      "started_at": 156893.595800708,
+      "ended_at": 156893.599730166,
+      "thread_cpu_seconds": 0.003733167,
+      "native_thread_id": 2794647,
+      "wall_ms": 3.929458005586639
+    },
+    {
+      "stage": "prepared_forward",
+      "started_at": 156893.5955975,
+      "ended_at": 156893.599741333,
+      "thread_cpu_seconds": 0.003828375,
+      "native_thread_id": 2794647,
+      "wall_ms": 4.143832979025319
+    },
+    {
+      "stage": "visual_reward",
+      "started_at": 156893.599846875,
+      "ended_at": 156893.599875666,
+      "thread_cpu_seconds": 2.875e-05,
+      "native_thread_id": 2794647,
+      "wall_ms": 0.028790993383154273
+    },
+    {
+      "stage": "action_distribution_finish",
+      "started_at": 156893.600028958,
+      "ended_at": 156893.600186375,
+      "thread_cpu_seconds": 0.0001575,
+      "native_thread_id": 2794647,
+      "wall_ms": 0.15741700190119445
+    },
+    {
+      "stage": "inference",
+      "started_at": 156893.600020541,
+      "ended_at": 156893.600217166,
+      "thread_cpu_seconds": 0.000196625,
+      "native_thread_id": 2794647,
+      "wall_ms": 0.1966250129044056
+    },
+    {
+      "stage": "collector_observation_audit",
+      "started_at": 156893.600276333,
+      "ended_at": 156893.600286416,
+      "thread_cpu_seconds": 1.0083e-05,
+      "native_thread_id": 2794647,
+      "wall_ms": 0.010083022061735392
+    },
+    {
+      "stage": "collector_observation_audit",
+      "started_at": 156893.600287125,
+      "ended_at": 156893.60029275,
+      "thread_cpu_seconds": 5.625e-06,
+      "native_thread_id": 2794647,
+      "wall_ms": 0.005624984623864293
+    },
+    {
+      "stage": "collector_visual_reward_audit",
+      "started_at": 156893.60030325,
+      "ended_at": 156893.60031975,
+      "thread_cpu_seconds": 1.65e-05,
+      "native_thread_id": 2794647,
+      "wall_ms": 0.01650000922381878
+    },
+    {
+      "stage": "environment_step",
+      "started_at": 156893.600381541,
+      "ended_at": 156893.696509416,
+      "thread_cpu_seconds": 0.00068125,
+      "native_thread_id": 2794647,
+      "wall_ms": 96.12787500373088
+    }
+  ],
+  "gc_overlap_with_gap": [],
+  "preserved_learning": {
+    "completed_updates": 43,
+    "completed_policy_version": 307,
+    "failed_partial_rows_excluded": 522,
+    "failed_partial_maximum_distance_not_counted_as_learned": 472,
+    "original_failure_remains_failed": true
+  },
+  "cleanup_transport": {
+    "failure_code": null,
+    "closed": true,
+    "stop_requested": true,
+    "bridge_alive": false,
+    "guardian_alive": false,
+    "receive_progress": {
+      "stage": "stopped",
+      "entered_at": 156894.862920791,
+      "observed_at": 156894.98401825,
+      "source_sequence_id": 3337,
+      "captured_at": 156894.8521708927,
+      "received_at": 156894.860773333,
+      "decoded_at": 156894.8609985,
+      "shared_published_at": 156894.861069083,
+      "grpc_deserialize_started_at": 156894.860422375,
+      "grpc_deserialize_completed_at": 156894.860580291,
+      "grpc_iterator_returned_at": 156894.860596541
+    }
+  },
+  "references": [
+    {
+      "path": "artifacts/hcr-10hz-029/launch-error.json",
+      "sha256": "83a31fae78f32d2d91da9f97db351396a71bde05a736424ef8e202c53414bb25"
+    },
+    {
+      "path": "artifacts/hcr-10hz-029/capture-diagnostics-failure.json",
+      "sha256": "267120f1069dddf09527f068611bc03e688ab68db5bcc513449dcf1b9534f517"
+    },
+    {
+      "path": "artifacts/hcr-10hz-029/runtime-profile.json",
+      "sha256": "56da056c8fa954c6e1d34d9aa0236e1fc428726e2f2ce5764c8c4e3670599a67"
+    },
+    {
+      "path": "artifacts/hcr-10hz-029/runtime-profile-stages-final.json",
+      "sha256": "236fdff46281e8ce7fc8884f7f97fda228b8b36fb9061fef742a02651ff31389"
+    },
+    {
+      "path": "artifacts/hcr-10hz-029/failure-frames/manifest.json",
+      "sha256": "aeb991ebb117d8d9ea5f0f48649b9838c0c093961d66a7aeae7d787fb8c35af4"
+    },
+    {
+      "path": "artifacts/hcr-10hz-029/status.json",
+      "sha256": "bec255cf99c52cfacb8c37d080472b27f65d5269e9f34a428005678f75a3fcb1"
+    },
+    {
+      "path": "artifacts/hcr-10hz-029/configuration.json",
+      "sha256": "be7a6b720984450235cc9ec48bc9ae83f53e34f23d89bea4982371b859fe532f"
+    },
+    {
+      "path": "configs/calibrations/hcr1-1200x540-v5.json",
+      "sha256": "0da771724b84ccb1c2b6bc9f845f196e56684bd8462c9d92fbdc32a21432a92e"
+    },
+    {
+      "path": "src/dawn_rl/live_env.py",
+      "sha256": "28ef39d2fab6556e3a2f49c6d21a65a18991a11706415b0b7d8a3f959ac5c5ae"
+    },
+    {
+      "path": "src/dawn_rl/emulator_stream.py",
+      "sha256": "27baaa9dbf3beb399eccc602434b64edb2163603779eb11381ced29fbb98b4e7"
+    },
+    {
+      "path": "src/dawn_rl/race_vision.py",
+      "sha256": "1e875907544eba01fbd1a6ac3b1cdc1b890b192107809b8fa767e79d94b519c5"
+    }
+  ],
+  "limitations": [
+    "Source timestamps and consecutive sequence numbers localize the discontinuity before downstream perception; they do not identify emulator scheduler, renderer, network or host cause.",
+    "Python deserialization callback entry is not network arrival or producer completion.",
+    "No inference from wall minus calling-thread CPU.",
+    "The exact3264/3265PNG boundary is unavailable; calibration replay covers only latched3263/3266. Native metadata retains both boundary readings as gameplay.",
+    "Capture trace reports8dropped events across its epoch; critical26104\u201326127ordinal interval is complete.",
+    "No threshold or recognition changes are warranted from the PNGs; this report does not authorize loosening history guards or an unchanged relaunch."
+  ]
+}

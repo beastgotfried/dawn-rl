@@ -1,0 +1,63 @@
+{
+  "schema_version": 1,
+  "review_sha256": "ae840c9d58d418b5be1c0f650e231ff42a3ff29f4b3bb7199bd7b743671f7d33",
+  "audit_report_sha256": "122e5a85813353d9c1b86723bc79014475271ff357fd25a0cea3d02221724c79",
+  "later_missing_distance_by_episode": [
+    {
+      "rollout_index": 11,
+      "maximum_trusted_metres": 155.0,
+      "nonterminal_missing_distance_rows": 0
+    },
+    {
+      "rollout_index": 12,
+      "maximum_trusted_metres": 225.0,
+      "nonterminal_missing_distance_rows": 0
+    },
+    {
+      "rollout_index": 13,
+      "maximum_trusted_metres": 767.0,
+      "nonterminal_missing_distance_rows": 35
+    },
+    {
+      "rollout_index": 14,
+      "maximum_trusted_metres": 162.0,
+      "nonterminal_missing_distance_rows": 0
+    },
+    {
+      "rollout_index": 15,
+      "maximum_trusted_metres": 254.0,
+      "nonterminal_missing_distance_rows": 0
+    },
+    {
+      "rollout_index": 16,
+      "maximum_trusted_metres": 151.0,
+      "nonterminal_missing_distance_rows": 1
+    },
+    {
+      "rollout_index": 17,
+      "maximum_trusted_metres": 165.0,
+      "nonterminal_missing_distance_rows": 0
+    },
+    {
+      "rollout_index": 18,
+      "maximum_trusted_metres": 522.0,
+      "nonterminal_missing_distance_rows": 0
+    },
+    {
+      "rollout_index": 19,
+      "maximum_trusted_metres": 452.0,
+      "nonterminal_missing_distance_rows": 1
+    },
+    {
+      "rollout_index": 20,
+      "maximum_trusted_metres": 169.0,
+      "nonterminal_missing_distance_rows": 0
+    }
+  ],
+  "interpretation": "35 of37 later nonterminal missing-distance rows occur in the767m episode. Increased distance missingness is therefore not a general explanation for the repeated151\u2013169m terminal failures. The remaining two missing rows occur in151m and452m episodes.",
+  "timing_context": {
+    "earlier_median_seconds_first_risk_to_terminal": 12.741813898086548,
+    "later_median_seconds_first_risk_to_terminal": 4.8580909967422485
+  },
+  "safe_priority": "Review early recurrent failures against successful passes with actual retained frame evidence; defer exact shuffle-mask reconstruction and any proposed learner/reward change until a clean stopped boundary."
+}

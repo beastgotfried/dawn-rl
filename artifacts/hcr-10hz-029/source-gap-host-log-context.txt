@@ -1,0 +1,8 @@
+Timestamp               Ty Process[PID:TID]
+2026-11-22 21:19:30.088 Df powerd[116:2b4dfe] [com.apple.powerd:assertions] Cancelling notification display wake 0
+2026-11-22 21:19:33.280 Df powerd[116:2b5064] [com.apple.powerd:assertions] Process Caffeine.97150 Created UserIsActive "Caffeine is Active" age:00:00:00  id:38654746172 [System: PrevIdle PrevDisp PrevSleep DeclUser IntPrevDisp kCPU kDisp]
+2026-11-22 21:19:33.280 Df powerd[116:2b5064] [com.apple.powerd:assertions] Process Caffeine.97150 Released UserIsActive "Caffeine is Active" age:00:00:10  id:38654746167 [System: PrevIdle PrevDisp PrevSleep DeclUser IntPrevDisp kCPU kDisp]
+2026-11-22 21:19:33.280 Df powerd[116:2b5064] [com.apple.powerd:assertions] Process Caffeine.97150 Created PreventUserIdleDisplaySleep "Caffeine is Active" age:00:00:00  id:21474876989 [System: PrevIdle PrevDisp PrevSleep DeclUser IntPrevDisp kCPU kDisp]
+2026-11-22 21:19:33.281 Df powerd[116:2b5064] [com.apple.powerd:assertions] Process Caffeine.97150 Released PreventUserIdleDisplaySleep "Caffeine is Active" age:00:00:10  id:21474876984 [System: PrevIdle PrevDisp PrevSleep DeclUser IntPrevDisp kCPU kDisp]
+2026-11-22 21:19:36.109 Df powerd[116:2b5077] [com.apple.powerd:assertions] Cancelling notification display wake 0
+2026-11-22 21:19:37.113 Df powerd[116:2b5077] [com.apple.powerd:assertions] Cancelling notification display wake 0

@@ -1,0 +1,13 @@
+{
+  "window_id": "20261122T141249783082Z",
+  "guardian_pid": 33584,
+  "signal_sent": false,
+  "started_at_utc": "2026-11-22T14:13:57.009284+00:00",
+  "bound_monitor_stop_after_utc": "2026-11-22T16:12:49.783082+00:00",
+  "checked_pid": 40086,
+  "command_matches": false,
+  "checked_at_utc": "2026-11-22T16:12:49.788191+00:00",
+  "process_still_matches": false,
+  "outcome": "deadline_checked",
+  "finished_at_utc": "2026-11-22T16:12:49.788251+00:00"
+}

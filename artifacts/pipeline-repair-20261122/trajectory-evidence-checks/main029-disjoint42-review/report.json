@@ -1,0 +1,147 @@
+{
+  "review_id": "3cce1aae2c6db1d3f787623b",
+  "recorded_at_utc": "2026-11-22T15:48:26.148239+00:00",
+  "source": {
+    "path": "artifacts/pipeline-repair-20261122/learning-watch/reviews/3cce1aae2c6db1d3f787623b.json",
+    "sha256": "8519b7c68916d7c46f4eb43d4e5a7bc2c597f2e57a9f38a1ba669d5b121396da"
+  },
+  "cohorts": {
+    "earlier": {
+      "episode_ids": [
+        "artifacts/hcr-10hz-029:22",
+        "artifacts/hcr-10hz-029:23",
+        "artifacts/hcr-10hz-029:24",
+        "artifacts/hcr-10hz-029:25",
+        "artifacts/hcr-10hz-029:26",
+        "artifacts/hcr-10hz-029:27",
+        "artifacts/hcr-10hz-029:28",
+        "artifacts/hcr-10hz-029:29",
+        "artifacts/hcr-10hz-029:30",
+        "artifacts/hcr-10hz-029:31"
+      ],
+      "metres": [
+        406.0,
+        222.0,
+        436.0,
+        204.0,
+        389.0,
+        155.0,
+        555.0,
+        439.0,
+        152.0,
+        229.0
+      ],
+      "summary": {
+        "episodes": 10,
+        "episodes_with_trusted_metres": 10,
+        "median_maximum_trusted_metres": 309.0,
+        "mean_maximum_trusted_metres": 318.7,
+        "beyond_410_count": 3,
+        "beyond_500_count": 1,
+        "beyond_410_rate": 0.3,
+        "beyond_500_rate": 0.1,
+        "median_progress_m_per_s": 8.722496834757042,
+        "mean_sampling_entropy_nats": 0.7415388214790763,
+        "source_duration_seconds": 365.7481186389923,
+        "near_vertical_same_distance_seconds": 33.64908266067505,
+        "near_vertical_time_fraction": 0.09200069924047377,
+        "confirmed_topple_risk_episode_count": 10,
+        "confirmed_topple_risk_episode_rate": 1.0,
+        "rows_submitted": 3658,
+        "direct_optimizer_unique_rows": 2974,
+        "direct_optimizer_row_coverage": 0.8130125751776928,
+        "kl_stopped_updates": 8,
+        "mean_final_full_batch_approx_kl": 0.01951434290242139,
+        "trusted_distance_row_fraction": 0.9926189174412248,
+        "mean_return": 29.422498716115957,
+        "reward_component_totals": {
+          "reward_progress": 318.70000000000005,
+          "reward_terminal": -50.0,
+          "reward_refuel": 29.0,
+          "reward_stall": -0.04997974634170533,
+          "reward_topple_risk": -3.4250330924987793
+        },
+        "median_terminal_after_first_risk_confirmation_seconds": 4.791761040687561,
+        "last_trusted_distance_100m_bands": {
+          "400\u2013499 m": 3,
+          "200\u2013299 m": 3,
+          "300\u2013399 m": 1,
+          "100\u2013199 m": 2,
+          "500\u2013599 m": 1
+        }
+      }
+    },
+    "later": {
+      "episode_ids": [
+        "artifacts/hcr-10hz-029:32",
+        "artifacts/hcr-10hz-029:33",
+        "artifacts/hcr-10hz-029:34",
+        "artifacts/hcr-10hz-029:35",
+        "artifacts/hcr-10hz-029:36",
+        "artifacts/hcr-10hz-029:37",
+        "artifacts/hcr-10hz-029:38",
+        "artifacts/hcr-10hz-029:39",
+        "artifacts/hcr-10hz-029:40",
+        "artifacts/hcr-10hz-029:41"
+      ],
+      "metres": [
+        163.0,
+        469.0,
+        260.0,
+        507.0,
+        520.0,
+        152.0,
+        255.0,
+        516.0,
+        382.0,
+        517.0
+      ],
+      "summary": {
+        "episodes": 10,
+        "episodes_with_trusted_metres": 10,
+        "median_maximum_trusted_metres": 425.5,
+        "mean_maximum_trusted_metres": 374.1,
+        "beyond_410_count": 5,
+        "beyond_500_count": 4,
+        "beyond_410_rate": 0.5,
+        "beyond_500_rate": 0.4,
+        "median_progress_m_per_s": 8.430375731666881,
+        "mean_sampling_entropy_nats": 0.7558968618949603,
+        "source_duration_seconds": 479.4642860889435,
+        "near_vertical_same_distance_seconds": 34.850903272628784,
+        "near_vertical_time_fraction": 0.07268717250436403,
+        "confirmed_topple_risk_episode_count": 10,
+        "confirmed_topple_risk_episode_rate": 1.0,
+        "rows_submitted": 4795,
+        "direct_optimizer_unique_rows": 4607,
+        "direct_optimizer_row_coverage": 0.9607924921793535,
+        "kl_stopped_updates": 7,
+        "mean_final_full_batch_approx_kl": 0.01800628732908642,
+        "trusted_distance_row_fraction": 0.9916579770594369,
+        "mean_return": 35.40149266362191,
+        "reward_component_totals": {
+          "reward_progress": 374.1,
+          "reward_terminal": -50.0,
+          "reward_refuel": 35.0,
+          "reward_stall": -0.2058495402336121,
+          "reward_topple_risk": -4.879223823547363
+        },
+        "median_terminal_after_first_risk_confirmation_seconds": 20.14978849887848,
+        "last_trusted_distance_100m_bands": {
+          "100\u2013199 m": 2,
+          "400\u2013499 m": 1,
+          "200\u2013299 m": 2,
+          "500\u2013599 m": 4,
+          "300\u2013399 m": 1
+        }
+      }
+    }
+  },
+  "decision": "no_change_after_diagnosis",
+  "reason": "Later median309\u2192425.5m, mean318.7\u2192374.1m, >410 count3\u21925 and >500 count1\u21924 all improve descriptively. Direct optimizer coverage81.30\u219296.08%; no entropy collapse or aggregate shaping-cost dominance. This is changing-policy training, not a matched evaluation; gains do not erase earlier decline or establish persistent improvement. Preserve frozen healthy configuration and collect final cohorts; no new candidate justified.",
+  "limitations": [
+    "Arithmetic review of immutable completed-episode snapshot, not a new pixel audit.",
+    "Submitted rows and direct optimizer inclusion remain separate.",
+    "No causal or fixed-policy evaluation claim."
+  ]
+}

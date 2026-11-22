@@ -1,0 +1,190 @@
+{
+  "state": "paused",
+  "recognized": true,
+  "captured_at_utc": "2026-11-22T15:54:16.192460+00:00",
+  "calibration_sha256": "0da771724b84ccb1c2b6bc9f845f196e56684bd8462c9d92fbdc32a21432a92e",
+  "image_path": "artifacts/hcr-10hz-029/post-failure-cleanup-20261122T155415Z/stopped.png",
+  "image_sha256": "ac9d3cb5130c684de223ab638bc3691089794c5d28c8341ce5b022315b06dbb0",
+  "samples": [
+    {
+      "state": "paused",
+      "terminal_reason": null,
+      "sequence_id": 1,
+      "captured_at_utc": "2026-11-22T15:54:15.708959+00:00"
+    },
+    {
+      "state": "paused",
+      "terminal_reason": null,
+      "sequence_id": 2,
+      "captured_at_utc": "2026-11-22T15:54:15.725781+00:00"
+    },
+    {
+      "state": "paused",
+      "terminal_reason": null,
+      "sequence_id": 3,
+      "captured_at_utc": "2026-11-22T15:54:15.742496+00:00"
+    },
+    {
+      "state": "paused",
+      "terminal_reason": null,
+      "sequence_id": 4,
+      "captured_at_utc": "2026-11-22T15:54:15.759190+00:00"
+    },
+    {
+      "state": "paused",
+      "terminal_reason": null,
+      "sequence_id": 5,
+      "captured_at_utc": "2026-11-22T15:54:15.775854+00:00"
+    },
+    {
+      "state": "paused",
+      "terminal_reason": null,
+      "sequence_id": 6,
+      "captured_at_utc": "2026-11-22T15:54:15.792389+00:00"
+    },
+    {
+      "state": "paused",
+      "terminal_reason": null,
+      "sequence_id": 7,
+      "captured_at_utc": "2026-11-22T15:54:15.809103+00:00"
+    },
+    {
+      "state": "paused",
+      "terminal_reason": null,
+      "sequence_id": 8,
+      "captured_at_utc": "2026-11-22T15:54:15.825892+00:00"
+    },
+    {
+      "state": "paused",
+      "terminal_reason": null,
+      "sequence_id": 9,
+      "captured_at_utc": "2026-11-22T15:54:15.842358+00:00"
+    },
+    {
+      "state": "paused",
+      "terminal_reason": null,
+      "sequence_id": 10,
+      "captured_at_utc": "2026-11-22T15:54:15.859436+00:00"
+    },
+    {
+      "state": "paused",
+      "terminal_reason": null,
+      "sequence_id": 11,
+      "captured_at_utc": "2026-11-22T15:54:15.875954+00:00"
+    },
+    {
+      "state": "paused",
+      "terminal_reason": null,
+      "sequence_id": 12,
+      "captured_at_utc": "2026-11-22T15:54:15.893157+00:00"
+    },
+    {
+      "state": "paused",
+      "terminal_reason": null,
+      "sequence_id": 13,
+      "captured_at_utc": "2026-11-22T15:54:15.909239+00:00"
+    },
+    {
+      "state": "paused",
+      "terminal_reason": null,
+      "sequence_id": 14,
+      "captured_at_utc": "2026-11-22T15:54:15.925757+00:00"
+    },
+    {
+      "state": "paused",
+      "terminal_reason": null,
+      "sequence_id": 15,
+      "captured_at_utc": "2026-11-22T15:54:15.942368+00:00"
+    },
+    {
+      "state": "paused",
+      "terminal_reason": null,
+      "sequence_id": 16,
+      "captured_at_utc": "2026-11-22T15:54:15.959257+00:00"
+    },
+    {
+      "state": "paused",
+      "terminal_reason": null,
+      "sequence_id": 17,
+      "captured_at_utc": "2026-11-22T15:54:15.975778+00:00"
+    },
+    {
+      "state": "paused",
+      "terminal_reason": null,
+      "sequence_id": 18,
+      "captured_at_utc": "2026-11-22T15:54:15.992548+00:00"
+    },
+    {
+      "state": "paused",
+      "terminal_reason": null,
+      "sequence_id": 19,
+      "captured_at_utc": "2026-11-22T15:54:16.009021+00:00"
+    },
+    {
+      "state": "paused",
+      "terminal_reason": null,
+      "sequence_id": 20,
+      "captured_at_utc": "2026-11-22T15:54:16.025619+00:00"
+    },
+    {
+      "state": "paused",
+      "terminal_reason": null,
+      "sequence_id": 21,
+      "captured_at_utc": "2026-11-22T15:54:16.042501+00:00"
+    },
+    {
+      "state": "paused",
+      "terminal_reason": null,
+      "sequence_id": 22,
+      "captured_at_utc": "2026-11-22T15:54:16.059064+00:00"
+    },
+    {
+      "state": "paused",
+      "terminal_reason": null,
+      "sequence_id": 23,
+      "captured_at_utc": "2026-11-22T15:54:16.075752+00:00"
+    },
+    {
+      "state": "paused",
+      "terminal_reason": null,
+      "sequence_id": 24,
+      "captured_at_utc": "2026-11-22T15:54:16.092524+00:00"
+    },
+    {
+      "state": "paused",
+      "terminal_reason": null,
+      "sequence_id": 25,
+      "captured_at_utc": "2026-11-22T15:54:16.108998+00:00"
+    },
+    {
+      "state": "paused",
+      "terminal_reason": null,
+      "sequence_id": 26,
+      "captured_at_utc": "2026-11-22T15:54:16.125770+00:00"
+    },
+    {
+      "state": "paused",
+      "terminal_reason": null,
+      "sequence_id": 27,
+      "captured_at_utc": "2026-11-22T15:54:16.142587+00:00"
+    },
+    {
+      "state": "paused",
+      "terminal_reason": null,
+      "sequence_id": 28,
+      "captured_at_utc": "2026-11-22T15:54:16.159184+00:00"
+    },
+    {
+      "state": "paused",
+      "terminal_reason": null,
+      "sequence_id": 29,
+      "captured_at_utc": "2026-11-22T15:54:16.175758+00:00"
+    },
+    {
+      "state": "paused",
+      "terminal_reason": null,
+      "sequence_id": 30,
+      "captured_at_utc": "2026-11-22T15:54:16.192460+00:00"
+    }
+  ]
+}

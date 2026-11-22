@@ -1,0 +1,14 @@
+{
+  "path": "artifacts/hcr-10hz-029/checkpoint-preserved-policy-307.pt",
+  "sha256": "333fd2aa6e8b1e25c36c3605f195edc35263d329a6568087f229008904b110d8",
+  "policy_version": 307,
+  "source": "artifacts/hcr-10hz-029/checkpoint-latest.pt",
+  "completed_counters": {
+    "policy_version": 307,
+    "optimizer_steps": 9626,
+    "rollouts_processed": 307,
+    "transitions_processed": 119640
+  },
+  "failed_partial_steps": 522,
+  "trained_failed_partials": false
+}

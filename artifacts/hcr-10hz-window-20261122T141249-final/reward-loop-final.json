@@ -1,0 +1,354 @@
+{
+  "schema_version": 3,
+  "window_id": "20261122T141249783082Z",
+  "previous_window_state": {
+    "path": "artifacts/pipeline-repair-20261122/reward-loop-state-20261122T105805447206Z.json",
+    "sha256": "115dd61b6221b05fcb5db5fa81d4023db47a7f803706465bdcbfa4d4b9ddbe92"
+  },
+  "reviews": [
+    {
+      "review_id": "b91ebec696f2de319e390b26",
+      "reviewed_at_utc": "2026-11-22T14:21:54.752181+00:00",
+      "configuration_fingerprint": "ae7b16d13c9d9ce527d41ac8fd8595be8ab93d5090375013c7d27e9d8d194499",
+      "operating_condition_id": "unverified-run:artifacts/hcr-10hz-028",
+      "cohort_fingerprint": "368cf58454a22771a0f00f8ecc620aec3c8335068ffb1d2dea24d36bae934efc",
+      "terminal_count": 10,
+      "decision": "review_distance_gain_and_recurrent_failures",
+      "comparison_status": "insufficient_terminal_evidence",
+      "file": "artifacts/pipeline-repair-20261122/learning-watch/reviews/b91ebec696f2de319e390b26.json",
+      "sha256": "d923d82d65d93725471d909255fcce9cb4f9725fc0865193b4c2b5848e3edbad"
+    },
+    {
+      "review_id": "0645ae71c3e8bd21b5406713",
+      "reviewed_at_utc": "2026-11-22T15:18:46.445228+00:00",
+      "configuration_fingerprint": "ae7b16d13c9d9ce527d41ac8fd8595be8ab93d5090375013c7d27e9d8d194499",
+      "operating_condition_id": "unverified-run:artifacts/hcr-10hz-029",
+      "cohort_fingerprint": "2afd5e2dad56ccc18c1d95f527a0ebc27376db61440303c62ce69c3eb6764887",
+      "terminal_count": 10,
+      "decision": "review_distance_gain_and_recurrent_failures",
+      "comparison_status": "insufficient_terminal_evidence",
+      "file": "artifacts/pipeline-repair-20261122/learning-watch/reviews/0645ae71c3e8bd21b5406713.json",
+      "sha256": "cd1d52e8b21d8a07d15d6bd2d28a7b339035999721487677d39057b0ce4b209e"
+    },
+    {
+      "review_id": "c5ecf189fda5384666368820",
+      "reviewed_at_utc": "2026-11-22T15:28:01.505356+00:00",
+      "configuration_fingerprint": "ae7b16d13c9d9ce527d41ac8fd8595be8ab93d5090375013c7d27e9d8d194499",
+      "operating_condition_id": "unverified-run:artifacts/hcr-10hz-029",
+      "cohort_fingerprint": "2afd5e2dad56ccc18c1d95f527a0ebc27376db61440303c62ce69c3eb6764887",
+      "terminal_count": 21,
+      "decision": "review_distance_gain_and_recurrent_failures",
+      "comparison_status": "descriptive_distance_gain_or_mixed_signal",
+      "file": "artifacts/pipeline-repair-20261122/learning-watch/reviews/c5ecf189fda5384666368820.json",
+      "sha256": "ae840c9d58d418b5be1c0f650e231ff42a3ff29f4b3bb7199bd7b743671f7d33"
+    },
+    {
+      "review_id": "a8db64f298796f10ed35491b",
+      "reviewed_at_utc": "2026-11-22T15:36:36.370442+00:00",
+      "configuration_fingerprint": "ae7b16d13c9d9ce527d41ac8fd8595be8ab93d5090375013c7d27e9d8d194499",
+      "operating_condition_id": "unverified-run:artifacts/hcr-10hz-029",
+      "cohort_fingerprint": "2afd5e2dad56ccc18c1d95f527a0ebc27376db61440303c62ce69c3eb6764887",
+      "terminal_count": 32,
+      "decision": "review_distance_gain_and_recurrent_failures",
+      "comparison_status": "descriptive_distance_gain_or_mixed_signal",
+      "file": "artifacts/pipeline-repair-20261122/learning-watch/reviews/a8db64f298796f10ed35491b.json",
+      "sha256": "2c651b1c800e0108081dd3aa198930256ee80e38566b7ed6f640284ff1554653"
+    },
+    {
+      "review_id": "3cce1aae2c6db1d3f787623b",
+      "reviewed_at_utc": "2026-11-22T15:47:54.072460+00:00",
+      "configuration_fingerprint": "ae7b16d13c9d9ce527d41ac8fd8595be8ab93d5090375013c7d27e9d8d194499",
+      "operating_condition_id": "unverified-run:artifacts/hcr-10hz-029",
+      "cohort_fingerprint": "2afd5e2dad56ccc18c1d95f527a0ebc27376db61440303c62ce69c3eb6764887",
+      "terminal_count": 42,
+      "decision": "review_distance_gain_and_recurrent_failures",
+      "comparison_status": "descriptive_distance_gain_or_mixed_signal",
+      "file": "artifacts/pipeline-repair-20261122/learning-watch/reviews/3cce1aae2c6db1d3f787623b.json",
+      "sha256": "8519b7c68916d7c46f4eb43d4e5a7bc2c597f2e57a9f38a1ba669d5b121396da"
+    }
+  ],
+  "review_dispositions": [
+    {
+      "review_id": "b91ebec696f2de319e390b26",
+      "configuration_fingerprint": "ae7b16d13c9d9ce527d41ac8fd8595be8ab93d5090375013c7d27e9d8d194499",
+      "terminal_count": 10,
+      "cohort_fingerprint": "368cf58454a22771a0f00f8ecc620aec3c8335068ffb1d2dea24d36bae934efc",
+      "operating_condition_id": "unverified-run:artifacts/hcr-10hz-028",
+      "disposition": {
+        "kind": "no_change_after_diagnosis",
+        "recorded_at_utc": "2026-11-22T14:31:06.995824+00:00",
+        "reason": "First ten terminals establish the within-run baseline, not a learning trend. Source-aligned signed-angle/PNG review confirms an inversion-wrap recovery representation defect in three failures. A frozen narrow candidate is undergoing independent scalar replay; no runtime reward change has been admitted. Keep healthy collection unchanged pending screening.",
+        "evidence": [
+          {
+            "path": "artifacts/pipeline-repair-20261122/trajectory-evidence-checks/main028-first10-review/evidence.json",
+            "sha256": "9b273154f9608775eb2da5b2a214ff870c0570533b46121cf15d9e57abeb6bfe"
+          },
+          {
+            "path": "artifacts/pipeline-repair-20261122/trajectory-evidence-checks/main028-first10-review/report.md",
+            "sha256": "e9ad1e30dd3116a78c56435d3bdda37784085c80902b30bae8e18552b2172b60"
+          }
+        ]
+      },
+      "acknowledged_at_utc": "2026-11-22T14:31:07.253710+00:00"
+    },
+    {
+      "review_id": "0645ae71c3e8bd21b5406713",
+      "configuration_fingerprint": "ae7b16d13c9d9ce527d41ac8fd8595be8ab93d5090375013c7d27e9d8d194499",
+      "terminal_count": 10,
+      "cohort_fingerprint": "2afd5e2dad56ccc18c1d95f527a0ebc27376db61440303c62ce69c3eb6764887",
+      "operating_condition_id": "unverified-run:artifacts/hcr-10hz-029",
+      "disposition": {
+        "kind": "no_change_after_diagnosis",
+        "recorded_at_utc": "2026-11-22T15:22:37.255065+00:00",
+        "reason": "First ten terminals establish run029 baseline, not a learning trend. Independent trajectory/image and optimizer audits show complete direct row coverage, no aggregate shaping-cost dominance, and fuel remaining at topples. Frozen inversion-wrap counterfactual reduces total penalties through incident-cap merging and does not affect the verified519m failure. No reward candidate is admission-ready; preserve healthy training and compare the next disjoint ten terminals.",
+        "evidence": [
+          {
+            "path": "artifacts/pipeline-repair-20261122/trajectory-evidence-checks/main029-first10-review/report.md",
+            "sha256": "82cc54a2fbacb08ce68819b86c219265e22f94991eee3297c7637d018be24ca0"
+          },
+          {
+            "path": "artifacts/pipeline-repair-20261122/trajectory-evidence-checks/main029-first10-review/evidence.json",
+            "sha256": "16ff68ddd0d985712cfd2ad70a53bd72f3bd07034b19a457dc78a394ea536bd5"
+          },
+          {
+            "path": "artifacts/pipeline-repair-20261122/trajectory-evidence-checks/main029-first10-review/wrap-counterfactual.json",
+            "sha256": "7e17d78c1640027cc34bca01d11ce1b4c22603914a84368e8b0d16fa9fcc0094"
+          },
+          {
+            "path": "artifacts/pipeline-repair-20261122/trajectory-evidence-checks/main029-optimizer-audit-001/report.json",
+            "sha256": "3db1c52b234afd1c3fcdb93d7e19e5033d27452d336254cb5199a101763bd9fb"
+          }
+        ]
+      },
+      "acknowledged_at_utc": "2026-11-22T15:22:37.638649+00:00"
+    },
+    {
+      "review_id": "c5ecf189fda5384666368820",
+      "configuration_fingerprint": "ae7b16d13c9d9ce527d41ac8fd8595be8ab93d5090375013c7d27e9d8d194499",
+      "terminal_count": 21,
+      "cohort_fingerprint": "2afd5e2dad56ccc18c1d95f527a0ebc27376db61440303c62ce69c3eb6764887",
+      "operating_condition_id": "unverified-run:artifacts/hcr-10hz-029",
+      "disposition": {
+        "kind": "no_change_after_diagnosis",
+        "recorded_at_utc": "2026-11-22T15:38:01.161973+00:00",
+        "reason": "Independent red-team review confirms declining mean and median despite increased threshold crossings. Undercoverage is real but begins after early failures and lacks full row-mask evidence. Entropy collapse, cost dominance, increasing throttle bias, fuel exploitation and worsening pose coverage are unsupported. Matched actual crops show both nose-up/nose-down failures; reward timing matches design and3s stall already activates.767m successful recovery and r20 salvage expose harm risks from earlier/continuous penalties. No new candidate is admission-ready; continue frozen healthy training.",
+        "evidence": [
+          {
+            "path": "artifacts/pipeline-repair-20261122/trajectory-evidence-checks/main029-disjoint21-audit/report.json",
+            "sha256": "122e5a85813353d9c1b86723bc79014475271ff357fd25a0cea3d02221724c79"
+          },
+          {
+            "path": "artifacts/pipeline-repair-20261122/trajectory-evidence-checks/main029-disjoint21-trajectories/evidence.json",
+            "sha256": "a08b6b9cd78b1a45bd0e1161e91c5e03f3e71eceaaf114375a730175fac7fbe1"
+          },
+          {
+            "path": "artifacts/pipeline-repair-20261122/trajectory-evidence-checks/main029-disjoint21-trajectories/report.md",
+            "sha256": "3d9ff917cff70077e88ef022182922533abfb1f89db18b9d07a19c65311900ac"
+          },
+          {
+            "path": "artifacts/pipeline-repair-20261122/trajectory-evidence-checks/main029-767m-control-001/evidence.json",
+            "sha256": "8967ed8321b451cbc21cceb79df0458737f837eac9000020a3758cb0a11d9a13"
+          }
+        ]
+      },
+      "acknowledged_at_utc": "2026-11-22T15:38:01.700525+00:00"
+    },
+    {
+      "review_id": "a8db64f298796f10ed35491b",
+      "configuration_fingerprint": "ae7b16d13c9d9ce527d41ac8fd8595be8ab93d5090375013c7d27e9d8d194499",
+      "terminal_count": 32,
+      "cohort_fingerprint": "2afd5e2dad56ccc18c1d95f527a0ebc27376db61440303c62ce69c3eb6764887",
+      "operating_condition_id": "unverified-run:artifacts/hcr-10hz-029",
+      "disposition": {
+        "kind": "no_change_after_diagnosis",
+        "recorded_at_utc": "2026-11-22T15:38:53.885918+00:00",
+        "reason": "Later median and mean rise modestly, while >500m frequency falls and direct optimizer coverage remains incomplete. Mixed evolving-policy evidence does not establish persistent improvement or a specific new reward defect. Prior image-grounded767m and salvage controls continue to argue against generic plateau/earlier-angle penalties. Preserve healthy training; no candidate admitted.",
+        "evidence": [
+          {
+            "path": "artifacts/pipeline-repair-20261122/trajectory-evidence-checks/main029-disjoint32-review/report.json",
+            "sha256": "b104f8c8a52805ba83d2b21c00556ac54cc64a6a4684f7619385dc22fdeac663"
+          }
+        ]
+      },
+      "acknowledged_at_utc": "2026-11-22T15:38:54.364706+00:00"
+    },
+    {
+      "review_id": "3cce1aae2c6db1d3f787623b",
+      "configuration_fingerprint": "ae7b16d13c9d9ce527d41ac8fd8595be8ab93d5090375013c7d27e9d8d194499",
+      "terminal_count": 42,
+      "cohort_fingerprint": "2afd5e2dad56ccc18c1d95f527a0ebc27376db61440303c62ce69c3eb6764887",
+      "operating_condition_id": "unverified-run:artifacts/hcr-10hz-029",
+      "disposition": {
+        "kind": "no_change_after_diagnosis",
+        "recorded_at_utc": "2026-11-22T15:48:26.148239+00:00",
+        "reason": "Later median309\u2192425.5m, mean318.7\u2192374.1m, >410 count3\u21925 and >500 count1\u21924 all improve descriptively. Direct optimizer coverage81.30\u219296.08%; no entropy collapse or aggregate shaping-cost dominance. This is changing-policy training, not a matched evaluation; gains do not erase earlier decline or establish persistent improvement. Preserve frozen healthy configuration and collect final cohorts; no new candidate justified.",
+        "evidence": [
+          {
+            "path": "artifacts/pipeline-repair-20261122/trajectory-evidence-checks/main029-disjoint42-review/report.json",
+            "sha256": "58c2f9e04426dc5f5b930fb1d8d614797aee8d4ef6f130dcdfef11b2524992b9"
+          }
+        ]
+      },
+      "acknowledged_at_utc": "2026-11-22T15:48:26.770935+00:00"
+    }
+  ],
+  "pending_review": null,
+  "pending_candidate": null,
+  "initialized_at_utc": "2026-11-22T14:16:51.486938+00:00",
+  "fixed_cutoff_utc": "2026-11-22T16:12:49.783082+00:00",
+  "updated_at_utc": "2026-11-22T16:13:55.794548+00:00",
+  "current_run": "artifacts/hcr-10hz-029",
+  "current_configuration_fingerprint": "ae7b16d13c9d9ce527d41ac8fd8595be8ab93d5090375013c7d27e9d8d194499",
+  "current_operating_condition_id": "unverified-run:artifacts/hcr-10hz-029",
+  "current_cohort_fingerprint": "2afd5e2dad56ccc18c1d95f527a0ebc27376db61440303c62ce69c3eb6764887",
+  "terminal_count": 43,
+  "configuration_terminal_count": 62,
+  "checkpointed_updates": 63,
+  "next_review_after_terminal_count": 52,
+  "current_action": "window_finalized",
+  "remaining_seconds": -66.011466,
+  "latest_evidence": {
+    "cohort_comparison": {
+      "configuration_fingerprint": "ae7b16d13c9d9ce527d41ac8fd8595be8ab93d5090375013c7d27e9d8d194499",
+      "operating_condition_id": "unverified-run:artifacts/hcr-10hz-029",
+      "cohort_fingerprint": "2afd5e2dad56ccc18c1d95f527a0ebc27376db61440303c62ce69c3eb6764887",
+      "configuration_terminal_count": 62,
+      "terminal_count": 43,
+      "required_terminals_per_disjoint_cohort": 10,
+      "cohorts_disjoint": true,
+      "status": "descriptive_distance_gain_or_mixed_signal",
+      "tuning_recommendation": null,
+      "recommendation_is_automatic_action": false,
+      "scope": "Descriptive changing-policy training cohorts, not a randomized fixed-policy evaluation. Return is never a tuning trigger.",
+      "earlier": {
+        "episodes": 10,
+        "episodes_with_trusted_metres": 10,
+        "median_maximum_trusted_metres": 225.5,
+        "mean_maximum_trusted_metres": 294.4,
+        "beyond_410_count": 3,
+        "beyond_500_count": 1,
+        "beyond_410_rate": 0.3,
+        "beyond_500_rate": 0.1,
+        "median_progress_m_per_s": 8.952517371742417,
+        "mean_sampling_entropy_nats": 0.7259474710617473,
+        "source_duration_seconds": 335.4484934806824,
+        "near_vertical_same_distance_seconds": 32.63164567947388,
+        "near_vertical_time_fraction": 0.09727766352706262,
+        "confirmed_topple_risk_episode_count": 10,
+        "confirmed_topple_risk_episode_rate": 1.0,
+        "rows_submitted": 3355,
+        "direct_optimizer_unique_rows": 2671,
+        "direct_optimizer_row_coverage": 0.7961251862891208,
+        "kl_stopped_updates": 7,
+        "mean_final_full_batch_approx_kl": 0.017916141091068982,
+        "trusted_distance_row_fraction": 0.9919523099850969,
+        "mean_return": 26.68790241122246,
+        "reward_component_totals": {
+          "reward_progress": 294.40000000000003,
+          "reward_terminal": -50.0,
+          "reward_refuel": 26.0,
+          "reward_stall": -0.04997974634170533,
+          "reward_topple_risk": -3.470996141433716
+        },
+        "median_terminal_after_first_risk_confirmation_seconds": 4.741786003112793,
+        "last_trusted_distance_100m_bands": {
+          "200\u2013299 m": 3,
+          "400\u2013499 m": 2,
+          "300\u2013399 m": 1,
+          "100\u2013199 m": 3,
+          "500\u2013599 m": 1
+        }
+      },
+      "later": {
+        "episodes": 10,
+        "episodes_with_trusted_metres": 10,
+        "median_maximum_trusted_metres": 488.0,
+        "mean_maximum_trusted_metres": 409.6,
+        "beyond_410_count": 6,
+        "beyond_500_count": 5,
+        "beyond_410_rate": 0.6,
+        "beyond_500_rate": 0.5,
+        "median_progress_m_per_s": 8.430375731666881,
+        "mean_sampling_entropy_nats": 0.7564584844432679,
+        "source_duration_seconds": 521.0808460712433,
+        "near_vertical_same_distance_seconds": 36.05155038833618,
+        "near_vertical_time_fraction": 0.06918609781985181,
+        "confirmed_topple_risk_episode_count": 10,
+        "confirmed_topple_risk_episode_rate": 1.0,
+        "rows_submitted": 5211,
+        "direct_optimizer_unique_rows": 5023,
+        "direct_optimizer_row_coverage": 0.9639224716944924,
+        "kl_stopped_updates": 8,
+        "mean_final_full_batch_approx_kl": 0.020595886220302673,
+        "trusted_distance_row_fraction": 0.991172519669929,
+        "mean_return": 39.32651353716851,
+        "reward_component_totals": {
+          "reward_progress": 409.6,
+          "reward_terminal": -50.0,
+          "reward_refuel": 39.0,
+          "reward_stall": -0.2058495402336121,
+          "reward_topple_risk": -5.12901508808136
+        },
+        "median_terminal_after_first_risk_confirmation_seconds": 20.14978849887848,
+        "last_trusted_distance_100m_bands": {
+          "400\u2013499 m": 1,
+          "200\u2013299 m": 2,
+          "500\u2013599 m": 5,
+          "100\u2013199 m": 1,
+          "300\u2013399 m": 1
+        }
+      },
+      "earlier_episode_ids": [
+        "artifacts/hcr-10hz-029:23",
+        "artifacts/hcr-10hz-029:24",
+        "artifacts/hcr-10hz-029:25",
+        "artifacts/hcr-10hz-029:26",
+        "artifacts/hcr-10hz-029:27",
+        "artifacts/hcr-10hz-029:28",
+        "artifacts/hcr-10hz-029:29",
+        "artifacts/hcr-10hz-029:30",
+        "artifacts/hcr-10hz-029:31",
+        "artifacts/hcr-10hz-029:32"
+      ],
+      "later_episode_ids": [
+        "artifacts/hcr-10hz-029:33",
+        "artifacts/hcr-10hz-029:34",
+        "artifacts/hcr-10hz-029:35",
+        "artifacts/hcr-10hz-029:36",
+        "artifacts/hcr-10hz-029:37",
+        "artifacts/hcr-10hz-029:38",
+        "artifacts/hcr-10hz-029:39",
+        "artifacts/hcr-10hz-029:40",
+        "artifacts/hcr-10hz-029:41",
+        "artifacts/hcr-10hz-029:42"
+      ],
+      "median_distance_change_metres": 262.5,
+      "mean_distance_change_metres": 115.20000000000005,
+      "reason": "At least one distance measure increased; this is not a causal improvement claim."
+    },
+    "boundary_counts": {
+      "terminal": 62,
+      "clock_renewal_truncation": 1
+    },
+    "file": "artifacts/pipeline-repair-20261122/learning-watch/summary.json",
+    "sha256": "9283389e1d97aaebf63302ca74f4abd8271be14de15458ab63a40e0b159bfae9"
+  },
+  "policy": {
+    "review_interval_terminal_episodes": 10,
+    "minimum_terminal_episodes_for_decline": 20,
+    "no_new_behavior_revision_within_final_seconds": 900,
+    "pending_clean_validation_may_finish_within_original_cutoff": true,
+    "review_requires_explicit_hash_bound_disposition": true,
+    "no_parameter_search_from_return_alone": true,
+    "admission_is_not_successful_learning_or_performance_improvement": true,
+    "script_controls_device_or_trainer": false
+  },
+  "finalization": {
+    "at_utc": "2026-11-22T16:15:08.170217+00:00",
+    "cutoff_report": "artifacts/hcr-10hz-029/cutoff-monitor-report.json",
+    "report": "docs/self-improvement-window-20261122T141249.md",
+    "schedule_disabled": true,
+    "fault_free_two_hour_objective_met": false,
+    "reward_revision_admitted_in_run029": false
+  }
+}

@@ -1,0 +1,213 @@
+{
+  "review_id": "a8db64f298796f10ed35491b",
+  "recorded_at_utc": "2026-11-22T15:38:41.918544+00:00",
+  "source": {
+    "path": "artifacts/pipeline-repair-20261122/learning-watch/reviews/a8db64f298796f10ed35491b.json",
+    "sha256": "2c651b1c800e0108081dd3aa198930256ee80e38566b7ed6f640284ff1554653"
+  },
+  "cohorts": {
+    "earlier": {
+      "episode_ids": [
+        "artifacts/hcr-10hz-029:12",
+        "artifacts/hcr-10hz-029:13",
+        "artifacts/hcr-10hz-029:14",
+        "artifacts/hcr-10hz-029:15",
+        "artifacts/hcr-10hz-029:16",
+        "artifacts/hcr-10hz-029:17",
+        "artifacts/hcr-10hz-029:18",
+        "artifacts/hcr-10hz-029:19",
+        "artifacts/hcr-10hz-029:20",
+        "artifacts/hcr-10hz-029:21"
+      ],
+      "metres": [
+        225.0,
+        767.0,
+        162.0,
+        254.0,
+        151.0,
+        165.0,
+        522.0,
+        452.0,
+        169.0,
+        272.0
+      ],
+      "summary": {
+        "episodes": 10,
+        "episodes_with_trusted_metres": 10,
+        "median_maximum_trusted_metres": 239.5,
+        "mean_maximum_trusted_metres": 313.9,
+        "beyond_410_count": 3,
+        "beyond_500_count": 2,
+        "beyond_410_rate": 0.3,
+        "beyond_500_rate": 0.2,
+        "median_progress_m_per_s": 9.021699106983654,
+        "mean_sampling_entropy_nats": 0.6987548642866585,
+        "source_duration_seconds": 400.9808473587036,
+        "near_vertical_same_distance_seconds": 37.914721727371216,
+        "near_vertical_time_fraction": 0.09455494439976087,
+        "confirmed_topple_risk_episode_count": 10,
+        "confirmed_topple_risk_episode_rate": 1.0,
+        "rows_submitted": 4010,
+        "direct_optimizer_unique_rows": 3562,
+        "direct_optimizer_row_coverage": 0.888279301745636,
+        "kl_stopped_updates": 8,
+        "mean_final_full_batch_approx_kl": 0.018615065431797535,
+        "trusted_distance_row_fraction": 0.9882793017456359,
+        "mean_return": 28.540057158470155,
+        "reward_component_totals": {
+          "reward_progress": 313.90000000000003,
+          "reward_terminal": -50.0,
+          "reward_refuel": 26.0,
+          "reward_stall": -0.5241456866264343,
+          "reward_topple_risk": -3.9752827286720276
+        },
+        "median_terminal_after_first_risk_confirmation_seconds": 4.808363914489746,
+        "last_trusted_distance_100m_bands": {
+          "200\u2013299 m": 3,
+          "700\u2013799 m": 1,
+          "100\u2013199 m": 4,
+          "500\u2013599 m": 1,
+          "400\u2013499 m": 1
+        }
+      },
+      "undercovered_updates": [
+        {
+          "id": "artifacts/hcr-10hz-029:15",
+          "result_policy": 280,
+          "rows": 270,
+          "direct_optimizer_unique_rows": 256,
+          "direct_optimizer_row_coverage": 0.9481481481481482,
+          "maximum_trusted_metres": 254.0
+        },
+        {
+          "id": "artifacts/hcr-10hz-029:18",
+          "result_policy": 283,
+          "rows": 646,
+          "direct_optimizer_unique_rows": 320,
+          "direct_optimizer_row_coverage": 0.4953560371517028,
+          "maximum_trusted_metres": 522.0
+        },
+        {
+          "id": "artifacts/hcr-10hz-029:19",
+          "result_policy": 284,
+          "rows": 524,
+          "direct_optimizer_unique_rows": 416,
+          "direct_optimizer_row_coverage": 0.7938931297709924,
+          "maximum_trusted_metres": 452.0
+        }
+      ]
+    },
+    "later": {
+      "episode_ids": [
+        "artifacts/hcr-10hz-029:22",
+        "artifacts/hcr-10hz-029:23",
+        "artifacts/hcr-10hz-029:24",
+        "artifacts/hcr-10hz-029:25",
+        "artifacts/hcr-10hz-029:26",
+        "artifacts/hcr-10hz-029:27",
+        "artifacts/hcr-10hz-029:28",
+        "artifacts/hcr-10hz-029:29",
+        "artifacts/hcr-10hz-029:30",
+        "artifacts/hcr-10hz-029:31"
+      ],
+      "metres": [
+        406.0,
+        222.0,
+        436.0,
+        204.0,
+        389.0,
+        155.0,
+        555.0,
+        439.0,
+        152.0,
+        229.0
+      ],
+      "summary": {
+        "episodes": 10,
+        "episodes_with_trusted_metres": 10,
+        "median_maximum_trusted_metres": 309.0,
+        "mean_maximum_trusted_metres": 318.7,
+        "beyond_410_count": 3,
+        "beyond_500_count": 1,
+        "beyond_410_rate": 0.3,
+        "beyond_500_rate": 0.1,
+        "median_progress_m_per_s": 8.722496834757042,
+        "mean_sampling_entropy_nats": 0.7415388214790763,
+        "source_duration_seconds": 365.7481186389923,
+        "near_vertical_same_distance_seconds": 33.64908266067505,
+        "near_vertical_time_fraction": 0.09200069924047377,
+        "confirmed_topple_risk_episode_count": 10,
+        "confirmed_topple_risk_episode_rate": 1.0,
+        "rows_submitted": 3658,
+        "direct_optimizer_unique_rows": 2974,
+        "direct_optimizer_row_coverage": 0.8130125751776928,
+        "kl_stopped_updates": 8,
+        "mean_final_full_batch_approx_kl": 0.01951434290242139,
+        "trusted_distance_row_fraction": 0.9926189174412248,
+        "mean_return": 29.422498716115957,
+        "reward_component_totals": {
+          "reward_progress": 318.70000000000005,
+          "reward_terminal": -50.0,
+          "reward_refuel": 29.0,
+          "reward_stall": -0.04997974634170533,
+          "reward_topple_risk": -3.4250330924987793
+        },
+        "median_terminal_after_first_risk_confirmation_seconds": 4.791761040687561,
+        "last_trusted_distance_100m_bands": {
+          "400\u2013499 m": 3,
+          "200\u2013299 m": 3,
+          "300\u2013399 m": 1,
+          "100\u2013199 m": 2,
+          "500\u2013599 m": 1
+        }
+      },
+      "undercovered_updates": [
+        {
+          "id": "artifacts/hcr-10hz-029:26",
+          "result_policy": 291,
+          "rows": 429,
+          "direct_optimizer_unique_rows": 192,
+          "direct_optimizer_row_coverage": 0.44755244755244755,
+          "maximum_trusted_metres": 389.0
+        },
+        {
+          "id": "artifacts/hcr-10hz-029:28",
+          "result_policy": 293,
+          "rows": 673,
+          "direct_optimizer_unique_rows": 256,
+          "direct_optimizer_row_coverage": 0.3803863298662704,
+          "maximum_trusted_metres": 555.0
+        },
+        {
+          "id": "artifacts/hcr-10hz-029:29",
+          "result_policy": 294,
+          "rows": 510,
+          "direct_optimizer_unique_rows": 480,
+          "direct_optimizer_row_coverage": 0.9411764705882353,
+          "maximum_trusted_metres": 439.0
+        }
+      ]
+    }
+  },
+  "decision": "no_change_after_diagnosis",
+  "reason": "Later median and mean rise modestly, while >500m frequency falls and direct optimizer coverage remains incomplete. Mixed evolving-policy evidence does not establish persistent improvement or a specific new reward defect. Prior image-grounded767m and salvage controls continue to argue against generic plateau/earlier-angle penalties. Preserve healthy training; no candidate admitted.",
+  "limitations": [
+    "Arithmetic review of immutable completed-episode snapshot, not a new source-pixel audit.",
+    "No full optimizer inclusion masks available during live run.",
+    "No causal or fixed-policy performance claim."
+  ],
+  "prior_controls": [
+    {
+      "path": "artifacts/pipeline-repair-20261122/trajectory-evidence-checks/main029-767m-control-001/evidence.json",
+      "sha256": "8967ed8321b451cbc21cceb79df0458737f837eac9000020a3758cb0a11d9a13"
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/trajectory-evidence-checks/main029-disjoint21-trajectories/evidence.json",
+      "sha256": "a08b6b9cd78b1a45bd0e1161e91c5e03f3e71eceaaf114375a730175fac7fbe1"
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/trajectory-evidence-checks/main029-disjoint21-audit/report.json",
+      "sha256": "122e5a85813353d9c1b86723bc79014475271ff357fd25a0cea3d02221724c79"
+    }
+  ]
+}

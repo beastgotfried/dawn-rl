@@ -1,0 +1,1796 @@
+{
+  "schema_version": 1,
+  "kind": "run029_first10_terminal_baseline_read_only",
+  "created_at_utc": "2026-11-22T15:19:32.335909+00:00",
+  "window_id": "20261122T141249783082Z",
+  "fixed_cutoff_utc": "2026-11-22T16:12:49.783082+00:00",
+  "scope": "First10 completed checkpointed terminal episodes only. Isolated run029 baseline, no disjoint second cohort or causal before/after performance claim. Healthy training/device/preview/loop state unchanged.",
+  "sources": {
+    "events_path": "artifacts/hcr-10hz-029/events.jsonl",
+    "events_prefix_bytes": 15054828,
+    "events_prefix_sha256": "196f3fc3abf5acea1c5a4218e322266091c25b55a850af5230d690bab02d896e",
+    "configuration_path": "artifacts/hcr-10hz-029/configuration.json",
+    "configuration_sha256": "be7a6b720984450235cc9ec48bc9ae83f53e34f23d89bea4982371b859fe532f",
+    "counterfactual_script_path": "artifacts/pipeline-repair-20261122/trajectory-evidence-checks/inversion-wrap-screen-001/replay.py",
+    "counterfactual_script_sha256": "2a531438cb01f162b0bfd272ac81fe337abe9b3a6fda872e7874c313b041eb24",
+    "frozen_hypothesis_path": "artifacts/pipeline-repair-20261122/trajectory-evidence-checks/inversion-wrap-screen-001/hypothesis.json",
+    "frozen_hypothesis_sha256": "1c10987360e480b443e3d9da5ef486b34b667f32f4c1782f6e40655513d1dc35"
+  },
+  "summary": {
+    "terminal_episodes": 10,
+    "completed_groups_through_baseline": 10,
+    "censored_groups_before_tenth_terminal": [],
+    "distances_m_chronological": [
+      519.0,
+      472.0,
+      347.0,
+      390.0,
+      392.0,
+      226.0,
+      260.0,
+      341.0,
+      381.0,
+      508.0
+    ],
+    "mean_m": 383.6,
+    "median_m": 385.5,
+    "past410_count": 3,
+    "past500_count": 2,
+    "past410_rate": 0.3,
+    "past500_rate": 0.2,
+    "submitted_rows": 4529,
+    "direct_optimizer_rows": 4529,
+    "optimizer_steps": 386,
+    "optimizer_exposures": 11918,
+    "behavior_policy_start": 264,
+    "completed_policy": 274,
+    "reward_components": {
+      "reward_progress": 383.6,
+      "reward_terminal": -50.0,
+      "reward_refuel": 37.0,
+      "reward_stall": -0.7000386953353882,
+      "reward_topple_risk": -8.983500123023987
+    },
+    "nonterminal_pose_missing_rows": 254,
+    "nonterminal_distance_missing_rows": 4,
+    "nonterminal_fuel_missing_rows": 68,
+    "baseline_replay_mismatches": 0,
+    "wrap_incidents": 9,
+    "wrap_candidate_changed_episodes": 6,
+    "wrap_candidate_original_penalty": 8.983500123023987,
+    "wrap_candidate_penalty": 8.241803586483002,
+    "wrap_candidate_net_extra_penalty": -0.7416965365409851
+  },
+  "episodes": [
+    {
+      "rollout_index": 0,
+      "behavior_policy": 264,
+      "completed_policy": 265,
+      "rows": 592,
+      "max_trusted_distance_m": 519.0,
+      "last_trusted_distance_m": 519.0,
+      "terminal_distance_m": null,
+      "boundary": "terminal",
+      "seconds_first_max_to_terminal": 4.416769027709961,
+      "last_measured_pitch_deg": -144.53248513043778,
+      "last_readable_fuel_fraction": 0.6617647058823529,
+      "maximum_near_vertical_stall_seconds": 2.6831328868865967,
+      "nonterminal_pose_missing_rows": 29,
+      "nonterminal_distance_missing_rows": 3,
+      "nonterminal_fuel_missing_rows": 8,
+      "components": {
+        "reward_progress": 51.900000000000006,
+        "reward_terminal": -5.0,
+        "reward_refuel": 5.0,
+        "reward_stall": 0.0,
+        "reward_topple_risk": -0.7457882761955261
+      },
+      "actions": {
+        "0": 153,
+        "1": 406,
+        "2": 33
+      },
+      "unique_rows_optimized": 592,
+      "optimizer_exposures": 1600,
+      "optimizer_steps": 51,
+      "early_stop_kl": 0.03207961842417717,
+      "final_full_batch_approx_kl": 0.020722569948112644,
+      "entropy": 0.7205085738285167,
+      "archive": {
+        "path": "artifacts/hcr-10hz-029/trajectory-evidence/collection-0001/manifest.json",
+        "sha256": "028f9ecee19cbc467690a82ddd4eeb564faf4071ffcccd6c10221f240f5bc876",
+        "metadata_matches": 65,
+        "coverage_complete": false,
+        "last_retained_index": 589,
+        "last_retained_distance_m": 519.0,
+        "last_retained_file": "frame-000065.png",
+        "last_retained_pitch_deg": -144.54673580021844,
+        "transition_rows_after_last_crop": 2,
+        "regions": [
+          {
+            "index": 0,
+            "distance_bounds_m_inclusive": [
+              0.0,
+              30.0
+            ],
+            "retained_frames": 16,
+            "evictions": 0,
+            "pin": {
+              "status": "not_triggered",
+              "triggered": false,
+              "pre_window_omitted_capacity": 0,
+              "post_window_omitted_capacity": 0,
+              "trigger_frame_retained": false,
+              "capacity_truncated": false,
+              "post_window_observation_finished": false,
+              "interrupted_at_export": false
+            }
+          },
+          {
+            "index": 1,
+            "distance_bounds_m_inclusive": [
+              120.0,
+              180.0
+            ],
+            "retained_frames": 22,
+            "evictions": 0,
+            "pin": {
+              "status": "window_elapsed",
+              "triggered": true,
+              "pre_window_omitted_capacity": 0,
+              "post_window_omitted_capacity": 0,
+              "trigger_frame_retained": true,
+              "trigger_captured_at": 154409.15254182433,
+              "trigger_source_sequence_id": 671,
+              "trigger_body_angle_deg": 48.981698164407675,
+              "recorder_continuity_segment": 0,
+              "requested_pre_start_captured_at": 154407.15254182433,
+              "requested_post_end_captured_at": 154411.15254182433,
+              "pinned_pre_frames": 0,
+              "first_pinned_captured_at": 154409.15254182433,
+              "last_pinned_captured_at": 154411.05252070044,
+              "pinned_post_frames": 7,
+              "end_reason": "requested_source_time_elapsed",
+              "capacity_truncated": false,
+              "post_window_observation_finished": true,
+              "interrupted_at_export": false
+            }
+          },
+          {
+            "index": 2,
+            "distance_bounds_m_inclusive": [
+              500.0,
+              550.0
+            ],
+            "retained_frames": 27,
+            "evictions": 0,
+            "pin": {
+              "status": "interrupted",
+              "triggered": true,
+              "pre_window_omitted_capacity": 0,
+              "post_window_omitted_capacity": 0,
+              "trigger_frame_retained": true,
+              "trigger_captured_at": 154452.56898374174,
+              "trigger_source_sequence_id": 3276,
+              "trigger_body_angle_deg": -50.54514227380973,
+              "recorder_continuity_segment": 0,
+              "requested_pre_start_captured_at": 154450.56898374174,
+              "requested_post_end_captured_at": 154454.56898374174,
+              "first_pinned_captured_at": 154450.8522967777,
+              "pinned_pre_frames": 7,
+              "last_pinned_captured_at": 154454.35237688635,
+              "pinned_post_frames": 7,
+              "end_reason": "unconfident_evidence",
+              "capacity_truncated": false,
+              "post_window_observation_finished": false,
+              "interrupted_at_export": false
+            }
+          }
+        ]
+      },
+      "wrap_candidate_summary": {
+        "baseline_replay_mismatches": 0,
+        "original_topple_penalty": 0.7457882761955261,
+        "candidate_topple_penalty": 0.7457882761955261,
+        "net_extra_penalty": 0.0,
+        "gross_extra_penalty": 0,
+        "gross_reduced_penalty": 0,
+        "wrap_incidents": []
+      }
+    },
+    {
+      "rollout_index": 1,
+      "behavior_policy": 265,
+      "completed_policy": 266,
+      "rows": 589,
+      "max_trusted_distance_m": 472.0,
+      "last_trusted_distance_m": 472.0,
+      "terminal_distance_m": null,
+      "boundary": "terminal",
+      "seconds_first_max_to_terminal": 6.000028848648071,
+      "last_measured_pitch_deg": -154.84736101522589,
+      "last_readable_fuel_fraction": 0.7683811393696093,
+      "maximum_near_vertical_stall_seconds": 5.899913787841797,
+      "nonterminal_pose_missing_rows": 34,
+      "nonterminal_distance_missing_rows": 0,
+      "nonterminal_fuel_missing_rows": 9,
+      "components": {
+        "reward_progress": 47.2,
+        "reward_terminal": -5.0,
+        "reward_refuel": 5.0,
+        "reward_stall": -0.14499568939208984,
+        "reward_topple_risk": -1.0
+      },
+      "actions": {
+        "0": 157,
+        "1": 378,
+        "2": 54
+      },
+      "unique_rows_optimized": 589,
+      "optimizer_exposures": 1242,
+      "optimizer_steps": 40,
+      "early_stop_kl": 0.06771215051412582,
+      "final_full_batch_approx_kl": 0.020553822630734922,
+      "entropy": 0.6886669940019504,
+      "archive": {
+        "path": "artifacts/hcr-10hz-029/trajectory-evidence/collection-0002/manifest.json",
+        "sha256": "f0e6a438974d6a5b249671dbae319a5eeae297522b74623333d3f919dcbefa29",
+        "metadata_matches": 43,
+        "coverage_complete": false,
+        "last_retained_index": 169,
+        "last_retained_distance_m": 178.0,
+        "last_retained_file": "frame-000043.png",
+        "last_retained_pitch_deg": -29.883927736564097,
+        "transition_rows_after_last_crop": 419,
+        "regions": [
+          {
+            "index": 0,
+            "distance_bounds_m_inclusive": [
+              0.0,
+              30.0
+            ],
+            "retained_frames": 19,
+            "evictions": 0,
+            "pin": {
+              "status": "not_triggered",
+              "triggered": false,
+              "pre_window_omitted_capacity": 0,
+              "post_window_omitted_capacity": 0,
+              "trigger_frame_retained": false,
+              "capacity_truncated": false,
+              "post_window_observation_finished": false,
+              "interrupted_at_export": false
+            }
+          },
+          {
+            "index": 1,
+            "distance_bounds_m_inclusive": [
+              120.0,
+              180.0
+            ],
+            "retained_frames": 24,
+            "evictions": 0,
+            "pin": {
+              "status": "window_elapsed",
+              "triggered": true,
+              "pre_window_omitted_capacity": 0,
+              "post_window_omitted_capacity": 0,
+              "trigger_frame_retained": true,
+              "trigger_captured_at": 154492.88590426062,
+              "trigger_source_sequence_id": 877,
+              "trigger_body_angle_deg": 45.314956501084886,
+              "recorder_continuity_segment": 0,
+              "requested_pre_start_captured_at": 154490.88590426062,
+              "requested_post_end_captured_at": 154494.88590426062,
+              "first_pinned_captured_at": 154491.8024842224,
+              "pinned_pre_frames": 5,
+              "last_pinned_captured_at": 154494.70242018317,
+              "pinned_post_frames": 7,
+              "end_reason": "requested_source_time_elapsed",
+              "capacity_truncated": false,
+              "post_window_observation_finished": true,
+              "interrupted_at_export": false
+            }
+          },
+          {
+            "index": 2,
+            "distance_bounds_m_inclusive": [
+              500.0,
+              550.0
+            ],
+            "retained_frames": 0,
+            "evictions": 0,
+            "pin": {
+              "status": "not_triggered",
+              "triggered": false,
+              "pre_window_omitted_capacity": 0,
+              "post_window_omitted_capacity": 0,
+              "trigger_frame_retained": false,
+              "capacity_truncated": false,
+              "post_window_observation_finished": false,
+              "interrupted_at_export": false
+            }
+          }
+        ]
+      },
+      "wrap_candidate_summary": {
+        "baseline_replay_mismatches": 0,
+        "original_topple_penalty": 1.0,
+        "candidate_topple_penalty": 0.8707707524299622,
+        "net_extra_penalty": -0.12922924757003784,
+        "gross_extra_penalty": 0.0,
+        "gross_reduced_penalty": 0.12922924757003784,
+        "wrap_incidents": [
+          {
+            "start_index": 551,
+            "start_captured_at": 154535.80236525153,
+            "start_source_sequence_id": 3452,
+            "source_context": [
+              2,
+              134,
+              111
+            ],
+            "previous_angle_deg": 174.10971576850838,
+            "signed_angle_deg": -175.04860813746157,
+            "raw_delta_deg": -349.15832390596995,
+            "wrapped_delta_deg": 10.84167609403005,
+            "source_dt_seconds": 0.10012698173522949,
+            "wrapped_rate_deg_s": 108.27926604937723,
+            "distance_m": 472.0,
+            "incident_paid_before_wrap": 0.49997371435165405,
+            "episode_paid_before_wrap": 0.8707444667816162,
+            "incident_serial": 43,
+            "end_reason": "source_context_or_continuity_break",
+            "extra_penalty_while_latched": 0.0,
+            "net_penalty_delta_while_latched": -0.12922924757003784,
+            "end_index": 588,
+            "end_captured_at": 154539.50237626646,
+            "end_signed_angle_deg": null,
+            "end_distance_m": null,
+            "end_terminated": true,
+            "end_truncated": false,
+            "end_pose_missing": true,
+            "end_distance_missing": true,
+            "end_deferred": false,
+            "incident_paid_before_end": 0.5,
+            "max_trusted_distance_after_end": null,
+            "progress_after_end_m": null
+          }
+        ]
+      }
+    },
+    {
+      "rollout_index": 2,
+      "behavior_policy": 266,
+      "completed_policy": 267,
+      "rows": 432,
+      "max_trusted_distance_m": 347.0,
+      "last_trusted_distance_m": 347.0,
+      "terminal_distance_m": null,
+      "boundary": "terminal",
+      "seconds_first_max_to_terminal": 7.200077056884766,
+      "last_measured_pitch_deg": -153.3664442553579,
+      "last_readable_fuel_fraction": 0.5698531313836633,
+      "maximum_near_vertical_stall_seconds": 7.084055185317993,
+      "nonterminal_pose_missing_rows": 16,
+      "nonterminal_distance_missing_rows": 0,
+      "nonterminal_fuel_missing_rows": 5,
+      "components": {
+        "reward_progress": 34.7,
+        "reward_terminal": -5.0,
+        "reward_refuel": 3.0,
+        "reward_stall": -0.20420275926589967,
+        "reward_topple_risk": -0.8583340644836426
+      },
+      "actions": {
+        "0": 125,
+        "1": 281,
+        "2": 26
+      },
+      "unique_rows_optimized": 432,
+      "optimizer_exposures": 1552,
+      "optimizer_steps": 50,
+      "early_stop_kl": 0.03756079822778702,
+      "final_full_batch_approx_kl": 0.01495675563260361,
+      "entropy": 0.702659202463649,
+      "archive": {
+        "path": "artifacts/hcr-10hz-029/trajectory-evidence/collection-0003/manifest.json",
+        "sha256": "5d3f6dcfef7d01d9bb131bd4fbf33f408ce9040223170ac2c7ccad5d5b3d5258",
+        "metadata_matches": 43,
+        "coverage_complete": false,
+        "last_retained_index": 171,
+        "last_retained_distance_m": 179.0,
+        "last_retained_file": "frame-000043.png",
+        "last_retained_pitch_deg": -3.4961786642447907,
+        "transition_rows_after_last_crop": 260,
+        "regions": [
+          {
+            "index": 0,
+            "distance_bounds_m_inclusive": [
+              0.0,
+              30.0
+            ],
+            "retained_frames": 17,
+            "evictions": 0,
+            "pin": {
+              "status": "not_triggered",
+              "triggered": false,
+              "pre_window_omitted_capacity": 0,
+              "post_window_omitted_capacity": 0,
+              "trigger_frame_retained": false,
+              "capacity_truncated": false,
+              "post_window_observation_finished": false,
+              "interrupted_at_export": false
+            }
+          },
+          {
+            "index": 1,
+            "distance_bounds_m_inclusive": [
+              120.0,
+              180.0
+            ],
+            "retained_frames": 26,
+            "evictions": 0,
+            "pin": {
+              "status": "window_elapsed",
+              "triggered": true,
+              "pre_window_omitted_capacity": 0,
+              "post_window_omitted_capacity": 0,
+              "trigger_frame_retained": true,
+              "trigger_captured_at": 154570.35251540755,
+              "trigger_source_sequence_id": 852,
+              "trigger_body_angle_deg": 45.04439040652322,
+              "recorder_continuity_segment": 0,
+              "requested_pre_start_captured_at": 154568.35251540755,
+              "requested_post_end_captured_at": 154572.35251540755,
+              "first_pinned_captured_at": 154569.23586053465,
+              "pinned_pre_frames": 5,
+              "last_pinned_captured_at": 154572.35237640952,
+              "pinned_post_frames": 8,
+              "end_reason": "requested_source_time_elapsed",
+              "capacity_truncated": false,
+              "post_window_observation_finished": true,
+              "interrupted_at_export": false
+            }
+          },
+          {
+            "index": 2,
+            "distance_bounds_m_inclusive": [
+              500.0,
+              550.0
+            ],
+            "retained_frames": 0,
+            "evictions": 0,
+            "pin": {
+              "status": "not_triggered",
+              "triggered": false,
+              "pre_window_omitted_capacity": 0,
+              "post_window_omitted_capacity": 0,
+              "trigger_frame_retained": false,
+              "capacity_truncated": false,
+              "post_window_observation_finished": false,
+              "interrupted_at_export": false
+            }
+          }
+        ]
+      },
+      "wrap_candidate_summary": {
+        "baseline_replay_mismatches": 0,
+        "original_topple_penalty": 0.8583340644836426,
+        "candidate_topple_penalty": 0.8583340644836426,
+        "net_extra_penalty": 0.0,
+        "gross_extra_penalty": 0,
+        "gross_reduced_penalty": 0,
+        "wrap_incidents": [
+          {
+            "start_index": 393,
+            "start_captured_at": 154597.65224046324,
+            "start_source_sequence_id": 2490,
+            "source_context": [
+              3,
+              121,
+              98
+            ],
+            "previous_angle_deg": 169.68036251910107,
+            "signed_angle_deg": -177.25848228144986,
+            "raw_delta_deg": -346.9388448005509,
+            "wrapped_delta_deg": 13.061155199449104,
+            "source_dt_seconds": 0.11658191680908203,
+            "wrapped_rate_deg_s": 112.03414351848782,
+            "distance_m": 347.0,
+            "incident_paid_before_wrap": 0.4958537817001343,
+            "episode_paid_before_wrap": 0.8541878461837769,
+            "incident_serial": 22,
+            "end_reason": "source_context_or_continuity_break",
+            "extra_penalty_while_latched": 0.0,
+            "net_penalty_delta_while_latched": 0.0,
+            "end_index": 431,
+            "end_captured_at": 154601.45221943472,
+            "end_signed_angle_deg": null,
+            "end_distance_m": null,
+            "end_terminated": true,
+            "end_truncated": false,
+            "end_pose_missing": true,
+            "end_distance_missing": true,
+            "end_deferred": false,
+            "incident_paid_before_end": 0.5,
+            "max_trusted_distance_after_end": null,
+            "progress_after_end_m": null
+          }
+        ]
+      }
+    },
+    {
+      "rollout_index": 3,
+      "behavior_policy": 267,
+      "completed_policy": 268,
+      "rows": 446,
+      "max_trusted_distance_m": 390.0,
+      "last_trusted_distance_m": 390.0,
+      "terminal_distance_m": null,
+      "boundary": "terminal",
+      "seconds_first_max_to_terminal": 5.79994797706604,
+      "last_measured_pitch_deg": -175.65334169593382,
+      "last_readable_fuel_fraction": 0.7536758212645709,
+      "maximum_near_vertical_stall_seconds": 3.483393907546997,
+      "nonterminal_pose_missing_rows": 33,
+      "nonterminal_distance_missing_rows": 1,
+      "nonterminal_fuel_missing_rows": 8,
+      "components": {
+        "reward_progress": 39.0,
+        "reward_terminal": -5.0,
+        "reward_refuel": 4.0,
+        "reward_stall": -0.024169695377349854,
+        "reward_topple_risk": -1.0
+      },
+      "actions": {
+        "0": 135,
+        "1": 274,
+        "2": 37
+      },
+      "unique_rows_optimized": 446,
+      "optimizer_exposures": 670,
+      "optimizer_steps": 21,
+      "early_stop_kl": 0.03612052649259567,
+      "final_full_batch_approx_kl": 0.013717890053052004,
+      "entropy": 0.7082076446224221,
+      "archive": {
+        "path": "artifacts/hcr-10hz-029/trajectory-evidence/collection-0004/manifest.json",
+        "sha256": "8d280a4f711f3bcfe87c3a80320d401fe7b4cdb14a6e8aa0bb99d8da006eacce",
+        "metadata_matches": 40,
+        "coverage_complete": false,
+        "last_retained_index": 162,
+        "last_retained_distance_m": 178.0,
+        "last_retained_file": "frame-000040.png",
+        "last_retained_pitch_deg": -14.563725929407653,
+        "transition_rows_after_last_crop": 283,
+        "regions": [
+          {
+            "index": 0,
+            "distance_bounds_m_inclusive": [
+              0.0,
+              30.0
+            ],
+            "retained_frames": 20,
+            "evictions": 0,
+            "pin": {
+              "status": "not_triggered",
+              "triggered": false,
+              "pre_window_omitted_capacity": 0,
+              "post_window_omitted_capacity": 0,
+              "trigger_frame_retained": false,
+              "capacity_truncated": false,
+              "post_window_observation_finished": false,
+              "interrupted_at_export": false
+            }
+          },
+          {
+            "index": 1,
+            "distance_bounds_m_inclusive": [
+              120.0,
+              180.0
+            ],
+            "retained_frames": 20,
+            "evictions": 0,
+            "pin": {
+              "status": "not_triggered",
+              "triggered": false,
+              "pre_window_omitted_capacity": 0,
+              "post_window_omitted_capacity": 0,
+              "trigger_frame_retained": false,
+              "capacity_truncated": false,
+              "post_window_observation_finished": false,
+              "interrupted_at_export": false
+            }
+          },
+          {
+            "index": 2,
+            "distance_bounds_m_inclusive": [
+              500.0,
+              550.0
+            ],
+            "retained_frames": 0,
+            "evictions": 0,
+            "pin": {
+              "status": "not_triggered",
+              "triggered": false,
+              "pre_window_omitted_capacity": 0,
+              "post_window_omitted_capacity": 0,
+              "trigger_frame_retained": false,
+              "capacity_truncated": false,
+              "post_window_observation_finished": false,
+              "interrupted_at_export": false
+            }
+          }
+        ]
+      },
+      "wrap_candidate_summary": {
+        "baseline_replay_mismatches": 0,
+        "original_topple_penalty": 1.0,
+        "candidate_topple_penalty": 1.0,
+        "net_extra_penalty": 0.0,
+        "gross_extra_penalty": 0,
+        "gross_reduced_penalty": 0,
+        "wrap_incidents": [
+          {
+            "start_index": 406,
+            "start_captured_at": 154663.4022104225,
+            "start_source_sequence_id": 2574,
+            "source_context": [
+              4,
+              127,
+              105
+            ],
+            "previous_angle_deg": 179.42269405514162,
+            "signed_angle_deg": -167.07142810179337,
+            "raw_delta_deg": -346.49412215693496,
+            "wrapped_delta_deg": 13.505877843065036,
+            "source_dt_seconds": 0.09989809989929199,
+            "wrapped_rate_deg_s": 135.19654384498216,
+            "distance_m": 390.0,
+            "incident_paid_before_wrap": 0.5,
+            "episode_paid_before_wrap": 0.6500285267829895,
+            "incident_serial": 38,
+            "end_reason": "missing_distance",
+            "extra_penalty_while_latched": 0.0,
+            "net_penalty_delta_while_latched": 0.0,
+            "end_index": 408,
+            "end_captured_at": 154663.6024713001,
+            "end_signed_angle_deg": -152.89990588852405,
+            "end_distance_m": null,
+            "end_terminated": false,
+            "end_truncated": false,
+            "end_pose_missing": false,
+            "end_distance_missing": true,
+            "end_deferred": true,
+            "incident_paid_before_end": 0.5,
+            "max_trusted_distance_after_end": 390.0,
+            "progress_after_end_m": null
+          }
+        ]
+      }
+    },
+    {
+      "rollout_index": 4,
+      "behavior_policy": 268,
+      "completed_policy": 269,
+      "rows": 456,
+      "max_trusted_distance_m": 392.0,
+      "last_trusted_distance_m": 392.0,
+      "terminal_distance_m": null,
+      "boundary": "terminal",
+      "seconds_first_max_to_terminal": 6.116706132888794,
+      "last_measured_pitch_deg": -170.6489572051598,
+      "last_readable_fuel_fraction": 0.7316173408643188,
+      "maximum_near_vertical_stall_seconds": 6.016608953475952,
+      "nonterminal_pose_missing_rows": 26,
+      "nonterminal_distance_missing_rows": 0,
+      "nonterminal_fuel_missing_rows": 7,
+      "components": {
+        "reward_progress": 39.2,
+        "reward_terminal": -5.0,
+        "reward_refuel": 4.0,
+        "reward_stall": -0.1508304476737976,
+        "reward_topple_risk": -1.0
+      },
+      "actions": {
+        "0": 139,
+        "1": 295,
+        "2": 22
+      },
+      "unique_rows_optimized": 456,
+      "optimizer_exposures": 1400,
+      "optimizer_steps": 46,
+      "early_stop_kl": 0.04064886271953583,
+      "final_full_batch_approx_kl": 0.02583007017771403,
+      "entropy": 0.6559614241449979,
+      "archive": {
+        "path": "artifacts/hcr-10hz-029/trajectory-evidence/collection-0005/manifest.json",
+        "sha256": "a8cfe913090285a1ee8d912e8859c1555770880a254aa47efd65435fe827d3e7",
+        "metadata_matches": 36,
+        "coverage_complete": false,
+        "last_retained_index": 157,
+        "last_retained_distance_m": 180.0,
+        "last_retained_file": "frame-000036.png",
+        "last_retained_pitch_deg": -29.610538763711048,
+        "transition_rows_after_last_crop": 298,
+        "regions": [
+          {
+            "index": 0,
+            "distance_bounds_m_inclusive": [
+              0.0,
+              30.0
+            ],
+            "retained_frames": 16,
+            "evictions": 0,
+            "pin": {
+              "status": "not_triggered",
+              "triggered": false,
+              "pre_window_omitted_capacity": 0,
+              "post_window_omitted_capacity": 0,
+              "trigger_frame_retained": false,
+              "capacity_truncated": false,
+              "post_window_observation_finished": false,
+              "interrupted_at_export": false
+            }
+          },
+          {
+            "index": 1,
+            "distance_bounds_m_inclusive": [
+              120.0,
+              180.0
+            ],
+            "retained_frames": 20,
+            "evictions": 0,
+            "pin": {
+              "status": "window_elapsed",
+              "triggered": true,
+              "pre_window_omitted_capacity": 0,
+              "post_window_omitted_capacity": 0,
+              "trigger_frame_retained": true,
+              "trigger_captured_at": 154692.21913308714,
+              "trigger_source_sequence_id": 868,
+              "trigger_body_angle_deg": -51.27844306015388,
+              "recorder_continuity_segment": 0,
+              "requested_pre_start_captured_at": 154690.21913308714,
+              "requested_post_end_captured_at": 154694.21913308714,
+              "first_pinned_captured_at": 154690.51926917647,
+              "pinned_pre_frames": 6,
+              "last_pinned_captured_at": 154694.1191970787,
+              "pinned_post_frames": 7,
+              "end_reason": "requested_source_time_elapsed",
+              "capacity_truncated": false,
+              "post_window_observation_finished": true,
+              "interrupted_at_export": false
+            }
+          },
+          {
+            "index": 2,
+            "distance_bounds_m_inclusive": [
+              500.0,
+              550.0
+            ],
+            "retained_frames": 0,
+            "evictions": 0,
+            "pin": {
+              "status": "not_triggered",
+              "triggered": false,
+              "pre_window_omitted_capacity": 0,
+              "post_window_omitted_capacity": 0,
+              "trigger_frame_retained": false,
+              "capacity_truncated": false,
+              "post_window_observation_finished": false,
+              "interrupted_at_export": false
+            }
+          }
+        ]
+      },
+      "wrap_candidate_summary": {
+        "baseline_replay_mismatches": 0,
+        "original_topple_penalty": 1.0,
+        "candidate_topple_penalty": 0.8666689991950989,
+        "net_extra_penalty": -0.13333100080490112,
+        "gross_extra_penalty": 0.20416802167892456,
+        "gross_reduced_penalty": 0.3374990224838257,
+        "wrap_incidents": [
+          {
+            "start_index": 416,
+            "start_captured_at": 154721.61901802634,
+            "start_source_sequence_id": 2632,
+            "source_context": [
+              5,
+              124,
+              103
+            ],
+            "previous_angle_deg": 176.0328582544645,
+            "signed_angle_deg": -165.95895088393763,
+            "raw_delta_deg": -341.9918091384021,
+            "wrapped_delta_deg": 18.008190861597882,
+            "source_dt_seconds": 0.11665201187133789,
+            "wrapped_rate_deg_s": 154.37531314470715,
+            "distance_m": 392.0,
+            "incident_paid_before_wrap": 0.2708582282066345,
+            "episode_paid_before_wrap": 0.6375272274017334,
+            "incident_serial": 39,
+            "end_reason": "source_context_or_continuity_break",
+            "extra_penalty_while_latched": 0.20416802167892456,
+            "net_penalty_delta_while_latched": -0.13333100080490112,
+            "end_index": 455,
+            "end_captured_at": 154725.51912016486,
+            "end_signed_angle_deg": null,
+            "end_distance_m": null,
+            "end_terminated": true,
+            "end_truncated": false,
+            "end_pose_missing": true,
+            "end_distance_missing": true,
+            "end_deferred": false,
+            "incident_paid_before_end": 0.5,
+            "max_trusted_distance_after_end": null,
+            "progress_after_end_m": null
+          }
+        ]
+      }
+    },
+    {
+      "rollout_index": 5,
+      "behavior_policy": 269,
+      "completed_policy": 270,
+      "rows": 235,
+      "max_trusted_distance_m": 226.0,
+      "last_trusted_distance_m": 226.0,
+      "terminal_distance_m": null,
+      "boundary": "terminal",
+      "seconds_first_max_to_terminal": 3.2002198696136475,
+      "last_measured_pitch_deg": -175.92747114121943,
+      "last_readable_fuel_fraction": 0.8088235294117647,
+      "maximum_near_vertical_stall_seconds": 3.1169629096984863,
+      "nonterminal_pose_missing_rows": 10,
+      "nonterminal_distance_missing_rows": 0,
+      "nonterminal_fuel_missing_rows": 5,
+      "components": {
+        "reward_progress": 22.6,
+        "reward_terminal": -5.0,
+        "reward_refuel": 2.0,
+        "reward_stall": -0.005848145484924317,
+        "reward_topple_risk": -0.5
+      },
+      "actions": {
+        "0": 78,
+        "1": 144,
+        "2": 13
+      },
+      "unique_rows_optimized": 235,
+      "optimizer_exposures": 769,
+      "optimizer_steps": 26,
+      "early_stop_kl": 0.037991639226675034,
+      "final_full_batch_approx_kl": 0.023891968169110888,
+      "entropy": 0.6802223277218798,
+      "archive": {
+        "path": "artifacts/hcr-10hz-029/trajectory-evidence/collection-0006/manifest.json",
+        "sha256": "bf72f32b530a55401a00efd344d8c848e1a1e7b487dbacec55a7bd261c3a63a8",
+        "metadata_matches": 36,
+        "coverage_complete": false,
+        "last_retained_index": 155,
+        "last_retained_distance_m": 179.0,
+        "last_retained_file": "frame-000036.png",
+        "last_retained_pitch_deg": -3.161858139786429,
+        "transition_rows_after_last_crop": 79,
+        "regions": [
+          {
+            "index": 0,
+            "distance_bounds_m_inclusive": [
+              0.0,
+              30.0
+            ],
+            "retained_frames": 14,
+            "evictions": 0,
+            "pin": {
+              "status": "not_triggered",
+              "triggered": false,
+              "pre_window_omitted_capacity": 0,
+              "post_window_omitted_capacity": 0,
+              "trigger_frame_retained": false,
+              "capacity_truncated": false,
+              "post_window_observation_finished": false,
+              "interrupted_at_export": false
+            }
+          },
+          {
+            "index": 1,
+            "distance_bounds_m_inclusive": [
+              120.0,
+              180.0
+            ],
+            "retained_frames": 22,
+            "evictions": 0,
+            "pin": {
+              "status": "not_triggered",
+              "triggered": false,
+              "pre_window_omitted_capacity": 0,
+              "post_window_omitted_capacity": 0,
+              "trigger_frame_retained": false,
+              "capacity_truncated": false,
+              "post_window_observation_finished": false,
+              "interrupted_at_export": false
+            }
+          },
+          {
+            "index": 2,
+            "distance_bounds_m_inclusive": [
+              500.0,
+              550.0
+            ],
+            "retained_frames": 0,
+            "evictions": 0,
+            "pin": {
+              "status": "not_triggered",
+              "triggered": false,
+              "pre_window_omitted_capacity": 0,
+              "post_window_omitted_capacity": 0,
+              "trigger_frame_retained": false,
+              "capacity_truncated": false,
+              "post_window_observation_finished": false,
+              "interrupted_at_export": false
+            }
+          }
+        ]
+      },
+      "wrap_candidate_summary": {
+        "baseline_replay_mismatches": 0,
+        "original_topple_penalty": 0.5,
+        "candidate_topple_penalty": 0.5,
+        "net_extra_penalty": 0.0,
+        "gross_extra_penalty": 0,
+        "gross_reduced_penalty": 0,
+        "wrap_incidents": [
+          {
+            "start_index": 194,
+            "start_captured_at": 154764.7692388973,
+            "start_source_sequence_id": 1298,
+            "source_context": [
+              6,
+              124,
+              102
+            ],
+            "previous_angle_deg": -161.69476136360933,
+            "signed_angle_deg": 179.73951214584483,
+            "raw_delta_deg": 341.43427350945416,
+            "wrapped_delta_deg": -18.565726490545785,
+            "source_dt_seconds": 0.10009598731994629,
+            "wrapped_rate_deg_s": -185.47922836509315,
+            "distance_m": 222.0,
+            "incident_paid_before_wrap": 0.0749809741973877,
+            "episode_paid_before_wrap": 0.0749809741973877,
+            "incident_serial": 12,
+            "end_reason": "source_context_or_continuity_break",
+            "extra_penalty_while_latched": 0.0,
+            "net_penalty_delta_while_latched": 0.0,
+            "end_index": 234,
+            "end_captured_at": 154768.76923389052,
+            "end_signed_angle_deg": null,
+            "end_distance_m": null,
+            "end_terminated": true,
+            "end_truncated": false,
+            "end_pose_missing": true,
+            "end_distance_missing": true,
+            "end_deferred": false,
+            "incident_paid_before_end": 0.5,
+            "max_trusted_distance_after_end": null,
+            "progress_after_end_m": null
+          }
+        ]
+      }
+    },
+    {
+      "rollout_index": 6,
+      "behavior_policy": 270,
+      "completed_policy": 271,
+      "rows": 311,
+      "max_trusted_distance_m": 260.0,
+      "last_trusted_distance_m": 260.0,
+      "terminal_distance_m": null,
+      "boundary": "terminal",
+      "seconds_first_max_to_terminal": 5.799846887588501,
+      "last_measured_pitch_deg": -162.98448354893767,
+      "last_readable_fuel_fraction": 0.6286746269025992,
+      "maximum_near_vertical_stall_seconds": 5.69995903968811,
+      "nonterminal_pose_missing_rows": 22,
+      "nonterminal_distance_missing_rows": 0,
+      "nonterminal_fuel_missing_rows": 4,
+      "components": {
+        "reward_progress": 26.0,
+        "reward_terminal": -5.0,
+        "reward_refuel": 2.0,
+        "reward_stall": -0.13499795198440553,
+        "reward_topple_risk": -0.9251907467842102
+      },
+      "actions": {
+        "0": 88,
+        "1": 207,
+        "2": 16
+      },
+      "unique_rows_optimized": 311,
+      "optimizer_exposures": 878,
+      "optimizer_steps": 28,
+      "early_stop_kl": 0.04831445962190628,
+      "final_full_batch_approx_kl": 0.029251832670720828,
+      "entropy": 0.6548758393267343,
+      "archive": {
+        "path": "artifacts/hcr-10hz-029/trajectory-evidence/collection-0007/manifest.json",
+        "sha256": "70bdb82d2e62eb43901189421156ee6c9cfbf32d47721fac4f5ac07cc5966810",
+        "metadata_matches": 39,
+        "coverage_complete": false,
+        "last_retained_index": 160,
+        "last_retained_distance_m": 180.0,
+        "last_retained_file": "frame-000039.png",
+        "last_retained_pitch_deg": -17.736358152305193,
+        "transition_rows_after_last_crop": 150,
+        "regions": [
+          {
+            "index": 0,
+            "distance_bounds_m_inclusive": [
+              0.0,
+              30.0
+            ],
+            "retained_frames": 18,
+            "evictions": 0,
+            "pin": {
+              "status": "not_triggered",
+              "triggered": false,
+              "pre_window_omitted_capacity": 0,
+              "post_window_omitted_capacity": 0,
+              "trigger_frame_retained": false,
+              "capacity_truncated": false,
+              "post_window_observation_finished": false,
+              "interrupted_at_export": false
+            }
+          },
+          {
+            "index": 1,
+            "distance_bounds_m_inclusive": [
+              120.0,
+              180.0
+            ],
+            "retained_frames": 21,
+            "evictions": 0,
+            "pin": {
+              "status": "window_elapsed",
+              "triggered": true,
+              "pre_window_omitted_capacity": 0,
+              "post_window_omitted_capacity": 0,
+              "trigger_frame_retained": true,
+              "trigger_captured_at": 154793.75231165503,
+              "trigger_source_sequence_id": 864,
+              "trigger_body_angle_deg": -56.06631091121701,
+              "recorder_continuity_segment": 0,
+              "requested_pre_start_captured_at": 154791.75231165503,
+              "requested_post_end_captured_at": 154795.75231165503,
+              "first_pinned_captured_at": 154792.25232452963,
+              "pinned_pre_frames": 6,
+              "last_pinned_captured_at": 154795.63573760603,
+              "pinned_post_frames": 7,
+              "end_reason": "requested_source_time_elapsed",
+              "capacity_truncated": false,
+              "post_window_observation_finished": true,
+              "interrupted_at_export": false
+            }
+          },
+          {
+            "index": 2,
+            "distance_bounds_m_inclusive": [
+              500.0,
+              550.0
+            ],
+            "retained_frames": 0,
+            "evictions": 0,
+            "pin": {
+              "status": "not_triggered",
+              "triggered": false,
+              "pre_window_omitted_capacity": 0,
+              "post_window_omitted_capacity": 0,
+              "trigger_frame_retained": false,
+              "capacity_truncated": false,
+              "post_window_observation_finished": false,
+              "interrupted_at_export": false
+            }
+          }
+        ]
+      },
+      "wrap_candidate_summary": {
+        "baseline_replay_mismatches": 0,
+        "original_topple_penalty": 0.9251907467842102,
+        "candidate_topple_penalty": 0.6501752734184265,
+        "net_extra_penalty": -0.2750154733657837,
+        "gross_extra_penalty": 0.2249845266342163,
+        "gross_reduced_penalty": 0.5,
+        "wrap_incidents": [
+          {
+            "start_index": 271,
+            "start_captured_at": 154808.65236157988,
+            "start_source_sequence_id": 1758,
+            "source_context": [
+              7,
+              121,
+              98
+            ],
+            "previous_angle_deg": 172.99531851793515,
+            "signed_angle_deg": -173.32464675624348,
+            "raw_delta_deg": -346.3199652741786,
+            "wrapped_delta_deg": 13.680034725821372,
+            "source_dt_seconds": 0.11668205261230469,
+            "wrapped_rate_deg_s": 117.2419786895208,
+            "distance_m": 260.0,
+            "incident_paid_before_wrap": 0.24584496021270752,
+            "episode_paid_before_wrap": 0.39602023363113403,
+            "incident_serial": 29,
+            "end_reason": "source_context_or_continuity_break",
+            "extra_penalty_while_latched": 0.2249845266342163,
+            "net_penalty_delta_while_latched": -0.2750154733657837,
+            "end_index": 310,
+            "end_captured_at": 154812.55217451666,
+            "end_signed_angle_deg": null,
+            "end_distance_m": null,
+            "end_terminated": true,
+            "end_truncated": false,
+            "end_pose_missing": true,
+            "end_distance_missing": true,
+            "end_deferred": false,
+            "incident_paid_before_end": 0.5,
+            "max_trusted_distance_after_end": null,
+            "progress_after_end_m": null
+          }
+        ]
+      }
+    },
+    {
+      "rollout_index": 7,
+      "behavior_policy": 271,
+      "completed_policy": 272,
+      "rows": 369,
+      "max_trusted_distance_m": 341.0,
+      "last_trusted_distance_m": 341.0,
+      "terminal_distance_m": null,
+      "boundary": "terminal",
+      "seconds_first_max_to_terminal": 3.7834150791168213,
+      "last_measured_pitch_deg": -163.72814338108148,
+      "last_readable_fuel_fraction": 0.7095576422346407,
+      "maximum_near_vertical_stall_seconds": 3.6998801231384277,
+      "nonterminal_pose_missing_rows": 24,
+      "nonterminal_distance_missing_rows": 0,
+      "nonterminal_fuel_missing_rows": 6,
+      "components": {
+        "reward_progress": 34.1,
+        "reward_terminal": -5.0,
+        "reward_refuel": 3.0,
+        "reward_stall": -0.03499400615692139,
+        "reward_topple_risk": -1.0
+      },
+      "actions": {
+        "1": 260,
+        "0": 87,
+        "2": 22
+      },
+      "unique_rows_optimized": 369,
+      "optimizer_exposures": 738,
+      "optimizer_steps": 24,
+      "early_stop_kl": 0.0347895547747612,
+      "final_full_batch_approx_kl": 0.01791440746002404,
+      "entropy": 0.5299821872779025,
+      "archive": {
+        "path": "artifacts/hcr-10hz-029/trajectory-evidence/collection-0008/manifest.json",
+        "sha256": "c9e58ffd11e7c6791e358eae322b04c6f9baaa44fc0362535b6000b60b897bb0",
+        "metadata_matches": 40,
+        "coverage_complete": false,
+        "last_retained_index": 160,
+        "last_retained_distance_m": 178.0,
+        "last_retained_file": "frame-000040.png",
+        "last_retained_pitch_deg": 2.966427925449855,
+        "transition_rows_after_last_crop": 208,
+        "regions": [
+          {
+            "index": 0,
+            "distance_bounds_m_inclusive": [
+              0.0,
+              30.0
+            ],
+            "retained_frames": 19,
+            "evictions": 0,
+            "pin": {
+              "status": "not_triggered",
+              "triggered": false,
+              "pre_window_omitted_capacity": 0,
+              "post_window_omitted_capacity": 0,
+              "trigger_frame_retained": false,
+              "capacity_truncated": false,
+              "post_window_observation_finished": false,
+              "interrupted_at_export": false
+            }
+          },
+          {
+            "index": 1,
+            "distance_bounds_m_inclusive": [
+              120.0,
+              180.0
+            ],
+            "retained_frames": 21,
+            "evictions": 0,
+            "pin": {
+              "status": "not_triggered",
+              "triggered": false,
+              "pre_window_omitted_capacity": 0,
+              "post_window_omitted_capacity": 0,
+              "trigger_frame_retained": false,
+              "capacity_truncated": false,
+              "post_window_observation_finished": false,
+              "interrupted_at_export": false
+            }
+          },
+          {
+            "index": 2,
+            "distance_bounds_m_inclusive": [
+              500.0,
+              550.0
+            ],
+            "retained_frames": 0,
+            "evictions": 0,
+            "pin": {
+              "status": "not_triggered",
+              "triggered": false,
+              "pre_window_omitted_capacity": 0,
+              "post_window_omitted_capacity": 0,
+              "trigger_frame_retained": false,
+              "capacity_truncated": false,
+              "post_window_observation_finished": false,
+              "interrupted_at_export": false
+            }
+          }
+        ]
+      },
+      "wrap_candidate_summary": {
+        "baseline_replay_mismatches": 0,
+        "original_topple_penalty": 1.0,
+        "candidate_topple_penalty": 0.7500662207603455,
+        "net_extra_penalty": -0.24993377923965454,
+        "gross_extra_penalty": 0.19999325275421143,
+        "gross_reduced_penalty": 0.44992703199386597,
+        "wrap_incidents": [
+          {
+            "start_index": 332,
+            "start_captured_at": 154860.06913013075,
+            "start_source_sequence_id": 2130,
+            "source_context": [
+              8,
+              126,
+              103
+            ],
+            "previous_angle_deg": -176.13469985338912,
+            "signed_angle_deg": 174.72715564138358,
+            "raw_delta_deg": 350.8618554947727,
+            "wrapped_delta_deg": -9.138144505227274,
+            "source_dt_seconds": 0.10004186630249023,
+            "wrapped_rate_deg_s": -91.34320303058769,
+            "distance_m": 341.0,
+            "incident_paid_before_wrap": 0.25001227855682373,
+            "episode_paid_before_wrap": 0.5000784993171692,
+            "incident_serial": 30,
+            "end_reason": "source_context_or_continuity_break",
+            "extra_penalty_while_latched": 0.19999325275421143,
+            "net_penalty_delta_while_latched": -0.24993377923965454,
+            "end_index": 368,
+            "end_captured_at": 154863.65265411948,
+            "end_signed_angle_deg": null,
+            "end_distance_m": null,
+            "end_terminated": true,
+            "end_truncated": false,
+            "end_pose_missing": true,
+            "end_distance_missing": true,
+            "end_deferred": false,
+            "incident_paid_before_end": 0.5,
+            "max_trusted_distance_after_end": null,
+            "progress_after_end_m": null
+          }
+        ]
+      }
+    },
+    {
+      "rollout_index": 8,
+      "behavior_policy": 272,
+      "completed_policy": 273,
+      "rows": 516,
+      "max_trusted_distance_m": 381.0,
+      "last_trusted_distance_m": 381.0,
+      "terminal_distance_m": null,
+      "boundary": "terminal",
+      "seconds_first_max_to_terminal": 2.799983024597168,
+      "last_measured_pitch_deg": -171.13061921730588,
+      "last_readable_fuel_fraction": 0.6764705882352942,
+      "maximum_near_vertical_stall_seconds": 2.683588981628418,
+      "nonterminal_pose_missing_rows": 22,
+      "nonterminal_distance_missing_rows": 0,
+      "nonterminal_fuel_missing_rows": 7,
+      "components": {
+        "reward_progress": 38.1,
+        "reward_terminal": -5.0,
+        "reward_refuel": 4.0,
+        "reward_stall": 0.0,
+        "reward_topple_risk": -0.9541870355606079
+      },
+      "actions": {
+        "0": 98,
+        "1": 381,
+        "2": 37
+      },
+      "unique_rows_optimized": 516,
+      "optimizer_exposures": 1192,
+      "optimizer_steps": 39,
+      "early_stop_kl": 0.044281765818595886,
+      "final_full_batch_approx_kl": 0.019669416685437046,
+      "entropy": 0.6060950141472294,
+      "archive": {
+        "path": "artifacts/hcr-10hz-029/trajectory-evidence/collection-0009/manifest.json",
+        "sha256": "ff492f2703259aeb6f42a0b4947d39a51cc390ab541e3dd4a2506fd07b0c13fb",
+        "metadata_matches": 40,
+        "coverage_complete": false,
+        "last_retained_index": 159,
+        "last_retained_distance_m": 180.0,
+        "last_retained_file": "frame-000040.png",
+        "last_retained_pitch_deg": null,
+        "transition_rows_after_last_crop": 356,
+        "regions": [
+          {
+            "index": 0,
+            "distance_bounds_m_inclusive": [
+              0.0,
+              30.0
+            ],
+            "retained_frames": 17,
+            "evictions": 0,
+            "pin": {
+              "status": "not_triggered",
+              "triggered": false,
+              "pre_window_omitted_capacity": 0,
+              "post_window_omitted_capacity": 0,
+              "trigger_frame_retained": false,
+              "capacity_truncated": false,
+              "post_window_observation_finished": false,
+              "interrupted_at_export": false
+            }
+          },
+          {
+            "index": 1,
+            "distance_bounds_m_inclusive": [
+              120.0,
+              180.0
+            ],
+            "retained_frames": 23,
+            "evictions": 0,
+            "pin": {
+              "status": "window_elapsed",
+              "triggered": true,
+              "pre_window_omitted_capacity": 0,
+              "post_window_omitted_capacity": 0,
+              "trigger_frame_retained": true,
+              "trigger_captured_at": 154888.08603829955,
+              "trigger_source_sequence_id": 814,
+              "trigger_body_angle_deg": 47.59858501600811,
+              "recorder_continuity_segment": 0,
+              "requested_pre_start_captured_at": 154886.08603829955,
+              "requested_post_end_captured_at": 154890.08603829955,
+              "first_pinned_captured_at": 154887.10256023024,
+              "pinned_pre_frames": 4,
+              "last_pinned_captured_at": 154889.88574523543,
+              "pinned_post_frames": 7,
+              "end_reason": "requested_source_time_elapsed",
+              "capacity_truncated": false,
+              "post_window_observation_finished": true,
+              "interrupted_at_export": false
+            }
+          },
+          {
+            "index": 2,
+            "distance_bounds_m_inclusive": [
+              500.0,
+              550.0
+            ],
+            "retained_frames": 0,
+            "evictions": 0,
+            "pin": {
+              "status": "not_triggered",
+              "triggered": false,
+              "pre_window_omitted_capacity": 0,
+              "post_window_omitted_capacity": 0,
+              "trigger_frame_retained": false,
+              "capacity_truncated": false,
+              "post_window_observation_finished": false,
+              "interrupted_at_export": false
+            }
+          }
+        ]
+      },
+      "wrap_candidate_summary": {
+        "baseline_replay_mismatches": 0,
+        "original_topple_penalty": 0.9541870355606079,
+        "candidate_topple_penalty": 1.0,
+        "net_extra_penalty": 0.04581296443939209,
+        "gross_extra_penalty": 0.04581296443939209,
+        "gross_reduced_penalty": -0.0,
+        "wrap_incidents": [
+          {
+            "start_index": 487,
+            "start_captured_at": 154925.4022731266,
+            "start_source_sequence_id": 3053,
+            "source_context": [
+              9,
+              120,
+              99
+            ],
+            "previous_angle_deg": 172.62413978890623,
+            "signed_angle_deg": -179.04065984805794,
+            "raw_delta_deg": -351.6647996369642,
+            "wrapped_delta_deg": 8.335200363035824,
+            "source_dt_seconds": 0.09989690780639648,
+            "wrapped_rate_deg_s": 83.43802171724593,
+            "distance_m": 381.0,
+            "incident_paid_before_wrap": 0.3291812539100647,
+            "episode_paid_before_wrap": 0.9083712697029114,
+            "incident_serial": 40,
+            "end_reason": "source_context_or_continuity_break",
+            "extra_penalty_while_latched": 0.04581296443939209,
+            "net_penalty_delta_while_latched": 0.04581296443939209,
+            "end_index": 515,
+            "end_captured_at": 154928.20225615118,
+            "end_signed_angle_deg": null,
+            "end_distance_m": null,
+            "end_terminated": true,
+            "end_truncated": false,
+            "end_pose_missing": true,
+            "end_distance_missing": true,
+            "end_deferred": false,
+            "incident_paid_before_end": 0.4208099842071533,
+            "max_trusted_distance_after_end": null,
+            "progress_after_end_m": null
+          }
+        ]
+      }
+    },
+    {
+      "rollout_index": 9,
+      "behavior_policy": 273,
+      "completed_policy": 274,
+      "rows": 583,
+      "max_trusted_distance_m": 508.0,
+      "last_trusted_distance_m": 508.0,
+      "terminal_distance_m": null,
+      "boundary": "terminal",
+      "seconds_first_max_to_terminal": 2.1000590324401855,
+      "last_measured_pitch_deg": 109.25380912962108,
+      "last_readable_fuel_fraction": 0.7536758212645709,
+      "maximum_near_vertical_stall_seconds": 1.999927043914795,
+      "nonterminal_pose_missing_rows": 38,
+      "nonterminal_distance_missing_rows": 0,
+      "nonterminal_fuel_missing_rows": 9,
+      "components": {
+        "reward_progress": 50.800000000000004,
+        "reward_terminal": -5.0,
+        "reward_refuel": 5.0,
+        "reward_stall": 0.0,
+        "reward_topple_risk": -1.0
+      },
+      "actions": {
+        "0": 105,
+        "1": 425,
+        "2": 53
+      },
+      "unique_rows_optimized": 583,
+      "optimizer_exposures": 1877,
+      "optimizer_steps": 61,
+      "early_stop_kl": 0.03366699814796448,
+      "final_full_batch_approx_kl": 0.03616616615504793,
+      "entropy": 0.5151983980108595,
+      "archive": {
+        "path": "artifacts/hcr-10hz-029/trajectory-evidence/collection-0010/manifest.json",
+        "sha256": "c5e3ba5672bfe34ebfba289ad24d8c078d1b5da99dd6fe18b848ca68f548957d",
+        "metadata_matches": 56,
+        "coverage_complete": false,
+        "last_retained_index": 579,
+        "last_retained_distance_m": 508.0,
+        "last_retained_file": "frame-000056.png",
+        "last_retained_pitch_deg": 108.06001120758933,
+        "transition_rows_after_last_crop": 3,
+        "regions": [
+          {
+            "index": 0,
+            "distance_bounds_m_inclusive": [
+              0.0,
+              30.0
+            ],
+            "retained_frames": 21,
+            "evictions": 0,
+            "pin": {
+              "status": "window_elapsed",
+              "triggered": true,
+              "pre_window_omitted_capacity": 0,
+              "post_window_omitted_capacity": 0,
+              "trigger_frame_retained": true,
+              "trigger_captured_at": 154948.15239925002,
+              "trigger_source_sequence_id": 242,
+              "trigger_body_angle_deg": 46.16599791990326,
+              "recorder_continuity_segment": 0,
+              "requested_pre_start_captured_at": 154946.15239925002,
+              "requested_post_end_captured_at": 154950.15239925002,
+              "first_pinned_captured_at": 154946.35245413397,
+              "pinned_pre_frames": 8,
+              "last_pinned_captured_at": 154949.95255131338,
+              "pinned_post_frames": 7,
+              "end_reason": "requested_source_time_elapsed",
+              "capacity_truncated": false,
+              "post_window_observation_finished": true,
+              "interrupted_at_export": false
+            }
+          },
+          {
+            "index": 1,
+            "distance_bounds_m_inclusive": [
+              120.0,
+              180.0
+            ],
+            "retained_frames": 20,
+            "evictions": 0,
+            "pin": {
+              "status": "not_triggered",
+              "triggered": false,
+              "pre_window_omitted_capacity": 0,
+              "post_window_omitted_capacity": 0,
+              "trigger_frame_retained": false,
+              "capacity_truncated": false,
+              "post_window_observation_finished": false,
+              "interrupted_at_export": false
+            }
+          },
+          {
+            "index": 2,
+            "distance_bounds_m_inclusive": [
+              500.0,
+              550.0
+            ],
+            "retained_frames": 15,
+            "evictions": 0,
+            "pin": {
+              "status": "window_elapsed",
+              "triggered": true,
+              "pre_window_omitted_capacity": 0,
+              "post_window_omitted_capacity": 0,
+              "trigger_frame_retained": true,
+              "trigger_captured_at": 155000.35215134238,
+              "trigger_source_sequence_id": 3374,
+              "trigger_body_angle_deg": -135.5945949007538,
+              "recorder_continuity_segment": 0,
+              "requested_pre_start_captured_at": 154998.35215134238,
+              "requested_post_end_captured_at": 155002.35215134238,
+              "pinned_pre_frames": 0,
+              "first_pinned_captured_at": 155000.35215134238,
+              "last_pinned_captured_at": 155002.25227732275,
+              "pinned_post_frames": 7,
+              "end_reason": "requested_source_time_elapsed",
+              "capacity_truncated": false,
+              "post_window_observation_finished": true,
+              "interrupted_at_export": false
+            }
+          }
+        ]
+      },
+      "wrap_candidate_summary": {
+        "baseline_replay_mismatches": 0,
+        "original_topple_penalty": 1.0,
+        "candidate_topple_penalty": 1.0,
+        "net_extra_penalty": 0.0,
+        "gross_extra_penalty": 0.12089294195175171,
+        "gross_reduced_penalty": 0.12089294195175171,
+        "wrap_incidents": [
+          {
+            "start_index": 543,
+            "start_captured_at": 155000.65213627432,
+            "start_source_sequence_id": 3392,
+            "source_context": [
+              10,
+              123,
+              101
+            ],
+            "previous_angle_deg": -172.15287122657912,
+            "signed_angle_deg": 167.09188028444404,
+            "raw_delta_deg": 339.2447515110232,
+            "wrapped_delta_deg": -20.755248488976804,
+            "source_dt_seconds": 0.09998393058776855,
+            "wrapped_rate_deg_s": -207.58584271456797,
+            "distance_m": 501.0,
+            "incident_paid_before_wrap": 0.17499804496765137,
+            "episode_paid_before_wrap": 0.8541110754013062,
+            "incident_serial": 58,
+            "end_reason": "missing_pose",
+            "extra_penalty_while_latched": 0.12089294195175171,
+            "net_penalty_delta_while_latched": 0.12089294195175171,
+            "end_index": 549,
+            "end_captured_at": 155001.25224513625,
+            "end_signed_angle_deg": null,
+            "end_distance_m": 504.0,
+            "end_terminated": false,
+            "end_truncated": false,
+            "end_pose_missing": true,
+            "end_distance_missing": false,
+            "end_deferred": false,
+            "incident_paid_before_end": 0.3208869695663452,
+            "max_trusted_distance_after_end": 508.0,
+            "progress_after_end_m": 4.0
+          }
+        ]
+      }
+    }
+  ],
+  "excluded_archives_no_join_to_snapshot": [
+    "artifacts/hcr-10hz-029/trajectory-evidence/collection-0000/manifest.json",
+    "artifacts/hcr-10hz-029/trajectory-evidence/collection-0011/manifest.json",
+    "artifacts/hcr-10hz-029/trajectory-evidence/collection-0012/manifest.json"
+  ],
+  "candidate_replay_scope": "Exact previously frozen wrap-only hypothesis applied to retained scalar rows, not tests or production mutation. Costs are counterfactual; no behavior/reward admission.",
+  "images": [
+    {
+      "path": "artifacts/hcr-10hz-029/trajectory-evidence/collection-0001/frame-000047.png",
+      "rollout_index": 0,
+      "metadata": {
+        "captured_at": 154452.85222072218,
+        "source_sequence_id": 3293,
+        "stream_epoch": 1,
+        "observation_generation": 30,
+        "history_invalidations": 29,
+        "state": "gameplay",
+        "state_confidence": 1.0,
+        "distance_m": 517.0,
+        "distance_confidence": 0.9731800766283525,
+        "episode_id": 2,
+        "index": 542,
+        "body_angle_deg": -59.56886472033869,
+        "action": 0
+      },
+      "png_sha256": "9c4593d61fbd1e4176c1a02164cb39f98497e977cbc9a9ed8e288ac5accad941",
+      "hash_verified": true,
+      "observed_geometry": "At517m the car is markedly nose-down relative to the rising grass slope; wheel/body geometry is visible but force/contact is unmeasured."
+    },
+    {
+      "path": "artifacts/hcr-10hz-029/trajectory-evidence/collection-0001/frame-000050.png",
+      "rollout_index": 0,
+      "metadata": {
+        "captured_at": 154453.5691449127,
+        "source_sequence_id": 3336,
+        "stream_epoch": 1,
+        "observation_generation": 30,
+        "history_invalidations": 29,
+        "state": "gameplay",
+        "state_confidence": 1.0,
+        "distance_m": 519.0,
+        "distance_confidence": 0.9894736842105263,
+        "episode_id": 2,
+        "index": 549,
+        "body_angle_deg": -102.77818937478706,
+        "action": 2
+      },
+      "png_sha256": "691282932c271ef19e292c6050c8987d16f0582907a2574868da4139092d7130",
+      "hash_verified": true,
+      "observed_geometry": "At519m the car is beyond nose-down vertical over the rising slope."
+    },
+    {
+      "path": "artifacts/hcr-10hz-029/trajectory-evidence/collection-0001/frame-000065.png",
+      "rollout_index": 0,
+      "metadata": {
+        "captured_at": 154457.55211181258,
+        "source_sequence_id": 3575,
+        "stream_epoch": 1,
+        "observation_generation": 30,
+        "history_invalidations": 29,
+        "state": "gameplay",
+        "state_confidence": 1.0,
+        "distance_m": 519.0,
+        "distance_confidence": 0.9894736842105263,
+        "episode_id": 2,
+        "index": 589,
+        "body_angle_deg": -144.54673580021844,
+        "action": 0
+      },
+      "png_sha256": "8d45669ef4568e255a06041ac9b42802e0468a3fb6b26d38e1698b22dca31a75",
+      "hash_verified": true,
+      "observed_geometry": "At519m the car is inverted, wheels above its body and roof/driver visually adjacent to the hill surface. This does not measure contact forces."
+    },
+    {
+      "path": "artifacts/hcr-10hz-029/trajectory-evidence/collection-0010/frame-000043.png",
+      "rollout_index": 9,
+      "metadata": {
+        "captured_at": 155000.55215234373,
+        "source_sequence_id": 3386,
+        "stream_epoch": 10,
+        "observation_generation": 123,
+        "history_invalidations": 101,
+        "state": "gameplay",
+        "state_confidence": 1.0,
+        "distance_m": 501.0,
+        "distance_confidence": 0.9750837323251093,
+        "episode_id": 11,
+        "index": 542,
+        "body_angle_deg": -172.15287122657912,
+        "action": 0
+      },
+      "png_sha256": "a9c18c24e65456304227e885115e0990e751465d8421acf8990cd65ffc7a7bfd",
+      "hash_verified": true,
+      "observed_geometry": "At501m the car is upside down above the descending hill contour."
+    },
+    {
+      "path": "artifacts/hcr-10hz-029/trajectory-evidence/collection-0010/frame-000044.png",
+      "rollout_index": 9,
+      "metadata": {
+        "captured_at": 155000.85305423354,
+        "source_sequence_id": 3404,
+        "stream_epoch": 10,
+        "observation_generation": 123,
+        "history_invalidations": 101,
+        "state": "gameplay",
+        "state_confidence": 1.0,
+        "distance_m": 502.0,
+        "distance_confidence": 0.9861751152073732,
+        "episode_id": 11,
+        "index": 545,
+        "body_angle_deg": 131.91966016526922,
+        "action": 0
+      },
+      "png_sha256": "28de77e2034dfb5389246204a55b3066001641f22cfc13a2fb7d87d9b43d1c9e",
+      "hash_verified": true,
+      "observed_geometry": "At502m the car has continued through inversion toward a steep nose-up orientation."
+    },
+    {
+      "path": "artifacts/hcr-10hz-029/trajectory-evidence/collection-0010/frame-000056.png",
+      "rollout_index": 9,
+      "metadata": {
+        "captured_at": 155004.25213117216,
+        "source_sequence_id": 3608,
+        "stream_epoch": 10,
+        "observation_generation": 123,
+        "history_invalidations": 101,
+        "state": "gameplay",
+        "state_confidence": 1.0,
+        "distance_m": 508.0,
+        "distance_confidence": 0.9449339207048458,
+        "episode_id": 11,
+        "index": 579,
+        "body_angle_deg": 108.06001120758933,
+        "action": 0
+      },
+      "png_sha256": "dd6a77069e9d38fc44495529ee79cf9c558ce711801ec0d6d74e8edc3699880b",
+      "hash_verified": true,
+      "observed_geometry": "At508m the car remains near vertical, nose up, over the grass contour immediately before the terminal outcome."
+    }
+  ],
+  "learning_watch_review": {
+    "path": "artifacts/pipeline-repair-20261122/learning-watch/reviews/0645ae71c3e8bd21b5406713.json",
+    "sha256": "cd1d52e8b21d8a07d15d6bd2d28a7b339035999721487677d39057b0ce4b209e",
+    "review_id": "0645ae71c3e8bd21b5406713",
+    "operating_condition_id": "unverified-run:artifacts/hcr-10hz-029",
+    "cohort_fingerprint": "2afd5e2dad56ccc18c1d95f527a0ebc27376db61440303c62ce69c3eb6764887",
+    "exact_source_snapshot_match": true,
+    "loop_state_modified": false
+  },
+  "decision": {
+    "recommendation": "no_reward_change_collect_next10_same_run_terminals",
+    "admission_ready": false,
+    "training_interruption_justified": false,
+    "reason": "Only first10isolated baseline exists. Existing wrap representation issue recurs but cap merging reduces net charge; it does not affect the visually verified519m nonwrapping hill failure. No candidate has separate stopped/native admission or evidence of better learned driving.",
+    "candidate_disposition": "Retain frozen inversion-wrap hypothesis for future isolated validation; no source/config/reward/admission changes.",
+    "causal_limits": [
+      "Changing-policy observational baseline, not matched fixed-policy vehicle/reward evaluation.",
+      "No second disjoint run029terminal cohort; cannot claim improvement or stagnation.",
+      "Eight of ten terminal endings are outside retained crop regions and are scalar-only; only519m/508m endings were visually reviewed.",
+      "Body pose/fuel readings and visible geometry do not establish wheel contact, traction, torque, action causality or exact game terminal heading.",
+      "All ten last readable fuel levels remain57\u201381percent, inconsistent with observed fuel-exhaustion pattern; terminal fuel itself is unavailable.",
+      "Shaping return/components are not metres.",
+      "Run029 is isolated under unverified-run operating condition; old028statistics are not pooled."
+    ],
+    "healthy_training_preserved": true,
+    "loop_state_modified": false
+  }
+}

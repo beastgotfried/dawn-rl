@@ -1,0 +1,76 @@
+{
+  "schema_version": 1,
+  "kind": "post_failure_cleanup",
+  "from_run_dir": "artifacts/hcr-10hz-029",
+  "pid": 40086,
+  "process_command_marker": ".venv/bin/python artifacts/native-session-002/launch_recovered_training.py --run-dir artifacts/hcr-10hz-029 --resume artifacts/hcr-10hz-028/checkpoint-preserved-policy-264.pt",
+  "window_id": "20261122T141249783082Z",
+  "monitor_stop_after_utc": "2026-11-22T16:12:49.783082+00:00",
+  "status_sha256": "bec255cf99c52cfacb8c37d080472b27f65d5269e9f34a428005678f75a3fcb1",
+  "launch_error_sha256": "83a31fae78f32d2d91da9f97db351396a71bde05a736424ef8e202c53414bb25",
+  "trainer_command_absent": true,
+  "transport_cleanup": {
+    "failure_code": null,
+    "closed": true,
+    "stop_requested": true,
+    "bridge_alive": false,
+    "guardian_alive": false,
+    "receive_progress": {
+      "stage": "stopped",
+      "entered_at": 156894.862920791,
+      "observed_at": 156894.98401825,
+      "source_sequence_id": 3337,
+      "captured_at": 156894.8521708927,
+      "received_at": 156894.860773333,
+      "decoded_at": 156894.8609985,
+      "shared_published_at": 156894.861069083,
+      "grpc_deserialize_started_at": 156894.860422375,
+      "grpc_deserialize_completed_at": 156894.860580291,
+      "grpc_iterator_returned_at": 156894.860596541
+    }
+  },
+  "checkpoint": {
+    "path": "/Users/beastgotfried/.t3/projects/dawn-rl/artifacts/hcr-10hz-029/checkpoint-latest.pt",
+    "sha256": "333fd2aa6e8b1e25c36c3605f195edc35263d329a6568087f229008904b110d8",
+    "policy_version": 307
+  },
+  "release": {
+    "operation": "release_all",
+    "contacts": [
+      0,
+      1,
+      2
+    ],
+    "pressure": 0,
+    "rpc_timeout_seconds": 0.02,
+    "acknowledgements": [
+      {
+        "acknowledged": true,
+        "started_at_utc": "2026-11-22T15:54:15.614035+00:00",
+        "completed_at_utc": "2026-11-22T15:54:15.614835+00:00",
+        "elapsed_seconds": 0.0007897089817561209
+      },
+      {
+        "acknowledged": true,
+        "started_at_utc": "2026-11-22T15:54:15.639888+00:00",
+        "completed_at_utc": "2026-11-22T15:54:15.640583+00:00",
+        "elapsed_seconds": 0.0006797079986426979
+      },
+      {
+        "acknowledged": true,
+        "started_at_utc": "2026-11-22T15:54:15.664395+00:00",
+        "completed_at_utc": "2026-11-22T15:54:15.665083+00:00",
+        "elapsed_seconds": 0.0006592080171685666
+      }
+    ]
+  },
+  "last_observed_state": "paused",
+  "stopped_state": {
+    "state": "paused",
+    "recognized": true,
+    "captured_at_utc": "2026-11-22T15:54:16.192460+00:00",
+    "evidence_file": "artifacts/hcr-10hz-029/post-failure-cleanup-20261122T155415Z/stopped-state.json",
+    "evidence_sha256": "78ce75e55c880e1e283a8c530e798b807a68ad6ddd36ab9b2b3fbff1bc20b12a"
+  },
+  "observed_at_utc": "2026-11-22T15:54:16.216305+00:00"
+}

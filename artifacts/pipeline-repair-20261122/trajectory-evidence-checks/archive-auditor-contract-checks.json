@@ -1,0 +1,142 @@
+{
+  "kind": "offline_synthetic_auditor_contract_checks",
+  "completed_at_utc": "2026-11-22T14:02:38.748344+00:00",
+  "passed": true,
+  "cases": [
+    {
+      "case": "exact_synthetic_archive",
+      "passed": true,
+      "expected_error": null,
+      "actual_errors": {},
+      "missing_perception_frames": 0
+    },
+    {
+      "case": "exact_pre_terminal_gameplay_join",
+      "passed": true,
+      "expected_error": null,
+      "actual_errors": {},
+      "missing_perception_frames": 0
+    },
+    {
+      "case": "bounded_trace_missing_is_coverage_gap",
+      "passed": true,
+      "expected_error": null,
+      "actual_errors": {},
+      "missing_perception_frames": 3
+    },
+    {
+      "case": "wrong_action_rejected",
+      "passed": true,
+      "expected_error": "exact_action_index_distance_pose_join",
+      "actual_errors": {
+        "exact_action_index_distance_pose_join": 1
+      },
+      "missing_perception_frames": 0
+    },
+    {
+      "case": "wrong_index_rejected",
+      "passed": true,
+      "expected_error": "exact_action_index_distance_pose_join",
+      "actual_errors": {
+        "exact_action_index_distance_pose_join": 1
+      },
+      "missing_perception_frames": 0
+    },
+    {
+      "case": "wrong_distance_rejected",
+      "passed": true,
+      "expected_error": "exact_action_index_distance_pose_join",
+      "actual_errors": {
+        "exact_action_index_distance_pose_join": 1,
+        "exact_perception_state_distance_confidence": 1
+      },
+      "missing_perception_frames": 0
+    },
+    {
+      "case": "wrong_generation_rejected",
+      "passed": true,
+      "expected_error": "unique_exact_transition_join",
+      "actual_errors": {
+        "unique_exact_transition_join": 1
+      },
+      "missing_perception_frames": 1
+    },
+    {
+      "case": "duplicate_join_rejected",
+      "passed": true,
+      "expected_error": "unique_exact_transition_join",
+      "actual_errors": {
+        "one_logger_observation_per_executed_transition": 1,
+        "unique_exact_transition_join": 1
+      },
+      "missing_perception_frames": 0
+    },
+    {
+      "case": "wrong_png_hash_rejected",
+      "passed": true,
+      "expected_error": "exact_png_sha256",
+      "actual_errors": {
+        "exact_png_sha256": 1
+      },
+      "missing_perception_frames": 0
+    },
+    {
+      "case": "wrong_raw_hash_rejected",
+      "passed": true,
+      "expected_error": "exact_decoded_rgb_sha256",
+      "actual_errors": {
+        "exact_decoded_rgb_sha256": 1
+      },
+      "missing_perception_frames": 0
+    },
+    {
+      "case": "wrong_geometry_rejected",
+      "passed": true,
+      "expected_error": "exact_scene_crop_geometry",
+      "actual_errors": {
+        "exact_scene_crop_geometry": 1
+      },
+      "missing_perception_frames": 0
+    },
+    {
+      "case": "copy_error_rejected",
+      "passed": true,
+      "expected_error": "zero_recorder_data_or_copy_errors",
+      "actual_errors": {
+        "zero_recorder_data_or_copy_errors": 1
+      },
+      "missing_perception_frames": 0
+    },
+    {
+      "case": "unfinalized_pin_rejected",
+      "passed": true,
+      "expected_error": "explicit_final_pin_status",
+      "actual_errors": {
+        "explicit_final_pin_status": 1
+      },
+      "missing_perception_frames": 0
+    },
+    {
+      "case": "different_numeric_confidence_rejected",
+      "passed": true,
+      "expected_error": "exact_perception_state_distance_confidence",
+      "actual_errors": {
+        "exact_perception_state_distance_confidence": 1
+      },
+      "missing_perception_frames": 0
+    },
+    {
+      "case": "missing_numeric_confidence_rejected",
+      "passed": true,
+      "expected_error": "eligible_measured_gameplay",
+      "actual_errors": {
+        "eligible_measured_gameplay": 1,
+        "exact_perception_state_distance_confidence": 1
+      },
+      "missing_perception_frames": 0
+    }
+  ],
+  "auditor_sha256": "8260344b54485dbdef96d2aaee9ab742e4fcc2856fef5cd5ba666e37a9a6f97c",
+  "contract_script_sha256": "3870fe7150316fea0ce15b27295cd8a0fda513314b1fe52a0c19d9694da407fc",
+  "scope": "Synthetic metadata and solid-color PNGs check offline auditor behavior only. No device, native timing, policy learning, or hill evidence."
+}

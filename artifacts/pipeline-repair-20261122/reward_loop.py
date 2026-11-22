@@ -63,8 +63,13 @@ def atomic_write(path,contents):
         if os.path.exists(name): os.unlink(name)
 
 
-def review_id(window,fingerprint,count):
-    return sha(canonical([window,fingerprint,count]))[:24]
+def review_id(window,fingerprint,count,cohort=None):
+    # Keep historical IDs unchanged; new reviews additionally bind physics.
+    return sha(canonical([window,fingerprint,count] if cohort is None else [window,fingerprint,cohort,count]))[:24]
+
+
+def review_cohort(record):
+    return record.get('cohort_fingerprint') or 'legacy-config:'+str(record.get('configuration_fingerprint'))
 
 
 def user_stop(manifest):
@@ -83,8 +88,13 @@ def reconcile_candidate(state,manifest,summary,now):
     previous_fingerprint=state.get('current_configuration_fingerprint')
     candidate.setdefault('source_configuration_fingerprint',previous_fingerprint)
     candidate.setdefault('source_run',state.get('current_run'))
+    candidate.setdefault('source_operating_condition_id',state.get('current_operating_condition_id'))
+    candidate.setdefault('source_cohort_fingerprint',state.get('current_cohort_fingerprint'))
     candidate.setdefault('window_id',manifest['window_id'])
     active=summary['cohort_comparison']['configuration_fingerprint']
+    active_condition=summary['cohort_comparison'].get('operating_condition_id')
+    if candidate.get('source_operating_condition_id') not in (None,active_condition):
+        candidate.update(status='stale',disposition_reason='Operating condition changed after reward candidate binding')
     if candidate.get('window_id')!=manifest['window_id']:
         candidate.update(status='stale',disposition_reason='Candidate belongs to another fixed window')
     if candidate.get('status') not in {'rejected','stale'}:
@@ -134,6 +144,7 @@ def evaluate(manifest,summary,previous,now,*,verify_refs=verify_references):
         raise ValueError('Watcher snapshot is for another manifest run/window')
     cutoff=parse_time(manifest['monitor_stop_after_utc']);remaining=(cutoff-now).total_seconds()
     comparison=summary['cohort_comparison'];fingerprint=comparison['configuration_fingerprint'];count=comparison['terminal_count']
+    cohort=review_cohort(comparison);condition=comparison.get('operating_condition_id')
     reviews=state.setdefault('reviews',[]);dispositions=state.setdefault('review_dispositions',[])
     candidate=reconcile_candidate(state,manifest,summary,now)
     resolved={item.get('review_id') for item in dispositions}
@@ -146,7 +157,8 @@ def evaluate(manifest,summary,previous,now,*,verify_refs=verify_references):
                 pending={**copy.deepcopy(old),'review_id':rid,'window_id':window,'status':'pending',
                          'restored_from_retained_review':True}
                 break
-    if pending and candidate and pending.get('configuration_fingerprint')==candidate.get('source_configuration_fingerprint'):
+    if (pending and candidate and pending.get('configuration_fingerprint')==candidate.get('source_configuration_fingerprint')
+            and review_cohort(pending)==(candidate.get('source_cohort_fingerprint') or 'legacy-config:'+str(candidate.get('source_configuration_fingerprint')))):
         pending['status']='linked_candidate';pending['linked_candidate_revision_id']=candidate.get('revision_id')
         pending['linked_candidate_status']=candidate.get('status')
         if not pending.get('diagnosis_evidence'):
@@ -164,28 +176,31 @@ def evaluate(manifest,summary,previous,now,*,verify_refs=verify_references):
         if valid and disposition['kind']=='diagnosis_completed_candidate_linked':
             candidates=[c for c in [candidate,*state.get('candidate_history',[])] if isinstance(c,dict)]
             valid=any(c.get('revision_id')==disposition.get('candidate_revision_id')
-                      and c.get('source_configuration_fingerprint')==pending['configuration_fingerprint'] for c in candidates)
+                      and c.get('source_configuration_fingerprint')==pending['configuration_fingerprint']
+                      and (c.get('source_cohort_fingerprint') or 'legacy-config:'+str(c.get('source_configuration_fingerprint')))==review_cohort(pending) for c in candidates)
         if valid:
             dispositions.append({'review_id':pending['review_id'],'configuration_fingerprint':pending['configuration_fingerprint'],
-                                 'terminal_count':pending['terminal_count'],'disposition':copy.deepcopy(disposition),
+                                 'terminal_count':pending['terminal_count'],'cohort_fingerprint':pending.get('cohort_fingerprint'),
+                                 'operating_condition_id':pending.get('operating_condition_id'),'disposition':copy.deepcopy(disposition),
                                  'acknowledged_at_utc':now.isoformat()})
             pending=None
         else: pending['disposition_error']='Invalid/unbound disposition; review remains pending'
-    current_reviews=[r for r in reviews if r.get('configuration_fingerprint')==fingerprint]
+    current_reviews=[r for r in reviews if r.get('configuration_fingerprint')==fingerprint and review_cohort(r)==cohort]
     last_count=max((r['terminal_count'] for r in current_reviews),default=0)
     since=count-last_count
     review_due=bool(fingerprint) and count>=10 and since>=10
     if review_due:
-        rid=review_id(window,fingerprint,count)
+        rid=review_id(window,fingerprint,count,cohort)
         relative=Path('artifacts/pipeline-repair-20261122/learning-watch/reviews')/(rid+'.json')
         payload={'review_id':rid,'reviewed_at_utc':now.isoformat(),'window_id':window,
-                 'configuration_fingerprint':fingerprint,'terminal_count':count,'comparison':comparison,
+                 'configuration_fingerprint':fingerprint,'operating_condition_id':condition,
+                 'cohort_fingerprint':comparison.get('cohort_fingerprint'),'terminal_count':count,'comparison':comparison,
                  'adversarial_diagnostics':summary['adversarial_diagnostics'],
-                 'episodes':[e for e in summary['episodes'] if e['configuration_fingerprint']==fingerprint],
+                 'episodes':[e for e in summary['episodes'] if e['configuration_fingerprint']==fingerprint and review_cohort(e)==cohort],
                  'source_snapshots':summary.get('runs',[]),
                  'decision':'red_team_stagnation' if comparison['status'] in NEGATIVE else 'review_distance_gain_and_recurrent_failures'}
         content=json.dumps(payload,indent=2)+'\n'
-        record={k:payload[k] for k in ('review_id','reviewed_at_utc','configuration_fingerprint','terminal_count','decision')}
+        record={k:payload[k] for k in ('review_id','reviewed_at_utc','configuration_fingerprint','operating_condition_id','cohort_fingerprint','terminal_count','decision')}
         record.update(comparison_status=comparison['status'],file=str(relative),sha256=sha(content.encode()))
         reviews.append(record);snapshots.append((relative,content))
         if not pending: pending={**record,'window_id':window,'status':'pending'}
@@ -195,7 +210,7 @@ def evaluate(manifest,summary,previous,now,*,verify_refs=verify_references):
     state['pending_review']=pending
     status=manifest.get('state','unknown');active_pending=state.get('pending_candidate')
     candidate_inflight=isinstance(active_pending,dict) and bool(active_pending)
-    review_old=pending and pending.get('configuration_fingerprint')!=fingerprint
+    review_old=pending and (pending.get('configuration_fingerprint')!=fingerprint or review_cohort(pending)!=cohort)
     clean_stopped=(status=='stopped' and isinstance(active_pending,dict)
                    and active_pending.get('status') not in {'stale','rejected','admitted_startup_failed'})
     boundary_started=False
@@ -224,8 +239,10 @@ def evaluate(manifest,summary,previous,now,*,verify_refs=verify_references):
         action='acknowledge_previous_version_review' if review_old else ('red_team_stagnation' if pending.get('decision')=='red_team_stagnation' else 'review_distance_gain_and_recurrent_failures')
     elif fingerprint is None: action='await_active_configuration_evidence'
     else: action='continue_healthy_training_collect_more_evidence'
-    state.update(schema_version=2,window_id=window,fixed_cutoff_utc=cutoff.isoformat(),updated_at_utc=now.isoformat(),
-                 current_run=manifest['run_dir'],current_configuration_fingerprint=fingerprint,terminal_count=count,
+    state.update(schema_version=3,window_id=window,fixed_cutoff_utc=cutoff.isoformat(),updated_at_utc=now.isoformat(),
+                 current_run=manifest['run_dir'],current_configuration_fingerprint=fingerprint,
+                 current_operating_condition_id=condition,current_cohort_fingerprint=comparison.get('cohort_fingerprint'),
+                 terminal_count=count,configuration_terminal_count=comparison.get('configuration_terminal_count',count),
                  checkpointed_updates=len(summary['episodes']),next_review_after_terminal_count=max(10,count-since+10),
                  current_action=action,remaining_seconds=remaining,
                  latest_evidence={'cohort_comparison':comparison,'boundary_counts':summary['boundary_counts']},

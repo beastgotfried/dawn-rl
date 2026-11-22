@@ -1,0 +1,3054 @@
+{
+  "schema_version": 1,
+  "created_at_utc": "2026-11-22T12:55:35.142776+00:00",
+  "title": "First10 upgraded terminals versus first10 pre-upgrade terminals, with11-episode description and separate538m addendum",
+  "scope": "Disjoint chronological condition cohorts under the same reward configuration; vehicle dynamics and policy versions differ, so this is descriptive monitoring, not a causal upgrade or learning estimate.",
+  "evidence": [
+    {
+      "run": "026",
+      "prefix_sha256": "78dd6d224be1d2b769503b13f3655be874385681e79f405d88d415b2fcb195e2",
+      "prefix_bytes": 21695482,
+      "through_policy": 223,
+      "events_path": "artifacts/hcr-10hz-026/events.jsonl",
+      "configuration_sha256": "8ffe334c9503298d1e8fffaf76af925b281a2f8599ce6f798e938128e69d40d3",
+      "terminal_filter": "last transition terminated=true and truncated=false; batch must be followed by durable update_completed"
+    },
+    {
+      "run": "027",
+      "prefix_sha256": "7d2944e0d4a9fdb333cbb7834f5225d1944ef16131a611d943af54f9a73c0387",
+      "prefix_bytes": 9540436,
+      "through_policy": 234,
+      "events_path": "artifacts/hcr-10hz-027/events.jsonl",
+      "configuration_sha256": "8ffe334c9503298d1e8fffaf76af925b281a2f8599ce6f798e938128e69d40d3",
+      "terminal_filter": "last transition terminated=true and truncated=false; batch must be followed by durable update_completed"
+    }
+  ],
+  "comparison": {
+    "selection": "First10 terminal episodes per run; run026202m truncated update excluded before selection. No best-run selection.",
+    "pre_upgrade": {
+      "episodes": 10,
+      "chronological_metres": [
+        518.0,
+        394.0,
+        360.0,
+        348.0,
+        360.0,
+        361.0,
+        438.0,
+        305.0,
+        239.0,
+        438.0
+      ],
+      "mean_metres": 376.1,
+      "median_metres": 360.5,
+      "minimum_metres": 239.0,
+      "maximum_metres": 518.0,
+      "at_most170m_count": 0,
+      "reached_at_least410m_count": 3,
+      "reached_at_least500m_count": 1,
+      "reached_at_least517m_count": 1,
+      "reached_at_least520m_count": 0,
+      "reached_at_least530m_count": 0,
+      "submitted_rows": 5590,
+      "action_counts": {
+        "coast": 241,
+        "accelerate": 4201,
+        "brake_reverse": 1148
+      },
+      "action_fractions": {
+        "coast": 0.04311270125223614,
+        "accelerate": 0.7515205724508051,
+        "brake_reverse": 0.20536672629695885
+      },
+      "all_actions_recorded_accepted": true,
+      "unique_optimizer_rows": 4989,
+      "direct_optimizer_row_coverage": 0.8924865831842576,
+      "unoptimized_submitted_rows": 601,
+      "kl_stopped_updates": 8,
+      "mean_final_full_batch_approx_kl": 0.017277451981103704,
+      "mean_episode_sampling_entropy_nats": 0.3870145186152206,
+      "reward_components": {
+        "reward_progress": 376.1,
+        "reward_terminal": -50.0,
+        "reward_refuel": 36.0,
+        "reward_stall": -1.8433172702789307,
+        "reward_topple_risk": -4.866556763648987
+      },
+      "mean_return": 35.53901259660721,
+      "first_topple_cost_abs_angle_median": 95.2501188045043,
+      "first_topple_cost_abs_angle_over90_count": 7,
+      "first_confirmation_to_cost_seconds_median": 0.09995400905609131,
+      "episode_details": [
+        {
+          "behavior_policy": 211,
+          "result_policy": 212,
+          "maximum_trusted_metres": 518.0,
+          "rows": 1045,
+          "action_counts": {
+            "accelerate": 744,
+            "brake_reverse": 279,
+            "coast": 22
+          },
+          "first_risk_confirmation": {
+            "index": 996,
+            "distance_m": 518.0,
+            "body_angle_deg": 94.76289169403434
+          },
+          "first_topple_cost": {
+            "index": 997,
+            "distance_m": 518.0,
+            "body_angle_deg": 93.48031953620001
+          },
+          "confirmation_to_first_cost_seconds": 0.09973406791687012,
+          "first_cost_to_terminal_seconds": 4.700094938278198,
+          "last_readable_fuel_fraction": 0.022058823529411766,
+          "last_readable_angle_deg": 172.13673503002474,
+          "reward_components": {
+            "reward_progress": 51.800000000000004,
+            "reward_terminal": -5.0,
+            "reward_refuel": 5.0,
+            "reward_stall": -0.03499064445495606,
+            "reward_topple_risk": -0.3708347678184509
+          },
+          "unique_optimizer_rows": 704,
+          "optimizer_exposures": 704,
+          "optimizer_steps": 22,
+          "kl_stopped": true,
+          "early_stop_kl": 0.03502639755606651,
+          "final_full_batch_approx_kl": 0.014457428683504534,
+          "sampling_entropy_mean_nats": 0.4931182872062843
+        },
+        {
+          "behavior_policy": 212,
+          "result_policy": 213,
+          "maximum_trusted_metres": 394.0,
+          "rows": 840,
+          "action_counts": {
+            "accelerate": 518,
+            "brake_reverse": 285,
+            "coast": 37
+          },
+          "first_risk_confirmation": {
+            "index": 529,
+            "distance_m": 394.0,
+            "body_angle_deg": -79.49172886556615
+          },
+          "first_topple_cost": {
+            "index": 530,
+            "distance_m": 394.0,
+            "body_angle_deg": -79.47902952126103
+          },
+          "confirmation_to_first_cost_seconds": 0.10001587867736816,
+          "first_cost_to_terminal_seconds": 30.899912118911743,
+          "last_readable_fuel_fraction": 0.0,
+          "last_readable_angle_deg": -87.0665027635564,
+          "reward_components": {
+            "reward_progress": 39.400000000000006,
+            "reward_terminal": -5.0,
+            "reward_refuel": 4.0,
+            "reward_stall": -1.3600248456001283,
+            "reward_topple_risk": -0.5
+          },
+          "unique_optimizer_rows": 840,
+          "optimizer_exposures": 968,
+          "optimizer_steps": 31,
+          "kl_stopped": true,
+          "early_stop_kl": 0.034080587327480316,
+          "final_full_batch_approx_kl": 0.021989365915457408,
+          "sampling_entropy_mean_nats": 0.5553776388544411
+        },
+        {
+          "behavior_policy": 213,
+          "result_policy": 214,
+          "maximum_trusted_metres": 360.0,
+          "rows": 476,
+          "action_counts": {
+            "coast": 26,
+            "accelerate": 354,
+            "brake_reverse": 96
+          },
+          "first_risk_confirmation": {
+            "index": 402,
+            "distance_m": 360.0,
+            "body_angle_deg": -82.54187905775366
+          },
+          "first_topple_cost": {
+            "index": 403,
+            "distance_m": 360.0,
+            "body_angle_deg": -83.3337382814293
+          },
+          "confirmation_to_first_cost_seconds": 0.0997459888458252,
+          "first_cost_to_terminal_seconds": 7.216910123825073,
+          "last_readable_fuel_fraction": 0.8198582019626808,
+          "last_readable_angle_deg": -177.37521847598362,
+          "reward_components": {
+            "reward_progress": 36.0,
+            "reward_terminal": -5.0,
+            "reward_refuel": 4.0,
+            "reward_stall": -0.124168598651886,
+            "reward_topple_risk": -0.6540960073471069
+          },
+          "unique_optimizer_rows": 476,
+          "optimizer_exposures": 1048,
+          "optimizer_steps": 33,
+          "kl_stopped": true,
+          "early_stop_kl": 0.059666842222213745,
+          "final_full_batch_approx_kl": 0.017266965212942173,
+          "sampling_entropy_mean_nats": 0.44247705572355195
+        },
+        {
+          "behavior_policy": 214,
+          "result_policy": 215,
+          "maximum_trusted_metres": 348.0,
+          "rows": 421,
+          "action_counts": {
+            "accelerate": 334,
+            "coast": 18,
+            "brake_reverse": 69
+          },
+          "first_risk_confirmation": {
+            "index": 361,
+            "distance_m": 346.0,
+            "body_angle_deg": 104.62557999894379
+          },
+          "first_topple_cost": {
+            "index": 362,
+            "distance_m": 347.0,
+            "body_angle_deg": 112.84705068153987
+          },
+          "confirmation_to_first_cost_seconds": 0.11643290519714355,
+          "first_cost_to_terminal_seconds": 5.800081014633179,
+          "last_readable_fuel_fraction": 0.6397058823529411,
+          "last_readable_angle_deg": -151.36038278245547,
+          "reward_components": {
+            "reward_progress": 34.800000000000004,
+            "reward_terminal": -5.0,
+            "reward_refuel": 3.0,
+            "reward_stall": -0.11999634504318238,
+            "reward_topple_risk": -0.870890736579895
+          },
+          "unique_optimizer_rows": 421,
+          "optimizer_exposures": 1615,
+          "optimizer_steps": 53,
+          "kl_stopped": true,
+          "early_stop_kl": 0.03501010686159134,
+          "final_full_batch_approx_kl": 0.016177386965717667,
+          "sampling_entropy_mean_nats": 0.33892337977443765
+        },
+        {
+          "behavior_policy": 215,
+          "result_policy": 216,
+          "maximum_trusted_metres": 360.0,
+          "rows": 638,
+          "action_counts": {
+            "accelerate": 444,
+            "coast": 34,
+            "brake_reverse": 160
+          },
+          "first_risk_confirmation": {
+            "index": 581,
+            "distance_m": 360.0,
+            "body_angle_deg": 88.92073352629603
+          },
+          "first_topple_cost": {
+            "index": 582,
+            "distance_m": 360.0,
+            "body_angle_deg": 91.4283700070381
+          },
+          "confirmation_to_first_cost_seconds": 0.09999799728393555,
+          "first_cost_to_terminal_seconds": 5.516599893569946,
+          "last_readable_fuel_fraction": 0.3786753535829468,
+          "last_readable_angle_deg": 160.42971774833947,
+          "reward_components": {
+            "reward_progress": 36.0,
+            "reward_terminal": -5.0,
+            "reward_refuel": 4.0,
+            "reward_stall": -0.13915094137191772,
+            "reward_topple_risk": -0.5
+          },
+          "unique_optimizer_rows": 480,
+          "optimizer_exposures": 480,
+          "optimizer_steps": 15,
+          "kl_stopped": true,
+          "early_stop_kl": 0.03103863075375557,
+          "final_full_batch_approx_kl": 0.03730616337827007,
+          "sampling_entropy_mean_nats": 0.46517986767899044
+        },
+        {
+          "behavior_policy": 217,
+          "result_policy": 218,
+          "maximum_trusted_metres": 361.0,
+          "rows": 504,
+          "action_counts": {
+            "accelerate": 408,
+            "coast": 29,
+            "brake_reverse": 67
+          },
+          "first_risk_confirmation": {
+            "index": 380,
+            "distance_m": 359.0,
+            "body_angle_deg": 94.91894591530526
+          },
+          "first_topple_cost": {
+            "index": 381,
+            "distance_m": 359.0,
+            "body_angle_deg": 97.01991807280857
+          },
+          "confirmation_to_first_cost_seconds": 0.10000109672546387,
+          "first_cost_to_terminal_seconds": 12.216881036758423,
+          "last_readable_fuel_fraction": 0.6948516828009274,
+          "last_readable_angle_deg": -159.85528682010298,
+          "reward_components": {
+            "reward_progress": 36.1,
+            "reward_terminal": -5.0,
+            "reward_refuel": 3.0,
+            "reward_stall": -0.025003039836883546,
+            "reward_topple_risk": -0.6748872399330139
+          },
+          "unique_optimizer_rows": 504,
+          "optimizer_exposures": 664,
+          "optimizer_steps": 21,
+          "kl_stopped": true,
+          "early_stop_kl": 0.03698234632611275,
+          "final_full_batch_approx_kl": 0.02111527572075526,
+          "sampling_entropy_mean_nats": 0.40294542478116613
+        },
+        {
+          "behavior_policy": 218,
+          "result_policy": 219,
+          "maximum_trusted_metres": 438.0,
+          "rows": 518,
+          "action_counts": {
+            "accelerate": 452,
+            "coast": 24,
+            "brake_reverse": 42
+          },
+          "first_risk_confirmation": {
+            "index": 473,
+            "distance_m": 437.0,
+            "body_angle_deg": 117.87789579417323
+          },
+          "first_topple_cost": {
+            "index": 474,
+            "distance_m": 437.0,
+            "body_angle_deg": 133.7241148604366
+          },
+          "confirmation_to_first_cost_seconds": 0.08335399627685547,
+          "first_cost_to_terminal_seconds": 4.316762924194336,
+          "last_readable_fuel_fraction": 0.6397058823529411,
+          "last_readable_angle_deg": -161.35990990370433,
+          "reward_components": {
+            "reward_progress": 43.800000000000004,
+            "reward_terminal": -5.0,
+            "reward_refuel": 4.0,
+            "reward_stall": -0.03998285531997681,
+            "reward_topple_risk": -0.595868706703186
+          },
+          "unique_optimizer_rows": 416,
+          "optimizer_exposures": 416,
+          "optimizer_steps": 13,
+          "kl_stopped": true,
+          "early_stop_kl": 0.03218627721071243,
+          "final_full_batch_approx_kl": 0.011185687596273239,
+          "sampling_entropy_mean_nats": 0.2832377521127002
+        },
+        {
+          "behavior_policy": 219,
+          "result_policy": 220,
+          "maximum_trusted_metres": 305.0,
+          "rows": 333,
+          "action_counts": {
+            "accelerate": 279,
+            "coast": 16,
+            "brake_reverse": 38
+          },
+          "first_risk_confirmation": {
+            "index": 289,
+            "distance_m": 288.0,
+            "body_angle_deg": -103.4093081333341
+          },
+          "first_topple_cost": {
+            "index": 290,
+            "distance_m": 289.0,
+            "body_angle_deg": -120.97441939401455
+          },
+          "confirmation_to_first_cost_seconds": 0.09984302520751953,
+          "first_cost_to_terminal_seconds": 4.200050115585327,
+          "last_readable_fuel_fraction": 0.8529411764705882,
+          "last_readable_angle_deg": 89.06426447095342,
+          "reward_components": {
+            "reward_progress": 30.5,
+            "reward_terminal": -5.0,
+            "reward_refuel": 3.0,
+            "reward_stall": 0.0,
+            "reward_topple_risk": -0.09992825984954834
+          },
+          "unique_optimizer_rows": 333,
+          "optimizer_exposures": 1332,
+          "optimizer_steps": 44,
+          "kl_stopped": false,
+          "early_stop_kl": null,
+          "final_full_batch_approx_kl": 0.008146132255817676,
+          "sampling_entropy_mean_nats": 0.2952150256280695
+        },
+        {
+          "behavior_policy": 220,
+          "result_policy": 221,
+          "maximum_trusted_metres": 239.0,
+          "rows": 257,
+          "action_counts": {
+            "accelerate": 204,
+            "brake_reverse": 40,
+            "coast": 13
+          },
+          "first_risk_confirmation": {
+            "index": 212,
+            "distance_m": 220.0,
+            "body_angle_deg": -85.45209584119239
+          },
+          "first_topple_cost": {
+            "index": 213,
+            "distance_m": 221.0,
+            "body_angle_deg": -102.07117407932948
+          },
+          "confirmation_to_first_cost_seconds": 0.11676502227783203,
+          "first_cost_to_terminal_seconds": 4.30007004737854,
+          "last_readable_fuel_fraction": 0.7977946787406728,
+          "last_readable_angle_deg": null,
+          "reward_components": {
+            "reward_progress": 23.900000000000002,
+            "reward_terminal": -5.0,
+            "reward_refuel": 2.0,
+            "reward_stall": 0.0,
+            "reward_topple_risk": -0.12500977516174316
+          },
+          "unique_optimizer_rows": 257,
+          "optimizer_exposures": 1028,
+          "optimizer_steps": 36,
+          "kl_stopped": false,
+          "early_stop_kl": null,
+          "final_full_batch_approx_kl": 0.008459276030499648,
+          "sampling_entropy_mean_nats": 0.29492221048993245
+        },
+        {
+          "behavior_policy": 221,
+          "result_policy": 222,
+          "maximum_trusted_metres": 438.0,
+          "rows": 558,
+          "action_counts": {
+            "accelerate": 464,
+            "coast": 22,
+            "brake_reverse": 72
+          },
+          "first_risk_confirmation": {
+            "index": 270,
+            "distance_m": 271.0,
+            "body_angle_deg": 91.66096440986911
+          },
+          "first_topple_cost": {
+            "index": 271,
+            "distance_m": 272.0,
+            "body_angle_deg": 89.68901828825955
+          },
+          "confirmation_to_first_cost_seconds": 0.09991002082824707,
+          "first_cost_to_terminal_seconds": 28.599952936172485,
+          "last_readable_fuel_fraction": 0.6617647058823529,
+          "last_readable_angle_deg": 10.08508535569023,
+          "reward_components": {
+            "reward_progress": 43.800000000000004,
+            "reward_terminal": -5.0,
+            "reward_refuel": 4.0,
+            "reward_stall": 0.0,
+            "reward_topple_risk": -0.4750412702560425
+          },
+          "unique_optimizer_rows": 558,
+          "optimizer_exposures": 974,
+          "optimizer_steps": 31,
+          "kl_stopped": true,
+          "early_stop_kl": 0.04710196703672409,
+          "final_full_batch_approx_kl": 0.016670838051799378,
+          "sampling_entropy_mean_nats": 0.29874854390263245
+        }
+      ]
+    },
+    "post_upgrade": {
+      "episodes": 10,
+      "chronological_metres": [
+        159.0,
+        310.0,
+        30.0,
+        167.0,
+        309.0,
+        518.0,
+        156.0,
+        158.0,
+        435.0,
+        156.0
+      ],
+      "mean_metres": 239.8,
+      "median_metres": 163.0,
+      "minimum_metres": 30.0,
+      "maximum_metres": 518.0,
+      "at_most170m_count": 6,
+      "reached_at_least410m_count": 2,
+      "reached_at_least500m_count": 1,
+      "reached_at_least517m_count": 1,
+      "reached_at_least520m_count": 0,
+      "reached_at_least530m_count": 0,
+      "submitted_rows": 2705,
+      "action_counts": {
+        "coast": 344,
+        "accelerate": 1983,
+        "brake_reverse": 378
+      },
+      "action_fractions": {
+        "coast": 0.12717190388170055,
+        "accelerate": 0.733086876155268,
+        "brake_reverse": 0.13974121996303143
+      },
+      "all_actions_recorded_accepted": true,
+      "unique_optimizer_rows": 2705,
+      "direct_optimizer_row_coverage": 1.0,
+      "unoptimized_submitted_rows": 0,
+      "kl_stopped_updates": 7,
+      "mean_final_full_batch_approx_kl": 0.012805200002140768,
+      "mean_episode_sampling_entropy_nats": 0.5391382781763366,
+      "reward_components": {
+        "reward_progress": 239.8,
+        "reward_terminal": -50.0,
+        "reward_refuel": 18.0,
+        "reward_stall": -0.2250123381614685,
+        "reward_topple_risk": -4.054286539554596
+      },
+      "mean_return": 20.352070112228393,
+      "first_topple_cost_abs_angle_median": 98.29595207310923,
+      "first_topple_cost_abs_angle_over90_count": 8,
+      "first_confirmation_to_cost_seconds_median": 0.10011947154998779,
+      "episode_details": [
+        {
+          "behavior_policy": 223,
+          "result_policy": 224,
+          "maximum_trusted_metres": 159.0,
+          "rows": 176,
+          "action_counts": {
+            "brake_reverse": 32,
+            "coast": 16,
+            "accelerate": 128
+          },
+          "first_risk_confirmation": {
+            "index": 126,
+            "distance_m": 141.0,
+            "body_angle_deg": -116.460603987237
+          },
+          "first_topple_cost": {
+            "index": 127,
+            "distance_m": 142.0,
+            "body_angle_deg": -136.2286765453638
+          },
+          "confirmation_to_first_cost_seconds": 0.10021400451660156,
+          "first_cost_to_terminal_seconds": 4.816320896148682,
+          "last_readable_fuel_fraction": 0.7794117647058824,
+          "last_readable_angle_deg": -173.41035992997882,
+          "reward_components": {
+            "reward_progress": 15.9,
+            "reward_terminal": -5.0,
+            "reward_refuel": 1.0,
+            "reward_stall": 0.0,
+            "reward_topple_risk": -0.1749047040939331
+          },
+          "unique_optimizer_rows": 176,
+          "optimizer_exposures": 352,
+          "optimizer_steps": 12,
+          "kl_stopped": true,
+          "early_stop_kl": 0.03200185298919678,
+          "final_full_batch_approx_kl": 0.01148503307591785,
+          "sampling_entropy_mean_nats": 0.3943747045440515
+        },
+        {
+          "behavior_policy": 224,
+          "result_policy": 225,
+          "maximum_trusted_metres": 310.0,
+          "rows": 313,
+          "action_counts": {
+            "accelerate": 235,
+            "brake_reverse": 55,
+            "coast": 23
+          },
+          "first_risk_confirmation": {
+            "index": 265,
+            "distance_m": 294.0,
+            "body_angle_deg": -90.3574677094316
+          },
+          "first_topple_cost": {
+            "index": 266,
+            "distance_m": 295.0,
+            "body_angle_deg": -99.85159112241503
+          },
+          "confirmation_to_first_cost_seconds": 0.11666512489318848,
+          "first_cost_to_terminal_seconds": 4.5998499393463135,
+          "last_readable_fuel_fraction": 0.8345604098472058,
+          "last_readable_angle_deg": -7.8894488766347255,
+          "reward_components": {
+            "reward_progress": 31.0,
+            "reward_terminal": -5.0,
+            "reward_refuel": 3.0,
+            "reward_stall": 0.0,
+            "reward_topple_risk": -0.17929452657699585
+          },
+          "unique_optimizer_rows": 313,
+          "optimizer_exposures": 345,
+          "optimizer_steps": 11,
+          "kl_stopped": true,
+          "early_stop_kl": 0.031169161200523376,
+          "final_full_batch_approx_kl": 0.013716353395114692,
+          "sampling_entropy_mean_nats": 0.42325552071209627
+        },
+        {
+          "behavior_policy": 225,
+          "result_policy": 226,
+          "maximum_trusted_metres": 30.0,
+          "rows": 124,
+          "action_counts": {
+            "accelerate": 61,
+            "coast": 21,
+            "brake_reverse": 42
+          },
+          "first_risk_confirmation": {
+            "index": 23,
+            "distance_m": 10.0,
+            "body_angle_deg": 90.49036337960165
+          },
+          "first_topple_cost": {
+            "index": 24,
+            "distance_m": 11.0,
+            "body_angle_deg": 88.9479591065253
+          },
+          "confirmation_to_first_cost_seconds": 0.08362317085266113,
+          "first_cost_to_terminal_seconds": 9.916441917419434,
+          "last_readable_fuel_fraction": 0.7205882352941176,
+          "last_readable_angle_deg": -153.01719420079465,
+          "reward_components": {
+            "reward_progress": 3.0,
+            "reward_terminal": -5.0,
+            "reward_refuel": 0.0,
+            "reward_stall": -0.180012845993042,
+            "reward_topple_risk": -1.0
+          },
+          "unique_optimizer_rows": 124,
+          "optimizer_exposures": 496,
+          "optimizer_steps": 16,
+          "kl_stopped": false,
+          "early_stop_kl": null,
+          "final_full_batch_approx_kl": 0.013636161242761919,
+          "sampling_entropy_mean_nats": 0.8795350746762368
+        },
+        {
+          "behavior_policy": 226,
+          "result_policy": 227,
+          "maximum_trusted_metres": 167.0,
+          "rows": 167,
+          "action_counts": {
+            "coast": 11,
+            "accelerate": 127,
+            "brake_reverse": 29
+          },
+          "first_risk_confirmation": {
+            "index": 118,
+            "distance_m": 139.0,
+            "body_angle_deg": -120.85251942675039
+          },
+          "first_topple_cost": {
+            "index": 119,
+            "distance_m": 140.0,
+            "body_angle_deg": -136.0170220817808
+          },
+          "confirmation_to_first_cost_seconds": 0.09999799728393555,
+          "first_cost_to_terminal_seconds": 4.700134038925171,
+          "last_readable_fuel_fraction": 0.7830886386232679,
+          "last_readable_angle_deg": 7.49949264679048,
+          "reward_components": {
+            "reward_progress": 16.7,
+            "reward_terminal": -5.0,
+            "reward_refuel": 1.0,
+            "reward_stall": 0.0,
+            "reward_topple_risk": -0.15000450611114502
+          },
+          "unique_optimizer_rows": 167,
+          "optimizer_exposures": 533,
+          "optimizer_steps": 19,
+          "kl_stopped": true,
+          "early_stop_kl": 0.05284891650080681,
+          "final_full_batch_approx_kl": 0.024765700637223477,
+          "sampling_entropy_mean_nats": 0.4638935783487594
+        },
+        {
+          "behavior_policy": 227,
+          "result_policy": 228,
+          "maximum_trusted_metres": 309.0,
+          "rows": 314,
+          "action_counts": {
+            "accelerate": 234,
+            "coast": 53,
+            "brake_reverse": 27
+          },
+          "first_risk_confirmation": {
+            "index": 264,
+            "distance_m": 295.0,
+            "body_angle_deg": -81.84392040729142
+          },
+          "first_topple_cost": {
+            "index": 265,
+            "distance_m": 296.0,
+            "body_angle_deg": -83.2236105618431
+          },
+          "confirmation_to_first_cost_seconds": 0.10015702247619629,
+          "first_cost_to_terminal_seconds": 4.816850900650024,
+          "last_readable_fuel_fraction": 0.8272048003864578,
+          "last_readable_angle_deg": -176.45704460653812,
+          "reward_components": {
+            "reward_progress": 30.900000000000002,
+            "reward_terminal": -5.0,
+            "reward_refuel": 3.0,
+            "reward_stall": 0.0,
+            "reward_topple_risk": -0.5749965310096741
+          },
+          "unique_optimizer_rows": 314,
+          "optimizer_exposures": 1070,
+          "optimizer_steps": 34,
+          "kl_stopped": true,
+          "early_stop_kl": 0.03609072417020798,
+          "final_full_batch_approx_kl": 0.018657453880188572,
+          "sampling_entropy_mean_nats": 0.5034610059195358
+        },
+        {
+          "behavior_policy": 228,
+          "result_policy": 229,
+          "maximum_trusted_metres": 518.0,
+          "rows": 571,
+          "action_counts": {
+            "accelerate": 443,
+            "coast": 59,
+            "brake_reverse": 69
+          },
+          "first_risk_confirmation": {
+            "index": 215,
+            "distance_m": 241.0,
+            "body_angle_deg": 102.9471804451809
+          },
+          "first_topple_cost": {
+            "index": 216,
+            "distance_m": 242.0,
+            "body_angle_deg": 116.62367470276143
+          },
+          "confirmation_to_first_cost_seconds": 0.10001301765441895,
+          "first_cost_to_terminal_seconds": 35.39990305900574,
+          "last_readable_fuel_fraction": 0.7058823529411765,
+          "last_readable_angle_deg": -126.8390803327236,
+          "reward_components": {
+            "reward_progress": 51.800000000000004,
+            "reward_terminal": -5.0,
+            "reward_refuel": 4.0,
+            "reward_stall": 0.0,
+            "reward_topple_risk": -0.3750830292701721
+          },
+          "unique_optimizer_rows": 571,
+          "optimizer_exposures": 1270,
+          "optimizer_steps": 40,
+          "kl_stopped": true,
+          "early_stop_kl": 0.0685463473200798,
+          "final_full_batch_approx_kl": 0.00947147252889523,
+          "sampling_entropy_mean_nats": 0.49896544180060176
+        },
+        {
+          "behavior_policy": 229,
+          "result_policy": 230,
+          "maximum_trusted_metres": 156.0,
+          "rows": 172,
+          "action_counts": {
+            "accelerate": 133,
+            "brake_reverse": 23,
+            "coast": 16
+          },
+          "first_risk_confirmation": {
+            "index": 122,
+            "distance_m": 140.0,
+            "body_angle_deg": -106.77793764087117
+          },
+          "first_topple_cost": {
+            "index": 123,
+            "distance_m": 141.0,
+            "body_angle_deg": -124.15554513235482
+          },
+          "confirmation_to_first_cost_seconds": 0.10008692741394043,
+          "first_cost_to_terminal_seconds": 4.800084114074707,
+          "last_readable_fuel_fraction": 0.7830886405151696,
+          "last_readable_angle_deg": 97.03905649766985,
+          "reward_components": {
+            "reward_progress": 15.600000000000001,
+            "reward_terminal": -5.0,
+            "reward_refuel": 1.0,
+            "reward_stall": 0.0,
+            "reward_topple_risk": -0.1250770092010498
+          },
+          "unique_optimizer_rows": 172,
+          "optimizer_exposures": 688,
+          "optimizer_steps": 24,
+          "kl_stopped": false,
+          "early_stop_kl": null,
+          "final_full_batch_approx_kl": 0.0073285040467284445,
+          "sampling_entropy_mean_nats": 0.5109275451882981
+        },
+        {
+          "behavior_policy": 230,
+          "result_policy": 231,
+          "maximum_trusted_metres": 158.0,
+          "rows": 175,
+          "action_counts": {
+            "coast": 24,
+            "accelerate": 124,
+            "brake_reverse": 27
+          },
+          "first_risk_confirmation": {
+            "index": 125,
+            "distance_m": 142.0,
+            "body_angle_deg": -83.78659932771525
+          },
+          "first_topple_cost": {
+            "index": 126,
+            "distance_m": 143.0,
+            "body_angle_deg": -96.74031302380344
+          },
+          "confirmation_to_first_cost_seconds": 0.11643481254577637,
+          "first_cost_to_terminal_seconds": 4.800354957580566,
+          "last_readable_fuel_fraction": 0.7757310628612172,
+          "last_readable_angle_deg": 179.9191272754942,
+          "reward_components": {
+            "reward_progress": 15.8,
+            "reward_terminal": -5.0,
+            "reward_refuel": 1.0,
+            "reward_stall": 0.0,
+            "reward_topple_risk": -0.44992274045944214
+          },
+          "unique_optimizer_rows": 175,
+          "optimizer_exposures": 510,
+          "optimizer_steps": 17,
+          "kl_stopped": true,
+          "early_stop_kl": 0.03638777881860733,
+          "final_full_batch_approx_kl": 0.01324193171092442,
+          "sampling_entropy_mean_nats": 0.5298273826071195
+        },
+        {
+          "behavior_policy": 231,
+          "result_policy": 232,
+          "maximum_trusted_metres": 435.0,
+          "rows": 520,
+          "action_counts": {
+            "accelerate": 375,
+            "coast": 87,
+            "brake_reverse": 58
+          },
+          "first_risk_confirmation": {
+            "index": 22,
+            "distance_m": 10.0,
+            "body_angle_deg": 91.13604751823175
+          },
+          "first_topple_cost": {
+            "index": 23,
+            "distance_m": 11.0,
+            "body_angle_deg": 90.87145925180779
+          },
+          "confirmation_to_first_cost_seconds": 0.10002398490905762,
+          "first_cost_to_terminal_seconds": 49.599730014801025,
+          "last_readable_fuel_fraction": 0.6727930990146882,
+          "last_readable_angle_deg": -169.70307590878915,
+          "reward_components": {
+            "reward_progress": 43.5,
+            "reward_terminal": -5.0,
+            "reward_refuel": 3.0,
+            "reward_stall": -0.04499949216842652,
+            "reward_topple_risk": -0.8250352740287781
+          },
+          "unique_optimizer_rows": 520,
+          "optimizer_exposures": 552,
+          "optimizer_steps": 18,
+          "kl_stopped": true,
+          "early_stop_kl": 0.04444602131843567,
+          "final_full_batch_approx_kl": 0.010811980527180892,
+          "sampling_entropy_mean_nats": 0.6117102441736139
+        },
+        {
+          "behavior_policy": 232,
+          "result_policy": 233,
+          "maximum_trusted_metres": 156.0,
+          "rows": 173,
+          "action_counts": {
+            "coast": 34,
+            "accelerate": 123,
+            "brake_reverse": 16
+          },
+          "first_risk_confirmation": {
+            "index": 125,
+            "distance_m": 140.0,
+            "body_angle_deg": -90.38897898339786
+          },
+          "first_topple_cost": {
+            "index": 126,
+            "distance_m": 141.0,
+            "body_angle_deg": -96.35607408110732
+          },
+          "confirmation_to_first_cost_seconds": 0.10015201568603516,
+          "first_cost_to_terminal_seconds": 4.600027084350586,
+          "last_readable_fuel_fraction": 0.7904368788925313,
+          "last_readable_angle_deg": 98.55528755705267,
+          "reward_components": {
+            "reward_progress": 15.600000000000001,
+            "reward_terminal": -5.0,
+            "reward_refuel": 1.0,
+            "reward_stall": 0.0,
+            "reward_topple_risk": -0.19996821880340576
+          },
+          "unique_optimizer_rows": 173,
+          "optimizer_exposures": 692,
+          "optimizer_steps": 24,
+          "kl_stopped": false,
+          "early_stop_kl": null,
+          "final_full_batch_approx_kl": 0.004937408976472182,
+          "sampling_entropy_mean_nats": 0.5754322837930539
+        }
+      ]
+    },
+    "mean_change_metres": -136.3,
+    "mean_change_fraction": -0.3624036160595586,
+    "median_change_metres": -197.5,
+    "status": "descriptive_decline_after_upgrade_with_physics_and_policy_confounding"
+  },
+  "all11_descriptive": {
+    "pre_upgrade": {
+      "episodes": 11,
+      "chronological_metres": [
+        518.0,
+        394.0,
+        360.0,
+        348.0,
+        360.0,
+        361.0,
+        438.0,
+        305.0,
+        239.0,
+        438.0,
+        517.0
+      ],
+      "mean_metres": 388.90909090909093,
+      "median_metres": 361.0,
+      "minimum_metres": 239.0,
+      "maximum_metres": 518.0,
+      "at_most170m_count": 0,
+      "reached_at_least410m_count": 4,
+      "reached_at_least500m_count": 2,
+      "reached_at_least517m_count": 2,
+      "reached_at_least520m_count": 0,
+      "reached_at_least530m_count": 0,
+      "submitted_rows": 6319,
+      "action_counts": {
+        "coast": 268,
+        "accelerate": 4785,
+        "brake_reverse": 1266
+      },
+      "action_fractions": {
+        "coast": 0.042411774014875774,
+        "accelerate": 0.7572400696312708,
+        "brake_reverse": 0.20034815635385345
+      },
+      "all_actions_recorded_accepted": true,
+      "unique_optimizer_rows": 5597,
+      "direct_optimizer_row_coverage": 0.8857414147808198,
+      "unoptimized_submitted_rows": 722,
+      "kl_stopped_updates": 9,
+      "mean_final_full_batch_approx_kl": 0.017893938002191,
+      "mean_episode_sampling_entropy_nats": 0.3798973125780787,
+      "reward_components": {
+        "reward_progress": 427.8,
+        "reward_terminal": -55.0,
+        "reward_refuel": 41.0,
+        "reward_stall": -1.8741470217704774,
+        "reward_topple_risk": -5.1705819964408875
+      },
+      "mean_return": 36.977751907435334,
+      "first_topple_cost_abs_angle_median": 97.01991807280857,
+      "first_topple_cost_abs_angle_over90_count": 8,
+      "first_confirmation_to_cost_seconds_median": 0.09991002082824707,
+      "episode_details": [
+        {
+          "behavior_policy": 211,
+          "result_policy": 212,
+          "maximum_trusted_metres": 518.0,
+          "rows": 1045,
+          "action_counts": {
+            "accelerate": 744,
+            "brake_reverse": 279,
+            "coast": 22
+          },
+          "first_risk_confirmation": {
+            "index": 996,
+            "distance_m": 518.0,
+            "body_angle_deg": 94.76289169403434
+          },
+          "first_topple_cost": {
+            "index": 997,
+            "distance_m": 518.0,
+            "body_angle_deg": 93.48031953620001
+          },
+          "confirmation_to_first_cost_seconds": 0.09973406791687012,
+          "first_cost_to_terminal_seconds": 4.700094938278198,
+          "last_readable_fuel_fraction": 0.022058823529411766,
+          "last_readable_angle_deg": 172.13673503002474,
+          "reward_components": {
+            "reward_progress": 51.800000000000004,
+            "reward_terminal": -5.0,
+            "reward_refuel": 5.0,
+            "reward_stall": -0.03499064445495606,
+            "reward_topple_risk": -0.3708347678184509
+          },
+          "unique_optimizer_rows": 704,
+          "optimizer_exposures": 704,
+          "optimizer_steps": 22,
+          "kl_stopped": true,
+          "early_stop_kl": 0.03502639755606651,
+          "final_full_batch_approx_kl": 0.014457428683504534,
+          "sampling_entropy_mean_nats": 0.4931182872062843
+        },
+        {
+          "behavior_policy": 212,
+          "result_policy": 213,
+          "maximum_trusted_metres": 394.0,
+          "rows": 840,
+          "action_counts": {
+            "accelerate": 518,
+            "brake_reverse": 285,
+            "coast": 37
+          },
+          "first_risk_confirmation": {
+            "index": 529,
+            "distance_m": 394.0,
+            "body_angle_deg": -79.49172886556615
+          },
+          "first_topple_cost": {
+            "index": 530,
+            "distance_m": 394.0,
+            "body_angle_deg": -79.47902952126103
+          },
+          "confirmation_to_first_cost_seconds": 0.10001587867736816,
+          "first_cost_to_terminal_seconds": 30.899912118911743,
+          "last_readable_fuel_fraction": 0.0,
+          "last_readable_angle_deg": -87.0665027635564,
+          "reward_components": {
+            "reward_progress": 39.400000000000006,
+            "reward_terminal": -5.0,
+            "reward_refuel": 4.0,
+            "reward_stall": -1.3600248456001283,
+            "reward_topple_risk": -0.5
+          },
+          "unique_optimizer_rows": 840,
+          "optimizer_exposures": 968,
+          "optimizer_steps": 31,
+          "kl_stopped": true,
+          "early_stop_kl": 0.034080587327480316,
+          "final_full_batch_approx_kl": 0.021989365915457408,
+          "sampling_entropy_mean_nats": 0.5553776388544411
+        },
+        {
+          "behavior_policy": 213,
+          "result_policy": 214,
+          "maximum_trusted_metres": 360.0,
+          "rows": 476,
+          "action_counts": {
+            "coast": 26,
+            "accelerate": 354,
+            "brake_reverse": 96
+          },
+          "first_risk_confirmation": {
+            "index": 402,
+            "distance_m": 360.0,
+            "body_angle_deg": -82.54187905775366
+          },
+          "first_topple_cost": {
+            "index": 403,
+            "distance_m": 360.0,
+            "body_angle_deg": -83.3337382814293
+          },
+          "confirmation_to_first_cost_seconds": 0.0997459888458252,
+          "first_cost_to_terminal_seconds": 7.216910123825073,
+          "last_readable_fuel_fraction": 0.8198582019626808,
+          "last_readable_angle_deg": -177.37521847598362,
+          "reward_components": {
+            "reward_progress": 36.0,
+            "reward_terminal": -5.0,
+            "reward_refuel": 4.0,
+            "reward_stall": -0.124168598651886,
+            "reward_topple_risk": -0.6540960073471069
+          },
+          "unique_optimizer_rows": 476,
+          "optimizer_exposures": 1048,
+          "optimizer_steps": 33,
+          "kl_stopped": true,
+          "early_stop_kl": 0.059666842222213745,
+          "final_full_batch_approx_kl": 0.017266965212942173,
+          "sampling_entropy_mean_nats": 0.44247705572355195
+        },
+        {
+          "behavior_policy": 214,
+          "result_policy": 215,
+          "maximum_trusted_metres": 348.0,
+          "rows": 421,
+          "action_counts": {
+            "accelerate": 334,
+            "coast": 18,
+            "brake_reverse": 69
+          },
+          "first_risk_confirmation": {
+            "index": 361,
+            "distance_m": 346.0,
+            "body_angle_deg": 104.62557999894379
+          },
+          "first_topple_cost": {
+            "index": 362,
+            "distance_m": 347.0,
+            "body_angle_deg": 112.84705068153987
+          },
+          "confirmation_to_first_cost_seconds": 0.11643290519714355,
+          "first_cost_to_terminal_seconds": 5.800081014633179,
+          "last_readable_fuel_fraction": 0.6397058823529411,
+          "last_readable_angle_deg": -151.36038278245547,
+          "reward_components": {
+            "reward_progress": 34.800000000000004,
+            "reward_terminal": -5.0,
+            "reward_refuel": 3.0,
+            "reward_stall": -0.11999634504318238,
+            "reward_topple_risk": -0.870890736579895
+          },
+          "unique_optimizer_rows": 421,
+          "optimizer_exposures": 1615,
+          "optimizer_steps": 53,
+          "kl_stopped": true,
+          "early_stop_kl": 0.03501010686159134,
+          "final_full_batch_approx_kl": 0.016177386965717667,
+          "sampling_entropy_mean_nats": 0.33892337977443765
+        },
+        {
+          "behavior_policy": 215,
+          "result_policy": 216,
+          "maximum_trusted_metres": 360.0,
+          "rows": 638,
+          "action_counts": {
+            "accelerate": 444,
+            "coast": 34,
+            "brake_reverse": 160
+          },
+          "first_risk_confirmation": {
+            "index": 581,
+            "distance_m": 360.0,
+            "body_angle_deg": 88.92073352629603
+          },
+          "first_topple_cost": {
+            "index": 582,
+            "distance_m": 360.0,
+            "body_angle_deg": 91.4283700070381
+          },
+          "confirmation_to_first_cost_seconds": 0.09999799728393555,
+          "first_cost_to_terminal_seconds": 5.516599893569946,
+          "last_readable_fuel_fraction": 0.3786753535829468,
+          "last_readable_angle_deg": 160.42971774833947,
+          "reward_components": {
+            "reward_progress": 36.0,
+            "reward_terminal": -5.0,
+            "reward_refuel": 4.0,
+            "reward_stall": -0.13915094137191772,
+            "reward_topple_risk": -0.5
+          },
+          "unique_optimizer_rows": 480,
+          "optimizer_exposures": 480,
+          "optimizer_steps": 15,
+          "kl_stopped": true,
+          "early_stop_kl": 0.03103863075375557,
+          "final_full_batch_approx_kl": 0.03730616337827007,
+          "sampling_entropy_mean_nats": 0.46517986767899044
+        },
+        {
+          "behavior_policy": 217,
+          "result_policy": 218,
+          "maximum_trusted_metres": 361.0,
+          "rows": 504,
+          "action_counts": {
+            "accelerate": 408,
+            "coast": 29,
+            "brake_reverse": 67
+          },
+          "first_risk_confirmation": {
+            "index": 380,
+            "distance_m": 359.0,
+            "body_angle_deg": 94.91894591530526
+          },
+          "first_topple_cost": {
+            "index": 381,
+            "distance_m": 359.0,
+            "body_angle_deg": 97.01991807280857
+          },
+          "confirmation_to_first_cost_seconds": 0.10000109672546387,
+          "first_cost_to_terminal_seconds": 12.216881036758423,
+          "last_readable_fuel_fraction": 0.6948516828009274,
+          "last_readable_angle_deg": -159.85528682010298,
+          "reward_components": {
+            "reward_progress": 36.1,
+            "reward_terminal": -5.0,
+            "reward_refuel": 3.0,
+            "reward_stall": -0.025003039836883546,
+            "reward_topple_risk": -0.6748872399330139
+          },
+          "unique_optimizer_rows": 504,
+          "optimizer_exposures": 664,
+          "optimizer_steps": 21,
+          "kl_stopped": true,
+          "early_stop_kl": 0.03698234632611275,
+          "final_full_batch_approx_kl": 0.02111527572075526,
+          "sampling_entropy_mean_nats": 0.40294542478116613
+        },
+        {
+          "behavior_policy": 218,
+          "result_policy": 219,
+          "maximum_trusted_metres": 438.0,
+          "rows": 518,
+          "action_counts": {
+            "accelerate": 452,
+            "coast": 24,
+            "brake_reverse": 42
+          },
+          "first_risk_confirmation": {
+            "index": 473,
+            "distance_m": 437.0,
+            "body_angle_deg": 117.87789579417323
+          },
+          "first_topple_cost": {
+            "index": 474,
+            "distance_m": 437.0,
+            "body_angle_deg": 133.7241148604366
+          },
+          "confirmation_to_first_cost_seconds": 0.08335399627685547,
+          "first_cost_to_terminal_seconds": 4.316762924194336,
+          "last_readable_fuel_fraction": 0.6397058823529411,
+          "last_readable_angle_deg": -161.35990990370433,
+          "reward_components": {
+            "reward_progress": 43.800000000000004,
+            "reward_terminal": -5.0,
+            "reward_refuel": 4.0,
+            "reward_stall": -0.03998285531997681,
+            "reward_topple_risk": -0.595868706703186
+          },
+          "unique_optimizer_rows": 416,
+          "optimizer_exposures": 416,
+          "optimizer_steps": 13,
+          "kl_stopped": true,
+          "early_stop_kl": 0.03218627721071243,
+          "final_full_batch_approx_kl": 0.011185687596273239,
+          "sampling_entropy_mean_nats": 0.2832377521127002
+        },
+        {
+          "behavior_policy": 219,
+          "result_policy": 220,
+          "maximum_trusted_metres": 305.0,
+          "rows": 333,
+          "action_counts": {
+            "accelerate": 279,
+            "coast": 16,
+            "brake_reverse": 38
+          },
+          "first_risk_confirmation": {
+            "index": 289,
+            "distance_m": 288.0,
+            "body_angle_deg": -103.4093081333341
+          },
+          "first_topple_cost": {
+            "index": 290,
+            "distance_m": 289.0,
+            "body_angle_deg": -120.97441939401455
+          },
+          "confirmation_to_first_cost_seconds": 0.09984302520751953,
+          "first_cost_to_terminal_seconds": 4.200050115585327,
+          "last_readable_fuel_fraction": 0.8529411764705882,
+          "last_readable_angle_deg": 89.06426447095342,
+          "reward_components": {
+            "reward_progress": 30.5,
+            "reward_terminal": -5.0,
+            "reward_refuel": 3.0,
+            "reward_stall": 0.0,
+            "reward_topple_risk": -0.09992825984954834
+          },
+          "unique_optimizer_rows": 333,
+          "optimizer_exposures": 1332,
+          "optimizer_steps": 44,
+          "kl_stopped": false,
+          "early_stop_kl": null,
+          "final_full_batch_approx_kl": 0.008146132255817676,
+          "sampling_entropy_mean_nats": 0.2952150256280695
+        },
+        {
+          "behavior_policy": 220,
+          "result_policy": 221,
+          "maximum_trusted_metres": 239.0,
+          "rows": 257,
+          "action_counts": {
+            "accelerate": 204,
+            "brake_reverse": 40,
+            "coast": 13
+          },
+          "first_risk_confirmation": {
+            "index": 212,
+            "distance_m": 220.0,
+            "body_angle_deg": -85.45209584119239
+          },
+          "first_topple_cost": {
+            "index": 213,
+            "distance_m": 221.0,
+            "body_angle_deg": -102.07117407932948
+          },
+          "confirmation_to_first_cost_seconds": 0.11676502227783203,
+          "first_cost_to_terminal_seconds": 4.30007004737854,
+          "last_readable_fuel_fraction": 0.7977946787406728,
+          "last_readable_angle_deg": null,
+          "reward_components": {
+            "reward_progress": 23.900000000000002,
+            "reward_terminal": -5.0,
+            "reward_refuel": 2.0,
+            "reward_stall": 0.0,
+            "reward_topple_risk": -0.12500977516174316
+          },
+          "unique_optimizer_rows": 257,
+          "optimizer_exposures": 1028,
+          "optimizer_steps": 36,
+          "kl_stopped": false,
+          "early_stop_kl": null,
+          "final_full_batch_approx_kl": 0.008459276030499648,
+          "sampling_entropy_mean_nats": 0.29492221048993245
+        },
+        {
+          "behavior_policy": 221,
+          "result_policy": 222,
+          "maximum_trusted_metres": 438.0,
+          "rows": 558,
+          "action_counts": {
+            "accelerate": 464,
+            "coast": 22,
+            "brake_reverse": 72
+          },
+          "first_risk_confirmation": {
+            "index": 270,
+            "distance_m": 271.0,
+            "body_angle_deg": 91.66096440986911
+          },
+          "first_topple_cost": {
+            "index": 271,
+            "distance_m": 272.0,
+            "body_angle_deg": 89.68901828825955
+          },
+          "confirmation_to_first_cost_seconds": 0.09991002082824707,
+          "first_cost_to_terminal_seconds": 28.599952936172485,
+          "last_readable_fuel_fraction": 0.6617647058823529,
+          "last_readable_angle_deg": 10.08508535569023,
+          "reward_components": {
+            "reward_progress": 43.800000000000004,
+            "reward_terminal": -5.0,
+            "reward_refuel": 4.0,
+            "reward_stall": 0.0,
+            "reward_topple_risk": -0.4750412702560425
+          },
+          "unique_optimizer_rows": 558,
+          "optimizer_exposures": 974,
+          "optimizer_steps": 31,
+          "kl_stopped": true,
+          "early_stop_kl": 0.04710196703672409,
+          "final_full_batch_approx_kl": 0.016670838051799378,
+          "sampling_entropy_mean_nats": 0.29874854390263245
+        },
+        {
+          "behavior_policy": 222,
+          "result_policy": 223,
+          "maximum_trusted_metres": 517.0,
+          "rows": 729,
+          "action_counts": {
+            "accelerate": 584,
+            "brake_reverse": 118,
+            "coast": 27
+          },
+          "first_risk_confirmation": {
+            "index": 676,
+            "distance_m": 517.0,
+            "body_angle_deg": 107.22133892877153
+          },
+          "first_topple_cost": {
+            "index": 677,
+            "distance_m": 517.0,
+            "body_angle_deg": 116.44839509767478
+          },
+          "confirmation_to_first_cost_seconds": 0.09988212585449219,
+          "first_cost_to_terminal_seconds": 5.116232872009277,
+          "last_readable_fuel_fraction": 0.45588235294117646,
+          "last_readable_angle_deg": 176.5583760184076,
+          "reward_components": {
+            "reward_progress": 51.7,
+            "reward_terminal": -5.0,
+            "reward_refuel": 5.0,
+            "reward_stall": -0.030829751491546632,
+            "reward_topple_risk": -0.30402523279190063
+          },
+          "unique_optimizer_rows": 608,
+          "optimizer_exposures": 608,
+          "optimizer_steps": 19,
+          "kl_stopped": true,
+          "early_stop_kl": 0.030665503814816475,
+          "final_full_batch_approx_kl": 0.024058798213063934,
+          "sampling_entropy_mean_nats": 0.3087252522066596
+        }
+      ]
+    },
+    "post_upgrade": {
+      "episodes": 11,
+      "chronological_metres": [
+        159.0,
+        310.0,
+        30.0,
+        167.0,
+        309.0,
+        518.0,
+        156.0,
+        158.0,
+        435.0,
+        156.0,
+        134.0
+      ],
+      "mean_metres": 230.1818181818182,
+      "median_metres": 159.0,
+      "minimum_metres": 30.0,
+      "maximum_metres": 518.0,
+      "at_most170m_count": 7,
+      "reached_at_least410m_count": 2,
+      "reached_at_least500m_count": 1,
+      "reached_at_least517m_count": 1,
+      "reached_at_least520m_count": 0,
+      "reached_at_least530m_count": 0,
+      "submitted_rows": 2865,
+      "action_counts": {
+        "coast": 372,
+        "accelerate": 2097,
+        "brake_reverse": 396
+      },
+      "action_fractions": {
+        "coast": 0.12984293193717278,
+        "accelerate": 0.7319371727748691,
+        "brake_reverse": 0.1382198952879581
+      },
+      "all_actions_recorded_accepted": true,
+      "unique_optimizer_rows": 2865,
+      "direct_optimizer_row_coverage": 1.0,
+      "unoptimized_submitted_rows": 0,
+      "kl_stopped_updates": 7,
+      "mean_final_full_batch_approx_kl": 0.012981809817071184,
+      "mean_episode_sampling_entropy_nats": 0.5386504218700081,
+      "reward_components": {
+        "reward_progress": 253.20000000000002,
+        "reward_terminal": -55.0,
+        "reward_refuel": 19.0,
+        "reward_stall": -0.2250123381614685,
+        "reward_topple_risk": -4.154264569282532
+      },
+      "mean_return": 19.347338462959637,
+      "first_topple_cost_abs_angle_median": 99.85159112241503,
+      "first_topple_cost_abs_angle_over90_count": 9,
+      "first_confirmation_to_cost_seconds_median": 0.10008692741394043,
+      "episode_details": [
+        {
+          "behavior_policy": 223,
+          "result_policy": 224,
+          "maximum_trusted_metres": 159.0,
+          "rows": 176,
+          "action_counts": {
+            "brake_reverse": 32,
+            "coast": 16,
+            "accelerate": 128
+          },
+          "first_risk_confirmation": {
+            "index": 126,
+            "distance_m": 141.0,
+            "body_angle_deg": -116.460603987237
+          },
+          "first_topple_cost": {
+            "index": 127,
+            "distance_m": 142.0,
+            "body_angle_deg": -136.2286765453638
+          },
+          "confirmation_to_first_cost_seconds": 0.10021400451660156,
+          "first_cost_to_terminal_seconds": 4.816320896148682,
+          "last_readable_fuel_fraction": 0.7794117647058824,
+          "last_readable_angle_deg": -173.41035992997882,
+          "reward_components": {
+            "reward_progress": 15.9,
+            "reward_terminal": -5.0,
+            "reward_refuel": 1.0,
+            "reward_stall": 0.0,
+            "reward_topple_risk": -0.1749047040939331
+          },
+          "unique_optimizer_rows": 176,
+          "optimizer_exposures": 352,
+          "optimizer_steps": 12,
+          "kl_stopped": true,
+          "early_stop_kl": 0.03200185298919678,
+          "final_full_batch_approx_kl": 0.01148503307591785,
+          "sampling_entropy_mean_nats": 0.3943747045440515
+        },
+        {
+          "behavior_policy": 224,
+          "result_policy": 225,
+          "maximum_trusted_metres": 310.0,
+          "rows": 313,
+          "action_counts": {
+            "accelerate": 235,
+            "brake_reverse": 55,
+            "coast": 23
+          },
+          "first_risk_confirmation": {
+            "index": 265,
+            "distance_m": 294.0,
+            "body_angle_deg": -90.3574677094316
+          },
+          "first_topple_cost": {
+            "index": 266,
+            "distance_m": 295.0,
+            "body_angle_deg": -99.85159112241503
+          },
+          "confirmation_to_first_cost_seconds": 0.11666512489318848,
+          "first_cost_to_terminal_seconds": 4.5998499393463135,
+          "last_readable_fuel_fraction": 0.8345604098472058,
+          "last_readable_angle_deg": -7.8894488766347255,
+          "reward_components": {
+            "reward_progress": 31.0,
+            "reward_terminal": -5.0,
+            "reward_refuel": 3.0,
+            "reward_stall": 0.0,
+            "reward_topple_risk": -0.17929452657699585
+          },
+          "unique_optimizer_rows": 313,
+          "optimizer_exposures": 345,
+          "optimizer_steps": 11,
+          "kl_stopped": true,
+          "early_stop_kl": 0.031169161200523376,
+          "final_full_batch_approx_kl": 0.013716353395114692,
+          "sampling_entropy_mean_nats": 0.42325552071209627
+        },
+        {
+          "behavior_policy": 225,
+          "result_policy": 226,
+          "maximum_trusted_metres": 30.0,
+          "rows": 124,
+          "action_counts": {
+            "accelerate": 61,
+            "coast": 21,
+            "brake_reverse": 42
+          },
+          "first_risk_confirmation": {
+            "index": 23,
+            "distance_m": 10.0,
+            "body_angle_deg": 90.49036337960165
+          },
+          "first_topple_cost": {
+            "index": 24,
+            "distance_m": 11.0,
+            "body_angle_deg": 88.9479591065253
+          },
+          "confirmation_to_first_cost_seconds": 0.08362317085266113,
+          "first_cost_to_terminal_seconds": 9.916441917419434,
+          "last_readable_fuel_fraction": 0.7205882352941176,
+          "last_readable_angle_deg": -153.01719420079465,
+          "reward_components": {
+            "reward_progress": 3.0,
+            "reward_terminal": -5.0,
+            "reward_refuel": 0.0,
+            "reward_stall": -0.180012845993042,
+            "reward_topple_risk": -1.0
+          },
+          "unique_optimizer_rows": 124,
+          "optimizer_exposures": 496,
+          "optimizer_steps": 16,
+          "kl_stopped": false,
+          "early_stop_kl": null,
+          "final_full_batch_approx_kl": 0.013636161242761919,
+          "sampling_entropy_mean_nats": 0.8795350746762368
+        },
+        {
+          "behavior_policy": 226,
+          "result_policy": 227,
+          "maximum_trusted_metres": 167.0,
+          "rows": 167,
+          "action_counts": {
+            "coast": 11,
+            "accelerate": 127,
+            "brake_reverse": 29
+          },
+          "first_risk_confirmation": {
+            "index": 118,
+            "distance_m": 139.0,
+            "body_angle_deg": -120.85251942675039
+          },
+          "first_topple_cost": {
+            "index": 119,
+            "distance_m": 140.0,
+            "body_angle_deg": -136.0170220817808
+          },
+          "confirmation_to_first_cost_seconds": 0.09999799728393555,
+          "first_cost_to_terminal_seconds": 4.700134038925171,
+          "last_readable_fuel_fraction": 0.7830886386232679,
+          "last_readable_angle_deg": 7.49949264679048,
+          "reward_components": {
+            "reward_progress": 16.7,
+            "reward_terminal": -5.0,
+            "reward_refuel": 1.0,
+            "reward_stall": 0.0,
+            "reward_topple_risk": -0.15000450611114502
+          },
+          "unique_optimizer_rows": 167,
+          "optimizer_exposures": 533,
+          "optimizer_steps": 19,
+          "kl_stopped": true,
+          "early_stop_kl": 0.05284891650080681,
+          "final_full_batch_approx_kl": 0.024765700637223477,
+          "sampling_entropy_mean_nats": 0.4638935783487594
+        },
+        {
+          "behavior_policy": 227,
+          "result_policy": 228,
+          "maximum_trusted_metres": 309.0,
+          "rows": 314,
+          "action_counts": {
+            "accelerate": 234,
+            "coast": 53,
+            "brake_reverse": 27
+          },
+          "first_risk_confirmation": {
+            "index": 264,
+            "distance_m": 295.0,
+            "body_angle_deg": -81.84392040729142
+          },
+          "first_topple_cost": {
+            "index": 265,
+            "distance_m": 296.0,
+            "body_angle_deg": -83.2236105618431
+          },
+          "confirmation_to_first_cost_seconds": 0.10015702247619629,
+          "first_cost_to_terminal_seconds": 4.816850900650024,
+          "last_readable_fuel_fraction": 0.8272048003864578,
+          "last_readable_angle_deg": -176.45704460653812,
+          "reward_components": {
+            "reward_progress": 30.900000000000002,
+            "reward_terminal": -5.0,
+            "reward_refuel": 3.0,
+            "reward_stall": 0.0,
+            "reward_topple_risk": -0.5749965310096741
+          },
+          "unique_optimizer_rows": 314,
+          "optimizer_exposures": 1070,
+          "optimizer_steps": 34,
+          "kl_stopped": true,
+          "early_stop_kl": 0.03609072417020798,
+          "final_full_batch_approx_kl": 0.018657453880188572,
+          "sampling_entropy_mean_nats": 0.5034610059195358
+        },
+        {
+          "behavior_policy": 228,
+          "result_policy": 229,
+          "maximum_trusted_metres": 518.0,
+          "rows": 571,
+          "action_counts": {
+            "accelerate": 443,
+            "coast": 59,
+            "brake_reverse": 69
+          },
+          "first_risk_confirmation": {
+            "index": 215,
+            "distance_m": 241.0,
+            "body_angle_deg": 102.9471804451809
+          },
+          "first_topple_cost": {
+            "index": 216,
+            "distance_m": 242.0,
+            "body_angle_deg": 116.62367470276143
+          },
+          "confirmation_to_first_cost_seconds": 0.10001301765441895,
+          "first_cost_to_terminal_seconds": 35.39990305900574,
+          "last_readable_fuel_fraction": 0.7058823529411765,
+          "last_readable_angle_deg": -126.8390803327236,
+          "reward_components": {
+            "reward_progress": 51.800000000000004,
+            "reward_terminal": -5.0,
+            "reward_refuel": 4.0,
+            "reward_stall": 0.0,
+            "reward_topple_risk": -0.3750830292701721
+          },
+          "unique_optimizer_rows": 571,
+          "optimizer_exposures": 1270,
+          "optimizer_steps": 40,
+          "kl_stopped": true,
+          "early_stop_kl": 0.0685463473200798,
+          "final_full_batch_approx_kl": 0.00947147252889523,
+          "sampling_entropy_mean_nats": 0.49896544180060176
+        },
+        {
+          "behavior_policy": 229,
+          "result_policy": 230,
+          "maximum_trusted_metres": 156.0,
+          "rows": 172,
+          "action_counts": {
+            "accelerate": 133,
+            "brake_reverse": 23,
+            "coast": 16
+          },
+          "first_risk_confirmation": {
+            "index": 122,
+            "distance_m": 140.0,
+            "body_angle_deg": -106.77793764087117
+          },
+          "first_topple_cost": {
+            "index": 123,
+            "distance_m": 141.0,
+            "body_angle_deg": -124.15554513235482
+          },
+          "confirmation_to_first_cost_seconds": 0.10008692741394043,
+          "first_cost_to_terminal_seconds": 4.800084114074707,
+          "last_readable_fuel_fraction": 0.7830886405151696,
+          "last_readable_angle_deg": 97.03905649766985,
+          "reward_components": {
+            "reward_progress": 15.600000000000001,
+            "reward_terminal": -5.0,
+            "reward_refuel": 1.0,
+            "reward_stall": 0.0,
+            "reward_topple_risk": -0.1250770092010498
+          },
+          "unique_optimizer_rows": 172,
+          "optimizer_exposures": 688,
+          "optimizer_steps": 24,
+          "kl_stopped": false,
+          "early_stop_kl": null,
+          "final_full_batch_approx_kl": 0.0073285040467284445,
+          "sampling_entropy_mean_nats": 0.5109275451882981
+        },
+        {
+          "behavior_policy": 230,
+          "result_policy": 231,
+          "maximum_trusted_metres": 158.0,
+          "rows": 175,
+          "action_counts": {
+            "coast": 24,
+            "accelerate": 124,
+            "brake_reverse": 27
+          },
+          "first_risk_confirmation": {
+            "index": 125,
+            "distance_m": 142.0,
+            "body_angle_deg": -83.78659932771525
+          },
+          "first_topple_cost": {
+            "index": 126,
+            "distance_m": 143.0,
+            "body_angle_deg": -96.74031302380344
+          },
+          "confirmation_to_first_cost_seconds": 0.11643481254577637,
+          "first_cost_to_terminal_seconds": 4.800354957580566,
+          "last_readable_fuel_fraction": 0.7757310628612172,
+          "last_readable_angle_deg": 179.9191272754942,
+          "reward_components": {
+            "reward_progress": 15.8,
+            "reward_terminal": -5.0,
+            "reward_refuel": 1.0,
+            "reward_stall": 0.0,
+            "reward_topple_risk": -0.44992274045944214
+          },
+          "unique_optimizer_rows": 175,
+          "optimizer_exposures": 510,
+          "optimizer_steps": 17,
+          "kl_stopped": true,
+          "early_stop_kl": 0.03638777881860733,
+          "final_full_batch_approx_kl": 0.01324193171092442,
+          "sampling_entropy_mean_nats": 0.5298273826071195
+        },
+        {
+          "behavior_policy": 231,
+          "result_policy": 232,
+          "maximum_trusted_metres": 435.0,
+          "rows": 520,
+          "action_counts": {
+            "accelerate": 375,
+            "coast": 87,
+            "brake_reverse": 58
+          },
+          "first_risk_confirmation": {
+            "index": 22,
+            "distance_m": 10.0,
+            "body_angle_deg": 91.13604751823175
+          },
+          "first_topple_cost": {
+            "index": 23,
+            "distance_m": 11.0,
+            "body_angle_deg": 90.87145925180779
+          },
+          "confirmation_to_first_cost_seconds": 0.10002398490905762,
+          "first_cost_to_terminal_seconds": 49.599730014801025,
+          "last_readable_fuel_fraction": 0.6727930990146882,
+          "last_readable_angle_deg": -169.70307590878915,
+          "reward_components": {
+            "reward_progress": 43.5,
+            "reward_terminal": -5.0,
+            "reward_refuel": 3.0,
+            "reward_stall": -0.04499949216842652,
+            "reward_topple_risk": -0.8250352740287781
+          },
+          "unique_optimizer_rows": 520,
+          "optimizer_exposures": 552,
+          "optimizer_steps": 18,
+          "kl_stopped": true,
+          "early_stop_kl": 0.04444602131843567,
+          "final_full_batch_approx_kl": 0.010811980527180892,
+          "sampling_entropy_mean_nats": 0.6117102441736139
+        },
+        {
+          "behavior_policy": 232,
+          "result_policy": 233,
+          "maximum_trusted_metres": 156.0,
+          "rows": 173,
+          "action_counts": {
+            "coast": 34,
+            "accelerate": 123,
+            "brake_reverse": 16
+          },
+          "first_risk_confirmation": {
+            "index": 125,
+            "distance_m": 140.0,
+            "body_angle_deg": -90.38897898339786
+          },
+          "first_topple_cost": {
+            "index": 126,
+            "distance_m": 141.0,
+            "body_angle_deg": -96.35607408110732
+          },
+          "confirmation_to_first_cost_seconds": 0.10015201568603516,
+          "first_cost_to_terminal_seconds": 4.600027084350586,
+          "last_readable_fuel_fraction": 0.7904368788925313,
+          "last_readable_angle_deg": 98.55528755705267,
+          "reward_components": {
+            "reward_progress": 15.600000000000001,
+            "reward_terminal": -5.0,
+            "reward_refuel": 1.0,
+            "reward_stall": 0.0,
+            "reward_topple_risk": -0.19996821880340576
+          },
+          "unique_optimizer_rows": 173,
+          "optimizer_exposures": 692,
+          "optimizer_steps": 24,
+          "kl_stopped": false,
+          "early_stop_kl": null,
+          "final_full_batch_approx_kl": 0.004937408976472182,
+          "sampling_entropy_mean_nats": 0.5754322837930539
+        },
+        {
+          "behavior_policy": 233,
+          "result_policy": 234,
+          "maximum_trusted_metres": 134.0,
+          "rows": 160,
+          "action_counts": {
+            "brake_reverse": 18,
+            "coast": 28,
+            "accelerate": 114
+          },
+          "first_risk_confirmation": {
+            "index": 116,
+            "distance_m": 126.0,
+            "body_angle_deg": -98.37513013615995
+          },
+          "first_topple_cost": {
+            "index": 117,
+            "distance_m": 127.0,
+            "body_angle_deg": -121.93198549342416
+          },
+          "confirmation_to_first_cost_seconds": 0.1000211238861084,
+          "first_cost_to_terminal_seconds": 4.199939966201782,
+          "last_readable_fuel_fraction": 0.8235294117647058,
+          "last_readable_angle_deg": -5.371450422963947,
+          "reward_components": {
+            "reward_progress": 13.4,
+            "reward_terminal": -5.0,
+            "reward_refuel": 1.0,
+            "reward_stall": 0.0,
+            "reward_topple_risk": -0.09997802972793579
+          },
+          "unique_optimizer_rows": 160,
+          "optimizer_exposures": 640,
+          "optimizer_steps": 20,
+          "kl_stopped": false,
+          "early_stop_kl": null,
+          "final_full_batch_approx_kl": 0.01474790796637535,
+          "sampling_entropy_mean_nats": 0.5337718588067218
+        }
+      ]
+    }
+  },
+  "excluded_run026_censored_rollout": {
+    "behavior_policy": 216,
+    "result_policy": 217,
+    "maximum_trusted_metres": 202,
+    "rows": 224,
+    "reason": "Recorded truncated; not a terminal driving failure."
+  },
+  "separate_native_validation": {
+    "distances_metres": [
+      129,
+      161
+    ],
+    "transitions": 338,
+    "learning_updates": 0,
+    "scope": "Parent-reported pre-training post-upgrade native validation; excluded from all training cohort statistics. The129m result is not a learned terminal episode."
+  },
+  "common_corridor_diagnostics": [
+    {
+      "run": "026",
+      "distance_band_m": [
+        0,
+        30
+      ],
+      "row_count": 456,
+      "action_fractions": {
+        "coast": 0.046052631578947366,
+        "accelerate": 0.9232456140350878,
+        "brake_reverse": 0.03070175438596491
+      },
+      "pose_count": 443,
+      "median_angle_deg": 1.5433442985007089,
+      "minimum_angle_deg": -22.02574175232628,
+      "maximum_angle_deg": 35.46298506887515,
+      "negative45_degree_rows": 0,
+      "negative45_degree_accelerate_fraction": null,
+      "complete_first_passage_episode_count": 10,
+      "mean_hud_first_passage_mps": 6.617130190014931,
+      "median_hud_first_passage_mps": 6.6004722537164024
+    },
+    {
+      "run": "026",
+      "distance_band_m": [
+        100,
+        125
+      ],
+      "row_count": 236,
+      "action_fractions": {
+        "coast": 0.05084745762711865,
+        "accelerate": 0.8177966101694916,
+        "brake_reverse": 0.13135593220338984
+      },
+      "pose_count": 230,
+      "median_angle_deg": 5.677516691730457,
+      "minimum_angle_deg": -19.652067981051513,
+      "maximum_angle_deg": 27.025742675983512,
+      "negative45_degree_rows": 0,
+      "negative45_degree_accelerate_fraction": null,
+      "complete_first_passage_episode_count": 10,
+      "mean_hud_first_passage_mps": 10.521446282863137,
+      "median_hud_first_passage_mps": 10.45367328291604
+    },
+    {
+      "run": "026",
+      "distance_band_m": [
+        125,
+        145
+      ],
+      "row_count": 198,
+      "action_fractions": {
+        "coast": 0.010101010101010102,
+        "accelerate": 0.797979797979798,
+        "brake_reverse": 0.1919191919191919
+      },
+      "pose_count": 198,
+      "median_angle_deg": 2.4702282911256894,
+      "minimum_angle_deg": -50.77760170676879,
+      "maximum_angle_deg": 35.698077192721506,
+      "negative45_degree_rows": 4,
+      "negative45_degree_accelerate_fraction": 1.0,
+      "complete_first_passage_episode_count": 10,
+      "mean_hud_first_passage_mps": 10.103361984790402,
+      "median_hud_first_passage_mps": 10.2584873112767
+    },
+    {
+      "run": "026",
+      "distance_band_m": [
+        145,
+        167
+      ],
+      "row_count": 190,
+      "action_fractions": {
+        "coast": 0.005263157894736842,
+        "accelerate": 0.9947368421052631
+      },
+      "pose_count": 181,
+      "median_angle_deg": 0.2181018906032076,
+      "minimum_angle_deg": -38.926735094461485,
+      "maximum_angle_deg": 38.22095609457388,
+      "negative45_degree_rows": 0,
+      "negative45_degree_accelerate_fraction": null,
+      "complete_first_passage_episode_count": 10,
+      "mean_hud_first_passage_mps": 11.659364360439593,
+      "median_hud_first_passage_mps": 11.579697373959682
+    },
+    {
+      "run": "027",
+      "distance_band_m": [
+        0,
+        30
+      ],
+      "row_count": 426,
+      "action_fractions": {
+        "coast": 0.13849765258215962,
+        "accelerate": 0.8169014084507042,
+        "brake_reverse": 0.04460093896713615
+      },
+      "pose_count": 411,
+      "median_angle_deg": 4.516025279175789,
+      "minimum_angle_deg": -14.185368798057244,
+      "maximum_angle_deg": 103.87328666331126,
+      "negative45_degree_rows": 0,
+      "negative45_degree_accelerate_fraction": null,
+      "complete_first_passage_episode_count": 10,
+      "mean_hud_first_passage_mps": 7.208388870178306,
+      "median_hud_first_passage_mps": 7.181386825952795
+    },
+    {
+      "run": "027",
+      "distance_band_m": [
+        100,
+        125
+      ],
+      "row_count": 174,
+      "action_fractions": {
+        "coast": 0.10344827586206896,
+        "accelerate": 0.735632183908046,
+        "brake_reverse": 0.16091954022988506
+      },
+      "pose_count": 161,
+      "median_angle_deg": 14.753126929621146,
+      "minimum_angle_deg": -16.16820057475691,
+      "maximum_angle_deg": 68.13040662589943,
+      "negative45_degree_rows": 0,
+      "negative45_degree_accelerate_fraction": null,
+      "complete_first_passage_episode_count": 9,
+      "mean_hud_first_passage_mps": 12.750521850099707,
+      "median_hud_first_passage_mps": 12.627903642189164
+    },
+    {
+      "run": "027",
+      "distance_band_m": [
+        125,
+        145
+      ],
+      "row_count": 190,
+      "action_fractions": {
+        "coast": 0.1,
+        "accelerate": 0.6684210526315789,
+        "brake_reverse": 0.23157894736842105
+      },
+      "pose_count": 178,
+      "median_angle_deg": 0.13406930548445523,
+      "minimum_angle_deg": -173.3877247063383,
+      "maximum_angle_deg": 172.25695649528535,
+      "negative45_degree_rows": 44,
+      "negative45_degree_accelerate_fraction": 0.4090909090909091,
+      "complete_first_passage_episode_count": 9,
+      "mean_hud_first_passage_mps": 9.608137670496497,
+      "median_hud_first_passage_mps": 9.999204937256199
+    },
+    {
+      "run": "027",
+      "distance_band_m": [
+        145,
+        167
+      ],
+      "row_count": 288,
+      "action_fractions": {
+        "coast": 0.2048611111111111,
+        "accelerate": 0.5520833333333334,
+        "brake_reverse": 0.24305555555555555
+      },
+      "pose_count": 273,
+      "median_angle_deg": 75.87113241724506,
+      "minimum_angle_deg": -179.79243868804997,
+      "maximum_angle_deg": 179.93076611749333,
+      "negative45_degree_rows": 53,
+      "negative45_degree_accelerate_fraction": 0.37735849056603776,
+      "complete_first_passage_episode_count": 5,
+      "mean_hud_first_passage_mps": 10.481982273004938,
+      "median_hud_first_passage_mps": 11.575955902452781
+    }
+  ],
+  "early_failure_episode_diagnostics": [
+    {
+      "behavior_policy": 223,
+      "result_policy": 224,
+      "maximum_trusted_metres": 159.0,
+      "rows": 176,
+      "action_counts": {
+        "brake_reverse": 32,
+        "coast": 16,
+        "accelerate": 128
+      },
+      "first_risk_confirmation": {
+        "index": 126,
+        "distance_m": 141.0,
+        "body_angle_deg": -116.460603987237
+      },
+      "first_topple_cost": {
+        "index": 127,
+        "distance_m": 142.0,
+        "body_angle_deg": -136.2286765453638
+      },
+      "confirmation_to_first_cost_seconds": 0.10021400451660156,
+      "first_cost_to_terminal_seconds": 4.816320896148682,
+      "last_readable_fuel_fraction": 0.7794117647058824,
+      "last_readable_angle_deg": -173.41035992997882,
+      "reward_components": {
+        "reward_progress": 15.9,
+        "reward_terminal": -5.0,
+        "reward_refuel": 1.0,
+        "reward_stall": 0.0,
+        "reward_topple_risk": -0.1749047040939331
+      },
+      "unique_optimizer_rows": 176,
+      "optimizer_exposures": 352,
+      "optimizer_steps": 12,
+      "kl_stopped": true,
+      "early_stop_kl": 0.03200185298919678,
+      "final_full_batch_approx_kl": 0.01148503307591785,
+      "sampling_entropy_mean_nats": 0.3943747045440515,
+      "corridor_nose_down_trace": [
+        {
+          "index": 121,
+          "metres": 136.0,
+          "angle_deg": -26.13858211918215,
+          "action": "brake_reverse",
+          "source_time": 145611.0195030651,
+          "risk_confirmed": false,
+          "topple_reward": 0.0
+        },
+        {
+          "index": 122,
+          "metres": 137.0,
+          "angle_deg": -40.670881285697504,
+          "action": "brake_reverse",
+          "source_time": 145611.10291094397,
+          "risk_confirmed": false,
+          "topple_reward": 0.0
+        },
+        {
+          "index": 123,
+          "metres": 139.0,
+          "angle_deg": -62.05350130177251,
+          "action": "brake_reverse",
+          "source_time": 145611.21957201575,
+          "risk_confirmed": false,
+          "topple_reward": 0.0
+        },
+        {
+          "index": 124,
+          "metres": 139.0,
+          "angle_deg": -77.85954213676374,
+          "action": "brake_reverse",
+          "source_time": 145611.30294293974,
+          "risk_confirmed": false,
+          "topple_reward": -0.0
+        },
+        {
+          "index": 125,
+          "metres": 140.0,
+          "angle_deg": -100.27476278230888,
+          "action": "brake_reverse",
+          "source_time": 145611.42004294012,
+          "risk_confirmed": false,
+          "topple_reward": -0.0
+        },
+        {
+          "index": 126,
+          "metres": 141.0,
+          "angle_deg": -116.460603987237,
+          "action": "brake_reverse",
+          "source_time": 145611.50311607932,
+          "risk_confirmed": true,
+          "topple_reward": -0.0
+        },
+        {
+          "index": 127,
+          "metres": 142.0,
+          "angle_deg": -136.2286765453638,
+          "action": "brake_reverse",
+          "source_time": 145611.60333008383,
+          "risk_confirmed": true,
+          "topple_reward": -0.02505350112915039
+        },
+        {
+          "index": 128,
+          "metres": 143.0,
+          "angle_deg": -155.24603479279799,
+          "action": "accelerate",
+          "source_time": 145611.70290894125,
+          "risk_confirmed": true,
+          "topple_reward": -0.02489471435546875
+        },
+        {
+          "index": 129,
+          "metres": 144.0,
+          "angle_deg": -170.21912547020804,
+          "action": "accelerate",
+          "source_time": 145611.81955189322,
+          "risk_confirmed": true,
+          "topple_reward": -0.029160737991333008
+        }
+      ],
+      "measured_signed_rotation_rate_range_deg_s": [
+        -197.2585833036142,
+        -128.36687022341715
+      ]
+    },
+    {
+      "behavior_policy": 225,
+      "result_policy": 226,
+      "maximum_trusted_metres": 30.0,
+      "rows": 124,
+      "action_counts": {
+        "accelerate": 61,
+        "coast": 21,
+        "brake_reverse": 42
+      },
+      "first_risk_confirmation": {
+        "index": 23,
+        "distance_m": 10.0,
+        "body_angle_deg": 90.49036337960165
+      },
+      "first_topple_cost": {
+        "index": 24,
+        "distance_m": 11.0,
+        "body_angle_deg": 88.9479591065253
+      },
+      "confirmation_to_first_cost_seconds": 0.08362317085266113,
+      "first_cost_to_terminal_seconds": 9.916441917419434,
+      "last_readable_fuel_fraction": 0.7205882352941176,
+      "last_readable_angle_deg": -153.01719420079465,
+      "reward_components": {
+        "reward_progress": 3.0,
+        "reward_terminal": -5.0,
+        "reward_refuel": 0.0,
+        "reward_stall": -0.180012845993042,
+        "reward_topple_risk": -1.0
+      },
+      "unique_optimizer_rows": 124,
+      "optimizer_exposures": 496,
+      "optimizer_steps": 16,
+      "kl_stopped": false,
+      "early_stop_kl": null,
+      "final_full_batch_approx_kl": 0.013636161242761919,
+      "sampling_entropy_mean_nats": 0.8795350746762368,
+      "note": "The30m failure begins with a positive-pitch incident near10m; not a126\u2013143m corridor sample. It reaches the1.0 episode topple cap."
+    },
+    {
+      "behavior_policy": 226,
+      "result_policy": 227,
+      "maximum_trusted_metres": 167.0,
+      "rows": 167,
+      "action_counts": {
+        "coast": 11,
+        "accelerate": 127,
+        "brake_reverse": 29
+      },
+      "first_risk_confirmation": {
+        "index": 118,
+        "distance_m": 139.0,
+        "body_angle_deg": -120.85251942675039
+      },
+      "first_topple_cost": {
+        "index": 119,
+        "distance_m": 140.0,
+        "body_angle_deg": -136.0170220817808
+      },
+      "confirmation_to_first_cost_seconds": 0.09999799728393555,
+      "first_cost_to_terminal_seconds": 4.700134038925171,
+      "last_readable_fuel_fraction": 0.7830886386232679,
+      "last_readable_angle_deg": 7.49949264679048,
+      "reward_components": {
+        "reward_progress": 16.7,
+        "reward_terminal": -5.0,
+        "reward_refuel": 1.0,
+        "reward_stall": 0.0,
+        "reward_topple_risk": -0.15000450611114502
+      },
+      "unique_optimizer_rows": 167,
+      "optimizer_exposures": 533,
+      "optimizer_steps": 19,
+      "kl_stopped": true,
+      "early_stop_kl": 0.05284891650080681,
+      "final_full_batch_approx_kl": 0.024765700637223477,
+      "sampling_entropy_mean_nats": 0.4638935783487594,
+      "corridor_nose_down_trace": [
+        {
+          "index": 113,
+          "metres": 135.0,
+          "angle_deg": -17.33642593276322,
+          "action": "brake_reverse",
+          "source_time": 145696.61986155127,
+          "risk_confirmed": false,
+          "topple_reward": 0.0
+        },
+        {
+          "index": 114,
+          "metres": 136.0,
+          "angle_deg": -40.37019573917453,
+          "action": "brake_reverse",
+          "source_time": 145696.73613352393,
+          "risk_confirmed": false,
+          "topple_reward": 0.0
+        },
+        {
+          "index": 115,
+          "metres": 137.0,
+          "angle_deg": -60.88759503510616,
+          "action": "brake_reverse",
+          "source_time": 145696.83608073805,
+          "risk_confirmed": false,
+          "topple_reward": 0.0
+        },
+        {
+          "index": 116,
+          "metres": 138.0,
+          "angle_deg": -81.54227072261735,
+          "action": "brake_reverse",
+          "source_time": 145696.93606061552,
+          "risk_confirmed": false,
+          "topple_reward": -0.0
+        },
+        {
+          "index": 117,
+          "metres": 138.0,
+          "angle_deg": -102.31332387328355,
+          "action": "brake_reverse",
+          "source_time": 145697.03612060164,
+          "risk_confirmed": false,
+          "topple_reward": -0.0
+        },
+        {
+          "index": 118,
+          "metres": 139.0,
+          "angle_deg": -120.85251942675039,
+          "action": "accelerate",
+          "source_time": 145697.13598270033,
+          "risk_confirmed": true,
+          "topple_reward": -0.0
+        },
+        {
+          "index": 119,
+          "metres": 140.0,
+          "angle_deg": -136.0170220817808,
+          "action": "brake_reverse",
+          "source_time": 145697.23598069762,
+          "risk_confirmed": true,
+          "topple_reward": -0.024999499320983887
+        },
+        {
+          "index": 120,
+          "metres": 141.0,
+          "angle_deg": -149.96586486862324,
+          "action": "accelerate",
+          "source_time": 145697.33602566336,
+          "risk_confirmed": true,
+          "topple_reward": -0.02501124143600464
+        },
+        {
+          "index": 121,
+          "metres": 141.0,
+          "angle_deg": -157.81740048037898,
+          "action": "accelerate",
+          "source_time": 145697.4360026798,
+          "risk_confirmed": true,
+          "topple_reward": -0.024994254112243652
+        }
+      ],
+      "measured_signed_rotation_rate_range_deg_s": [
+        -207.58600872577776,
+        -78.53340588297046
+      ]
+    },
+    {
+      "behavior_policy": 229,
+      "result_policy": 230,
+      "maximum_trusted_metres": 156.0,
+      "rows": 172,
+      "action_counts": {
+        "accelerate": 133,
+        "brake_reverse": 23,
+        "coast": 16
+      },
+      "first_risk_confirmation": {
+        "index": 122,
+        "distance_m": 140.0,
+        "body_angle_deg": -106.77793764087117
+      },
+      "first_topple_cost": {
+        "index": 123,
+        "distance_m": 141.0,
+        "body_angle_deg": -124.15554513235482
+      },
+      "confirmation_to_first_cost_seconds": 0.10008692741394043,
+      "first_cost_to_terminal_seconds": 4.800084114074707,
+      "last_readable_fuel_fraction": 0.7830886405151696,
+      "last_readable_angle_deg": 97.03905649766985,
+      "reward_components": {
+        "reward_progress": 15.600000000000001,
+        "reward_terminal": -5.0,
+        "reward_refuel": 1.0,
+        "reward_stall": 0.0,
+        "reward_topple_risk": -0.1250770092010498
+      },
+      "unique_optimizer_rows": 172,
+      "optimizer_exposures": 688,
+      "optimizer_steps": 24,
+      "kl_stopped": false,
+      "early_stop_kl": null,
+      "final_full_batch_approx_kl": 0.0073285040467284445,
+      "sampling_entropy_mean_nats": 0.5109275451882981,
+      "corridor_nose_down_trace": [
+        {
+          "index": 117,
+          "metres": 135.0,
+          "angle_deg": -4.991512480234425,
+          "action": "brake_reverse",
+          "source_time": 145846.18619961356,
+          "risk_confirmed": false,
+          "topple_reward": 0.0
+        },
+        {
+          "index": 118,
+          "metres": 136.0,
+          "angle_deg": -28.29663175125927,
+          "action": "brake_reverse",
+          "source_time": 145846.28617353056,
+          "risk_confirmed": false,
+          "topple_reward": 0.0
+        },
+        {
+          "index": 119,
+          "metres": 137.0,
+          "angle_deg": -49.34810251742673,
+          "action": "brake_reverse",
+          "source_time": 145846.3860966644,
+          "risk_confirmed": false,
+          "topple_reward": 0.0
+        },
+        {
+          "index": 120,
+          "metres": 138.0,
+          "angle_deg": -70.55417149819934,
+          "action": "brake_reverse",
+          "source_time": 145846.48629469489,
+          "risk_confirmed": false,
+          "topple_reward": -0.0
+        },
+        {
+          "index": 121,
+          "metres": 139.0,
+          "angle_deg": -90.24214210065009,
+          "action": "accelerate",
+          "source_time": 145846.58620757674,
+          "risk_confirmed": false,
+          "topple_reward": -0.0
+        },
+        {
+          "index": 122,
+          "metres": 140.0,
+          "angle_deg": -106.77793764087117,
+          "action": "brake_reverse",
+          "source_time": 145846.6859936199,
+          "risk_confirmed": true,
+          "topple_reward": -0.0
+        },
+        {
+          "index": 123,
+          "metres": 141.0,
+          "angle_deg": -124.15554513235482,
+          "action": "brake_reverse",
+          "source_time": 145846.78608054732,
+          "risk_confirmed": true,
+          "topple_reward": -0.025021731853485107
+        },
+        {
+          "index": 124,
+          "metres": 141.0,
+          "angle_deg": -140.59284043256164,
+          "action": "brake_reverse",
+          "source_time": 145846.88620466803,
+          "risk_confirmed": true,
+          "topple_reward": -0.02503103017807007
+        },
+        {
+          "index": 125,
+          "metres": 142.0,
+          "angle_deg": -156.85466389275004,
+          "action": "brake_reverse",
+          "source_time": 145846.9862026653,
+          "risk_confirmed": true,
+          "topple_reward": -0.024999499320983887
+        }
+      ],
+      "measured_signed_rotation_rate_range_deg_s": [
+        -233.11199529462286,
+        -162.62149144861746
+      ]
+    },
+    {
+      "behavior_policy": 230,
+      "result_policy": 231,
+      "maximum_trusted_metres": 158.0,
+      "rows": 175,
+      "action_counts": {
+        "coast": 24,
+        "accelerate": 124,
+        "brake_reverse": 27
+      },
+      "first_risk_confirmation": {
+        "index": 125,
+        "distance_m": 142.0,
+        "body_angle_deg": -83.78659932771525
+      },
+      "first_topple_cost": {
+        "index": 126,
+        "distance_m": 143.0,
+        "body_angle_deg": -96.74031302380344
+      },
+      "confirmation_to_first_cost_seconds": 0.11643481254577637,
+      "first_cost_to_terminal_seconds": 4.800354957580566,
+      "last_readable_fuel_fraction": 0.7757310628612172,
+      "last_readable_angle_deg": 179.9191272754942,
+      "reward_components": {
+        "reward_progress": 15.8,
+        "reward_terminal": -5.0,
+        "reward_refuel": 1.0,
+        "reward_stall": 0.0,
+        "reward_topple_risk": -0.44992274045944214
+      },
+      "unique_optimizer_rows": 175,
+      "optimizer_exposures": 510,
+      "optimizer_steps": 17,
+      "kl_stopped": true,
+      "early_stop_kl": 0.03638777881860733,
+      "final_full_batch_approx_kl": 0.01324193171092442,
+      "sampling_entropy_mean_nats": 0.5298273826071195,
+      "corridor_nose_down_trace": [
+        {
+          "index": 119,
+          "metres": 136.0,
+          "angle_deg": -18.768629796154944,
+          "action": "brake_reverse",
+          "source_time": 145874.58622164343,
+          "risk_confirmed": false,
+          "topple_reward": 0.0
+        },
+        {
+          "index": 120,
+          "metres": 137.0,
+          "angle_deg": -32.67556737462909,
+          "action": "coast",
+          "source_time": 145874.6862706623,
+          "risk_confirmed": false,
+          "topple_reward": 0.0
+        },
+        {
+          "index": 121,
+          "metres": 138.0,
+          "angle_deg": -47.25736078236268,
+          "action": "accelerate",
+          "source_time": 145874.80276865576,
+          "risk_confirmed": false,
+          "topple_reward": 0.0
+        },
+        {
+          "index": 122,
+          "metres": 139.0,
+          "angle_deg": -56.039222830136616,
+          "action": "brake_reverse",
+          "source_time": 145874.9028956375,
+          "risk_confirmed": false,
+          "topple_reward": 0.0
+        },
+        {
+          "index": 123,
+          "metres": 140.0,
+          "angle_deg": -65.72782918547203,
+          "action": "brake_reverse",
+          "source_time": 145875.0028256855,
+          "risk_confirmed": false,
+          "topple_reward": -0.0
+        },
+        {
+          "index": 124,
+          "metres": 141.0,
+          "angle_deg": -75.55394982389805,
+          "action": "brake_reverse",
+          "source_time": 145875.1029486141,
+          "risk_confirmed": false,
+          "topple_reward": -0.0
+        },
+        {
+          "index": 125,
+          "metres": 142.0,
+          "angle_deg": -83.78659932771525,
+          "action": "brake_reverse",
+          "source_time": 145875.18636269186,
+          "risk_confirmed": true,
+          "topple_reward": -0.0
+        },
+        {
+          "index": 126,
+          "metres": 143.0,
+          "angle_deg": -96.74031302380344,
+          "action": "brake_reverse",
+          "source_time": 145875.3027975044,
+          "risk_confirmed": true,
+          "topple_reward": -0.029108703136444092
+        },
+        {
+          "index": 127,
+          "metres": 144.0,
+          "angle_deg": -106.30546781164955,
+          "action": "accelerate",
+          "source_time": 145875.4027726135,
+          "risk_confirmed": true,
+          "topple_reward": -0.02499377727508545
+        }
+      ],
+      "measured_signed_rotation_rate_range_deg_s": [
+        -139.00123896220646,
+        -87.70724829193614
+      ]
+    },
+    {
+      "behavior_policy": 232,
+      "result_policy": 233,
+      "maximum_trusted_metres": 156.0,
+      "rows": 173,
+      "action_counts": {
+        "coast": 34,
+        "accelerate": 123,
+        "brake_reverse": 16
+      },
+      "first_risk_confirmation": {
+        "index": 125,
+        "distance_m": 140.0,
+        "body_angle_deg": -90.38897898339786
+      },
+      "first_topple_cost": {
+        "index": 126,
+        "distance_m": 141.0,
+        "body_angle_deg": -96.35607408110732
+      },
+      "confirmation_to_first_cost_seconds": 0.10015201568603516,
+      "first_cost_to_terminal_seconds": 4.600027084350586,
+      "last_readable_fuel_fraction": 0.7904368788925313,
+      "last_readable_angle_deg": 98.55528755705267,
+      "reward_components": {
+        "reward_progress": 15.600000000000001,
+        "reward_terminal": -5.0,
+        "reward_refuel": 1.0,
+        "reward_stall": 0.0,
+        "reward_topple_risk": -0.19996821880340576
+      },
+      "unique_optimizer_rows": 173,
+      "optimizer_exposures": 692,
+      "optimizer_steps": 24,
+      "kl_stopped": false,
+      "early_stop_kl": null,
+      "final_full_batch_approx_kl": 0.004937408976472182,
+      "sampling_entropy_mean_nats": 0.5754322837930539,
+      "corridor_nose_down_trace": [
+        {
+          "index": 119,
+          "metres": 134.0,
+          "angle_deg": -4.477939600038702,
+          "action": "accelerate",
+          "source_time": 145965.08616776083,
+          "risk_confirmed": false,
+          "topple_reward": 0.0
+        },
+        {
+          "index": 120,
+          "metres": 135.0,
+          "angle_deg": -30.25783646528549,
+          "action": "accelerate",
+          "source_time": 145965.18634671782,
+          "risk_confirmed": false,
+          "topple_reward": 0.0
+        },
+        {
+          "index": 121,
+          "metres": 136.0,
+          "angle_deg": -48.00730904868741,
+          "action": "accelerate",
+          "source_time": 145965.2861277542,
+          "risk_confirmed": false,
+          "topple_reward": 0.0
+        },
+        {
+          "index": 122,
+          "metres": 137.0,
+          "angle_deg": -63.23744607476876,
+          "action": "accelerate",
+          "source_time": 145965.38611383055,
+          "risk_confirmed": false,
+          "topple_reward": 0.0
+        },
+        {
+          "index": 123,
+          "metres": 138.0,
+          "angle_deg": -74.56319005767676,
+          "action": "accelerate",
+          "source_time": 145965.48612970923,
+          "risk_confirmed": false,
+          "topple_reward": -0.0
+        },
+        {
+          "index": 124,
+          "metres": 139.0,
+          "angle_deg": -82.32430294142517,
+          "action": "brake_reverse",
+          "source_time": 145965.58631176566,
+          "risk_confirmed": false,
+          "topple_reward": -0.0
+        },
+        {
+          "index": 125,
+          "metres": 140.0,
+          "angle_deg": -90.38897898339786,
+          "action": "coast",
+          "source_time": 145965.6861707649,
+          "risk_confirmed": true,
+          "topple_reward": -0.0
+        },
+        {
+          "index": 126,
+          "metres": 141.0,
+          "angle_deg": -96.35607408110732,
+          "action": "accelerate",
+          "source_time": 145965.7863227806,
+          "risk_confirmed": true,
+          "topple_reward": -0.02503800392150879
+        },
+        {
+          "index": 127,
+          "metres": 141.0,
+          "angle_deg": -99.30706134571274,
+          "action": "brake_reverse",
+          "source_time": 145965.88624376868,
+          "risk_confirmed": true,
+          "topple_reward": -0.024980247020721436
+        }
+      ],
+      "measured_signed_rotation_rate_range_deg_s": [
+        -257.3384435314593,
+        -29.533207399405907
+      ]
+    },
+    {
+      "behavior_policy": 233,
+      "result_policy": 234,
+      "maximum_trusted_metres": 134.0,
+      "rows": 160,
+      "action_counts": {
+        "brake_reverse": 18,
+        "coast": 28,
+        "accelerate": 114
+      },
+      "first_risk_confirmation": {
+        "index": 116,
+        "distance_m": 126.0,
+        "body_angle_deg": -98.37513013615995
+      },
+      "first_topple_cost": {
+        "index": 117,
+        "distance_m": 127.0,
+        "body_angle_deg": -121.93198549342416
+      },
+      "confirmation_to_first_cost_seconds": 0.1000211238861084,
+      "first_cost_to_terminal_seconds": 4.199939966201782,
+      "last_readable_fuel_fraction": 0.8235294117647058,
+      "last_readable_angle_deg": -5.371450422963947,
+      "reward_components": {
+        "reward_progress": 13.4,
+        "reward_terminal": -5.0,
+        "reward_refuel": 1.0,
+        "reward_stall": 0.0,
+        "reward_topple_risk": -0.09997802972793579
+      },
+      "unique_optimizer_rows": 160,
+      "optimizer_exposures": 640,
+      "optimizer_steps": 20,
+      "kl_stopped": false,
+      "early_stop_kl": null,
+      "final_full_batch_approx_kl": 0.01474790796637535,
+      "sampling_entropy_mean_nats": 0.5337718588067218,
+      "corridor_nose_down_trace": [
+        {
+          "index": 107,
+          "metres": 117.0,
+          "angle_deg": -22.32662250469693,
+          "action": "brake_reverse",
+          "source_time": 145992.46975559805,
+          "risk_confirmed": false,
+          "topple_reward": 0.0
+        },
+        {
+          "index": 108,
+          "metres": 118.0,
+          "angle_deg": -35.69776992916105,
+          "action": "brake_reverse",
+          "source_time": 145992.56947178458,
+          "risk_confirmed": false,
+          "topple_reward": 0.0
+        },
+        {
+          "index": 109,
+          "metres": 119.0,
+          "angle_deg": -49.043262465234946,
+          "action": "accelerate",
+          "source_time": 145992.66962070082,
+          "risk_confirmed": false,
+          "topple_reward": 0.0
+        },
+        {
+          "index": 110,
+          "metres": 120.0,
+          "angle_deg": -58.00645673007904,
+          "action": "accelerate",
+          "source_time": 145992.7693876705,
+          "risk_confirmed": false,
+          "topple_reward": 0.0
+        },
+        {
+          "index": 111,
+          "metres": 121.0,
+          "angle_deg": -64.75847086954388,
+          "action": "accelerate",
+          "source_time": 145992.8694166622,
+          "risk_confirmed": false,
+          "topple_reward": 0.0
+        },
+        {
+          "index": 112,
+          "metres": 122.0,
+          "angle_deg": -67.04150127951446,
+          "action": "accelerate",
+          "source_time": 145992.9694737873,
+          "risk_confirmed": false,
+          "topple_reward": -0.0
+        },
+        {
+          "index": 113,
+          "metres": 123.0,
+          "angle_deg": null,
+          "action": "coast",
+          "source_time": 145993.06939072226,
+          "risk_confirmed": false,
+          "topple_reward": 0.0
+        },
+        {
+          "index": 114,
+          "metres": 124.0,
+          "angle_deg": -71.37913000946827,
+          "action": "brake_reverse",
+          "source_time": 145993.1694585762,
+          "risk_confirmed": false,
+          "topple_reward": -0.0
+        },
+        {
+          "index": 115,
+          "metres": 125.0,
+          "angle_deg": -82.82832608674781,
+          "action": "accelerate",
+          "source_time": 145993.2697317085,
+          "risk_confirmed": false,
+          "topple_reward": -0.0
+        }
+      ],
+      "measured_signed_rotation_rate_range_deg_s": [
+        -134.09204554088447,
+        -22.81726971349226
+      ]
+    }
+  ],
+  "independent_monitor_audit": {
+    "path": "artifacts/hcr-10hz-027/monitor-verification.json",
+    "sha256": "d953f104c821e72c881a769abbb15f4c9b567eb6a0b3327da5b04664ae775ae0",
+    "verified_at_utc": "2026-11-22T12:55:00.470117+00:00",
+    "through_policy": 240,
+    "transitions": 5788,
+    "component_audit": {
+      "enabled_by_configuration": true,
+      "shaped_transitions": 5788,
+      "component_totals": {
+        "reward_progress": 450.8000000000205,
+        "reward_terminal": -85.0,
+        "reward_refuel": 36.0,
+        "reward_stall": -0.49839848279953,
+        "reward_topple_risk": -7.033805549144745
+      },
+      "recorded_total_reward": 394.26779596806955,
+      "refuel_events_detected": 36,
+      "refuel_events_paid": 36,
+      "refuel_reward_total": 36.0,
+      "stall_penalty_total": 0.49839848279953,
+      "topple_risk_enabled": true,
+      "topple_penalty_total": 7.033805549144745,
+      "topple_detector_version": 2,
+      "topple_charges_checked": 5788,
+      "topple_confirmations_reconstructed": 410,
+      "maximum_episode_topple_penalty": 1.0,
+      "maximum_incident_topple_penalty": 0.5,
+      "episode_topple_cap": 1.0,
+      "incident_topple_cap": 0.5,
+      "maximum_episode_stall_penalty": 0.180012845993042,
+      "episode_stall_cap": 2.0,
+      "deferred_transitions": 13,
+      "evidence_errors": 0,
+      "evidence_error_counts": {},
+      "evidence_error_examples": [],
+      "passed": true,
+      "stall_charges_checked": 5788,
+      "fuel_detections_reconstructed_from_samples": true,
+      "scope": "Independent reconstruction from retained fuel fractions, posture, distance and timestamps; every stall/topple charge including zeros, with source continuity and separate incident/episode topple caps. Not independent source-pixel ground truth. Rollout boundaries are episode resets."
+    },
+    "delta_audit": {
+      "available": true,
+      "verified_at_utc": "2026-11-22T12:55:00.768368+00:00",
+      "run_dir": "artifacts/hcr-10hz-027",
+      "configuration_file": "artifacts/hcr-10hz-027/configuration.json",
+      "snapshot_transitions": 5788,
+      "rollouts": 17,
+      "checked_deltas": 5788,
+      "mismatches": 0,
+      "exclusions": {
+        "first_measurements": 0,
+        "terminal_transitions": 0,
+        "missing_distance_observations": 30
+      },
+      "distance_scale": 0.1,
+      "passed": true,
+      "coverage": {
+        "terminal_distance_unavailable": 17,
+        "terminal_progress_checked": 17
+      },
+      "coverage_complete": true,
+      "fully_verified": true,
+      "scope": "All measurable progress including terminal and missing-distance zero terms, plus first rows with explicit reset baselines. Legacy missing baselines remain unverified; passed only describes checked evidence, fully_verified requires complete baseline coverage."
+    },
+    "interpretation": "Independent scalar replay verifies recorded timing/arithmetic/continuity/caps. It does not validate pose pixels, terrain contact, causal usefulness, or penalty optimality."
+  },
+  "adversarial_findings": [
+    {
+      "finding": "Early failures are concentrated in the upgraded condition.",
+      "evidence": "First10 has6 terminals at\u2264170m versus0 before; all11 has7/11. Six of the11 finish in134\u2013167m, with rapid negative-pitch rotation near126\u2013143m. The30m case is a distinct early positive-pitch/upset incident."
+    },
+    {
+      "finding": "The decline is not accompanied by a simple increase in accelerator share or entropy collapse.",
+      "evidence": "Accelerate share first10 falls0.7515\u21920.7331; brake/reverse falls0.2054\u21920.1397, coast rises0.0431\u21920.1272. Mean episode sampling entropy rises0.3870\u21920.5391.",
+      "limitation": "Whole-episode action frequencies are affected by changed trajectory length and post-upset time. Corridor-conditioned measurements also show both brake and accelerate during negative rotation; action labels alone do not establish physical force."
+    },
+    {
+      "finding": "Near the new early-failure corridor, the upgraded car has faster HUD progress and greater pitch excursions.",
+      "evidence": "Across first10 cohorts,100\u2192125m mean progress increases10.52\u219212.75m/s (10 vs9 complete passages). In125\u2013145m, negative45degree-or-steeper rows rise4/198\u219244/190. Pre-upgrade minimum angle in this band is\u221250.8degrees; upgraded minimum is\u2212173.4degrees.",
+      "limitation": "This is compatible with a dynamics mismatch but not proof of airborne state, braking torque direction, tire grip or terrain collision cause."
+    },
+    {
+      "finding": "All upgraded rows were directly optimized, so missing direct row coverage does not explain the new decline.",
+      "evidence": "First10 direct coverage improves4989/5590\u21922705/2705; all11 upgraded coverage is2865/2865. First10 KL stops are8\u21927, with fullbatch meanKL0.01728\u21920.01281.",
+      "limitation": "Full coverage and valid updates do not guarantee learning or an appropriate policy for changed vehicle physics."
+    },
+    {
+      "finding": "Current topple costs are independently audited but frequently begin after a large rotation has already occurred.",
+      "evidence": "In all11 upgraded episodes, first cost occurs above90degrees absolute angle in9/11; median first cost angle is99.85degrees. The six134\u2013167m corridor failures first pay near96\u2013136degrees and total only0.100\u20130.450 topple cost each. Overall topple cost is-4.154265, stall-0.225012, progress+253.2, terminal-55.0, refuel+19.0.",
+      "limitation": "The delayed onset follows the configured three-sample/sustain/outward rules and next-interval charging; this is a behavior-design issue to investigate, not an arithmetic failure. First risk can recover: policy231 confirms near10m and later reaches435m."
+    },
+    {
+      "finding": "A general stagnation penalty does not target the dominant new failure.",
+      "evidence": "Most short episodes are rapid rotations with substantial readable fuel and little or no eligible near-vertical stall charge. The distinct30m case already reaches the full1.0 topple episode cap; multiplying the coefficient cannot raise its total beyond that cap."
+    }
+  ],
+  "next_reward_recommendation": {
+    "apply_now": false,
+    "primary_recommendation": "Keep v5 for the remaining observation window. For the next validated reward experiment, target earlier detection of rapid outward pitch, rather than increasing all topple costs, adding a broad stagnation term, or penalizing accelerate/brake identity.",
+    "concrete_candidate_for_design_review": {
+      "name": "bounded_rate_aware_early_topple_warning",
+      "hypothesis": "Fast upgraded-car rotations traverse65\u2192100degrees in roughly one or two10Hz decisions, so waiting for the current high-tilt three-sample confirmation often produces the first cost after90degrees. A rate-aware warning can begin before the current confirmed-risk phase without rewarding upright posture.",
+      "candidate_condition": "Use only contiguous accepted pose samples in one episode/stream/history. Candidate screening thresholds: abs(angle)\u226545degrees, outward abs-angle rate\u2265120degrees/s over at least two consecutive source-time intervals, and one100ms-action lookahead projects abs(angle)\u226575degrees. These numbers are unvalidated starting points for offline analysis, not production settings.",
+      "candidate_cost": "Retain the existing0.25/s nonpositive time charge and share the existing0.5incident/1.0episode caps with ordinary topple cost; never add both costs on the same interval. Do not retroactively charge intervals before warning evidence is present.",
+      "must_preserve": "Existing pose-confidence, missing/deferred evidence, source gap/context, wrapped45degree/360degree-per-second ambiguity gates and all native timing/history/lease safeguards.",
+      "required_negative_controls": [
+        "Pre-upgrade same-distance successful passages and ordinary inclined driving.",
+        "The upgraded policy231 positive-pitch incident near10m that recovers and reaches435m.",
+        "The upgraded538m passage, including its slow517\u2192530m approach and any recovered tilt.",
+        "Missing-distance and ambiguous wrapped-motion cases, where warning must remain unscored."
+      ],
+      "admission_requirement": "Only propose a production parameter choice after independent scalar replay quantifies earlier onset and unwanted charges on recoveries, followed by focused real-frame/native validation at a stopped boundary. Do not optimize merely to raise shaped return."
+    },
+    "why_not_scale_now": "Audit correctness, full optimizer coverage, substantial vehicle change and one later538m pass leave causality unresolved. Earlier selective timing is better matched to the repeated fast-pitch evidence than a blanket stronger cost.",
+    "physics_confound": "Engine/suspension/tires/other upgrade effects were changed together. This dataset cannot separate improved capability, altered torque/contact response and ongoing PPO adaptation; causal claims require a controlled fixed-policy comparison outside this ongoing run."
+  },
+  "later_passage_addendum": {
+    "behavior_policy": 234,
+    "checkpoint": 235,
+    "terminal": true,
+    "truncated": false,
+    "max": 538.0,
+    "rows": 914,
+    "unique_rows": 914,
+    "topple": -0.525007963180542,
+    "stall": -0.08420100212097169,
+    "prefix_sha256": "be6f456d6187973bfd9c2e04b4d753f5c30ed42440a6f950a65c7001f5c910fd",
+    "prefix_bytes": 12566105,
+    "first_passages": [
+      {
+        "metres": 517,
+        "source_timestamp": 146066.5193106613
+      },
+      {
+        "metres": 520,
+        "source_timestamp": 146076.51906270598
+      },
+      {
+        "metres": 530,
+        "source_timestamp": 146086.4189416847
+      }
+    ],
+    "scope": "Later completed12th terminal, kept separate from frozen first10 and first11 comparisons.",
+    "first517_to520_seconds": 9.999752044677734,
+    "first520_to530_seconds": 9.899878978729248,
+    "interpretation": "This is one genuine passage beyond517,520,530m. It does not establish reliable hill completion or overall learning improvement; both measured sections are slow (about10s for3m,9.9s for10m)."
+  },
+  "limitations": [
+    "Only10+10 terminal episodes support the frozen condition comparison; no significance or performance guarantee is claimed.",
+    "All11 summaries include one additional terminal each; the later12th upgraded538m episode is deliberately separate.",
+    "Mean/median use maximum trusted HUD metres before terminal overlays, not exact death distance.",
+    "No source pixels, terrain contact or airborne classifier were examined in this task.",
+    "Sampling entropy is distinct from empirical action frequencies; accepted commands do not reveal wheel-force direction.",
+    "The native129/161m episodes are not learner updates and must never be pooled with the training cohort."
+  ],
+  "operations": {
+    "source_config_changes": false,
+    "tests": false,
+    "device_actions": false,
+    "training_stops": false,
+    "preview_touched": false,
+    "polling": false
+  }
+}

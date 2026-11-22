@@ -1,0 +1,200 @@
+{
+  "schema_version": 1,
+  "created_at_utc": "2026-11-22T13:17:09.828934+00:00",
+  "window_id": "20261122T105805447206Z",
+  "fixed_cutoff_utc": "2026-11-22T12:58:05.447206+00:00",
+  "kind": "postrun_operating_condition_and_reward_candidate_review",
+  "source_evidence": [
+    {
+      "path": "configs/hcr-live-10hz-visual-v5.json",
+      "sha256": "8ffe334c9503298d1e8fffaf76af925b281a2f8599ce6f798e938128e69d40d3"
+    },
+    {
+      "path": "src/dawn_rl/visual_reward.py",
+      "sha256": "6f3410a342ef20588f65041280c5a537398049d60fd036ad5199eff582202657"
+    },
+    {
+      "path": "artifacts/hcr-10hz-027/events.jsonl",
+      "sha256": "1d048fdd863a4af2da5e49b6e3ae3b7df1efc3b33abf7d576bf541671f0ac5f0"
+    },
+    {
+      "path": "artifacts/hcr-10hz-027/status.json",
+      "sha256": "5ac18edd3f99ddbffbbc55636bbadcaa8ed6c7806547e28b988af92258b4868c"
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/vehicle-upgrade-verification.json",
+      "sha256": "79cde4ab5d7d7b1d39bdfd3d0b8fa4297947752eb166c3a4356c1604cb896396"
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/vehicle-upgrade/bottleneck-517m-policy223-analysis.json",
+      "sha256": "ec3ea12300d1c52b9cb29e13d160886b034b4f8cad7628e35216d9a34a71870f"
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/vehicle-upgrade/post-upgrade-policy228-518m-analysis.json",
+      "sha256": "635beb00e1a9baf5549062a86c15aafc0580973c7f48f6f8f21aaf33bf10e50a"
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/vehicle-upgrade/final-terminal-upgrade-comparison.json",
+      "sha256": "6f707f5e2f91dd16d846c1de514cd621d6d22eb00b5ed77f2655a44109e7f783"
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/learning_watch.py",
+      "sha256": "eecc4e97954f0b570fa8ee59c3ec7caf7b4090c4f6c231ba97a21a37ebbaad1a"
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/reward_loop.py",
+      "sha256": "ad3723d33bbee98e26d27585d236a113d100aed00a65b553541e04f42c0971e4"
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/operating-conditions.json",
+      "sha256": "19ec1f1e48200092d91583cc4c33fcd6c352a5de7a2424c5331ba7abaaadb067"
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/operating-condition-cohort-checks.json",
+      "sha256": "bf66738c1a3741c1e89f7d7c9ceb4a908775309d52f690f4695a53de347b7a4c"
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/self-improvement-next/candidate-screen-001/report.json",
+      "sha256": "0bd2a04611f1e228331d34f08378ab2f3577b9cf36d9c0a019bce44417859f33"
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/self-improvement-next/candidate-screen-001/traces.json",
+      "sha256": "63c71439476725eacd0f5b19c699a947e4fea7a8ae746b12c47b30f97530a677"
+    }
+  ],
+  "completed_training": {
+    "run": "artifacts/hcr-10hz-027",
+    "status": "completed",
+    "stop_reason": "time_limit",
+    "updates": 21,
+    "terminal_episodes": 20,
+    "time_limit_truncations": 1,
+    "transitions": 6930,
+    "completed_policy": 244,
+    "checkpoint_sha256": "453347253bfeb4e55af1238091afa77f43e2feb5b1149bfc47421d4cd1a7c018"
+  },
+  "vehicle_result": {
+    "vehicle": "Hill Climber",
+    "upgrade_before": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "upgrade_after": [
+      5,
+      5,
+      5,
+      5
+    ],
+    "upgrade_categories": [
+      "engine",
+      "suspension",
+      "tires",
+      "4wd"
+    ],
+    "earned_coins_spent": 216000,
+    "earned_coins_remaining": 8645,
+    "postupgrade_terminals": 20,
+    "postupgrade_mean_m": 260.85,
+    "postupgrade_median_m": 167.5,
+    "postupgrade_best_m": 538,
+    "postupgrade_at_least_517m": 3,
+    "postupgrade_at_least_520m": 1,
+    "postupgrade_at_least_530m": 1,
+    "conclusion": "538m proves a passage, not a reliable bottleneck fix or causal upgrade benefit. Later ten mean+42.1m/median+23.5m is descriptive changing-policy evidence."
+  },
+  "reward_findings": [
+    "Current v2 implementation and independent reward replay match the retained reward arithmetic; no production reward defect was established.",
+    "The old517m case had11.2s moderate-angle no-progress before overturning; the upgraded518m case reached its plateau already at-120.5deg, so a general stagnation cost does not directly address the current preceding rotation.",
+    "Existing stall grace is already3s and requires continuously trusted near-vertical unchanged-distance evidence. Missing observations correctly break the streak.",
+    "Contact, terrain-relative tilt, wheel force and airborne state are unmeasured; body angle alone does not identify power or control causality."
+  ],
+  "candidate_review": {
+    "candidate": "rate_aware_early_topple_warning",
+    "fixed_screening_thresholds": {
+      "minimum_abs_angle_deg": 45,
+      "minimum_outward_rate_deg_s": 120,
+      "consecutive_source_intervals": 2,
+      "projection_horizon_seconds": 0.1,
+      "minimum_projected_abs_angle_deg": 75
+    },
+    "production_values": false,
+    "cost_if_ever_admitted": {
+      "per_source_second": 0.25,
+      "shared_incident_cap": 0.5,
+      "shared_episode_cap": 1.0,
+      "retroactive_charging": false,
+      "duplicate_charging": false
+    },
+    "positive_example": {
+      "run": "artifacts/hcr-10hz-026",
+      "behavior_policy": 222,
+      "distance_m": 517,
+      "candidate_onset_angle_deg": 57.712783759306056,
+      "seconds_before_existing_first_charge": 0.3835780620574951
+    },
+    "failed_required_negative": {
+      "run": "artifacts/hcr-10hz-027",
+      "behavior_policy": 234,
+      "rollout_index": 11,
+      "event_index": 612,
+      "distance_m": 517,
+      "candidate_onset_angle_deg": 61.70601691405148,
+      "following_peak_angle_deg": 73.422,
+      "recovers_below45": true,
+      "existing_confirmation_or_charge_in_480_to_530m": false,
+      "later_maximum_trusted_m": 538
+    },
+    "upgraded_failure_limit": {
+      "run": "artifacts/hcr-10hz-027",
+      "behavior_policy": 228,
+      "candidate_onset_angle_deg": -98.05566259549181,
+      "already_current_detector_confirmed": true
+    },
+    "disposition": "rejected_for_production_admission",
+    "reason": "Insufficient separation from the required successful517m recovery. No threshold sweep against this negative control and no claim that an unimplemented charge necessarily harms learning.",
+    "next_evidence": "Before another candidate, inspect real source frames and action timing for matched successful/recovered versus failed rotations and validate any contact/terrain feature separately. Preserve held-out success controls."
+  },
+  "monitoring_fix": {
+    "defect": "Configuration-only cohort identity pooled same-v5 runs025/026/027 despite changed vehicle dynamics at027; it also carried old condition review counts across the upgrade.",
+    "effect_scope": "The final latest20 terminals happened to be all027, so the final descriptive comparison remains unchanged. Earlier rolling/online comparison could mix physics.",
+    "changed_files": [
+      "artifacts/pipeline-repair-20261122/learning_watch.py",
+      "artifacts/pipeline-repair-20261122/reward_loop.py"
+    ],
+    "identity": "configuration_fingerprint plus explicit operating_condition_id, bound by operating-conditions.json evidence hashes",
+    "unbound_policy": "Isolate per run; never assume equal physics across runs without evidence. Invalid evidence blocks output.",
+    "applies_to": [
+      "disjoint terminal cohorts",
+      "rolling medians",
+      "diagnostic evidence",
+      "review IDs and review cadence",
+      "reward candidate source-condition binding"
+    ],
+    "historical_evidence": "Old review snapshots and pending reviews retain their original IDs/content; new condition reviews receive distinct IDs. No historical admission or measured result is rewritten.",
+    "checks": {
+      "passed": true,
+      "count": 28,
+      "actual_history_updates_retained": 77,
+      "same_configuration_terminals_retained_separately": 41,
+      "active_postupgrade_condition_terminals": 20,
+      "additional_regressions": [
+        "Candidate from another operating condition is stale, never applied from same-configuration updates.",
+        "Candidate with matching condition requires actual checkpointed rows before applied.",
+        "Pure evaluation never mutates historical review input objects."
+      ]
+    },
+    "authoritative_loop_refresh_performed_by_this_review": false
+  },
+  "operations": {
+    "monitoring_source_changed": true,
+    "production_reward_changed": false,
+    "training_configuration_changed": false,
+    "device_actions": false,
+    "new_trial_launched": false,
+    "preview_touched": false,
+    "automatic_new_window_authorized": false
+  },
+  "recommendation": "Keep existing reward/configuration. Use the repaired condition-aware monitor for the next explicitly authorized experiment; the warning candidate is not admitted. Preserve expired-window and completed-checkpoint provenance."
+}

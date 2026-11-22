@@ -1,0 +1,1125 @@
+{
+  "schema_version": 1,
+  "export_stage": "FINAL TERMINAL-ONLY UPGRADE REVIEW",
+  "created_at_utc": "2026-11-22T13:01:38.804928+00:00",
+  "window_id": "20261122T105805447206Z",
+  "fixed_cutoff_utc": "2026-11-22T12:58:05.447206+00:00",
+  "source_evidence": {
+    "final_export": "artifacts/hcr-10hz-window-20261122-final/comparison.json",
+    "sha256": "7a4ac8becf4605137f844c10c2f53a0afd86a5e2b71527111a18b7d42c797d1e",
+    "generated_at_utc": "2026-11-22T12:58:54.302896+00:00",
+    "run026_hashes": {
+      "status.json": "5a32fbc38e46d5ff88e877cfb33dfa6657dfa347bdd9bf9b5540ea057845c6f9",
+      "configuration.json": "8ffe334c9503298d1e8fffaf76af925b281a2f8599ce6f798e938128e69d40d3",
+      "events.jsonl": "7af394050a25643f6d5ec07af6b7c5670fcf624eb35ff4c7be3aa33f7d82b6d4",
+      "launch-error.json": "ae6703fd69f0440739b9bcfe6ed13e5323533104998f59a64cb30ffa2a958c10"
+    },
+    "run027_hashes": {
+      "status.json": "5ac18edd3f99ddbffbbc55636bbadcaa8ed6c7806547e28b988af92258b4868c",
+      "configuration.json": "8ffe334c9503298d1e8fffaf76af925b281a2f8599ce6f798e938128e69d40d3",
+      "events.jsonl": "1d048fdd863a4af2da5e49b6e3ae3b7df1efc3b33abf7d576bf541671f0ac5f0",
+      "launch-error.json": null
+    },
+    "earlier_pitch_and_reward_analysis": "artifacts/pipeline-repair-20261122/vehicle-upgrade/first10-terminal-condition-review-through234.json",
+    "earlier_analysis_sha256": "0602470515de451b646f1d792c315445764c171f63308da440036fc7c7c83b4d"
+  },
+  "comparison_method": {
+    "selection": "All completed checkpointed terminal rollouts from run026 and run027; exclude truncated endpoints before forming cohorts. For same-condition learning description, partition run027 terminal episodes chronologically into two disjoint groups of10.",
+    "distance": "Maximum trusted HUD metres, not exact death distance and not shaped return.",
+    "condition_difference": "Same car with all four upgrade levels1\u21925 between026 and027, with unchanged v5 rewards/configuration; policy continues learning.",
+    "causal_scope": "Different vehicle physics and changing policies confound the between-run comparison. Two chronological post-upgrade cohorts support a descriptive trend only, not causal learning proof or a performance guarantee.",
+    "old017_019": "Historical runs017\u2013019 in the source export are not pooled into this vehicle comparison."
+  },
+  "pre_upgrade_026_11_terminals": {
+    "terminal_episodes": 11,
+    "chronological_maximum_trusted_metres": [
+      518.0,
+      394.0,
+      360.0,
+      348.0,
+      360.0,
+      361.0,
+      438.0,
+      305.0,
+      239.0,
+      438.0,
+      517.0
+    ],
+    "mean_metres": 388.90909090909093,
+    "median_metres": 361.0,
+    "minimum_metres": 239.0,
+    "maximum_metres": 518.0,
+    "early_at_most170m_count": 0,
+    "early_at_most170m_rate": 0.0,
+    "passage_counts_at_least_metres": {
+      "410": 4,
+      "500": 2,
+      "517": 2,
+      "520": 0,
+      "530": 0
+    },
+    "passage_rates_at_least_metres": {
+      "410": 0.36363636363636365,
+      "500": 0.18181818181818182,
+      "517": 0.18181818181818182,
+      "520": 0.0,
+      "530": 0.0
+    },
+    "submitted_rows": 6319,
+    "unique_rows_optimized": 5597,
+    "direct_optimizer_coverage": 0.8857414147808198,
+    "unoptimized_submitted_rows": 722,
+    "kl_stopped_updates": 9,
+    "mean_final_full_batch_approx_kl": 0.017893938002191,
+    "reward_components": {
+      "reward_progress": 427.80000000000285,
+      "reward_terminal": -55.0,
+      "reward_refuel": 41.0,
+      "reward_stall": -1.8741470217704768,
+      "reward_topple_risk": -5.1705819964408875
+    },
+    "mean_return": 36.977751907435604,
+    "episodes": [
+      {
+        "behavior_policy": 211,
+        "result_policy": 212,
+        "maximum_trusted_metres": 518.0,
+        "actual_terminal_distance_m": null,
+        "submitted_rows": 1045,
+        "unique_rows_optimized": 704,
+        "reward_components": {
+          "reward_progress": 51.80000000000044,
+          "reward_terminal": -5.0,
+          "reward_refuel": 5.0,
+          "reward_stall": -0.03499064445495605,
+          "reward_topple_risk": -0.3708347678184509
+        }
+      },
+      {
+        "behavior_policy": 212,
+        "result_policy": 213,
+        "maximum_trusted_metres": 394.0,
+        "actual_terminal_distance_m": null,
+        "submitted_rows": 840,
+        "unique_rows_optimized": 840,
+        "reward_components": {
+          "reward_progress": 39.40000000000027,
+          "reward_terminal": -5.0,
+          "reward_refuel": 4.0,
+          "reward_stall": -1.3600248456001276,
+          "reward_topple_risk": -0.5
+        }
+      },
+      {
+        "behavior_policy": 213,
+        "result_policy": 214,
+        "maximum_trusted_metres": 360.0,
+        "actual_terminal_distance_m": null,
+        "submitted_rows": 476,
+        "unique_rows_optimized": 476,
+        "reward_components": {
+          "reward_progress": 36.00000000000022,
+          "reward_terminal": -5.0,
+          "reward_refuel": 4.0,
+          "reward_stall": -0.124168598651886,
+          "reward_topple_risk": -0.6540960073471069
+        }
+      },
+      {
+        "behavior_policy": 214,
+        "result_policy": 215,
+        "maximum_trusted_metres": 348.0,
+        "actual_terminal_distance_m": null,
+        "submitted_rows": 421,
+        "unique_rows_optimized": 421,
+        "reward_components": {
+          "reward_progress": 34.800000000000196,
+          "reward_terminal": -5.0,
+          "reward_refuel": 3.0,
+          "reward_stall": -0.11999634504318236,
+          "reward_topple_risk": -0.870890736579895
+        }
+      },
+      {
+        "behavior_policy": 215,
+        "result_policy": 216,
+        "maximum_trusted_metres": 360.0,
+        "actual_terminal_distance_m": null,
+        "submitted_rows": 638,
+        "unique_rows_optimized": 480,
+        "reward_components": {
+          "reward_progress": 36.00000000000021,
+          "reward_terminal": -5.0,
+          "reward_refuel": 4.0,
+          "reward_stall": -0.13915094137191772,
+          "reward_topple_risk": -0.5
+        }
+      },
+      {
+        "behavior_policy": 217,
+        "result_policy": 218,
+        "maximum_trusted_metres": 361.0,
+        "actual_terminal_distance_m": null,
+        "submitted_rows": 504,
+        "unique_rows_optimized": 504,
+        "reward_components": {
+          "reward_progress": 36.100000000000215,
+          "reward_terminal": -5.0,
+          "reward_refuel": 3.0,
+          "reward_stall": -0.025003039836883546,
+          "reward_topple_risk": -0.6748872399330139
+        }
+      },
+      {
+        "behavior_policy": 218,
+        "result_policy": 219,
+        "maximum_trusted_metres": 438.0,
+        "actual_terminal_distance_m": null,
+        "submitted_rows": 518,
+        "unique_rows_optimized": 416,
+        "reward_components": {
+          "reward_progress": 43.80000000000032,
+          "reward_terminal": -5.0,
+          "reward_refuel": 4.0,
+          "reward_stall": -0.039982855319976814,
+          "reward_topple_risk": -0.595868706703186
+        }
+      },
+      {
+        "behavior_policy": 219,
+        "result_policy": 220,
+        "maximum_trusted_metres": 305.0,
+        "actual_terminal_distance_m": null,
+        "submitted_rows": 333,
+        "unique_rows_optimized": 333,
+        "reward_components": {
+          "reward_progress": 30.500000000000142,
+          "reward_terminal": -5.0,
+          "reward_refuel": 3.0,
+          "reward_stall": 0.0,
+          "reward_topple_risk": -0.09992825984954834
+        }
+      },
+      {
+        "behavior_policy": 220,
+        "result_policy": 221,
+        "maximum_trusted_metres": 239.0,
+        "actual_terminal_distance_m": null,
+        "submitted_rows": 257,
+        "unique_rows_optimized": 257,
+        "reward_components": {
+          "reward_progress": 23.90000000000006,
+          "reward_terminal": -5.0,
+          "reward_refuel": 2.0,
+          "reward_stall": 0.0,
+          "reward_topple_risk": -0.12500977516174316
+        }
+      },
+      {
+        "behavior_policy": 221,
+        "result_policy": 222,
+        "maximum_trusted_metres": 438.0,
+        "actual_terminal_distance_m": null,
+        "submitted_rows": 558,
+        "unique_rows_optimized": 558,
+        "reward_components": {
+          "reward_progress": 43.80000000000033,
+          "reward_terminal": -5.0,
+          "reward_refuel": 4.0,
+          "reward_stall": 0.0,
+          "reward_topple_risk": -0.4750412702560425
+        }
+      },
+      {
+        "behavior_policy": 222,
+        "result_policy": 223,
+        "maximum_trusted_metres": 517.0,
+        "actual_terminal_distance_m": null,
+        "submitted_rows": 729,
+        "unique_rows_optimized": 608,
+        "reward_components": {
+          "reward_progress": 51.700000000000436,
+          "reward_terminal": -5.0,
+          "reward_refuel": 5.0,
+          "reward_stall": -0.030829751491546636,
+          "reward_topple_risk": -0.30402523279190063
+        }
+      }
+    ]
+  },
+  "post_upgrade_027_20_terminals": {
+    "terminal_episodes": 20,
+    "chronological_maximum_trusted_metres": [
+      159.0,
+      310.0,
+      30.0,
+      167.0,
+      309.0,
+      518.0,
+      156.0,
+      158.0,
+      435.0,
+      156.0,
+      134.0,
+      538.0,
+      168.0,
+      158.0,
+      159.0,
+      435.0,
+      518.0,
+      205.0,
+      164.0,
+      340.0
+    ],
+    "mean_metres": 260.85,
+    "median_metres": 167.5,
+    "minimum_metres": 30.0,
+    "maximum_metres": 538.0,
+    "early_at_most170m_count": 11,
+    "early_at_most170m_rate": 0.55,
+    "passage_counts_at_least_metres": {
+      "410": 5,
+      "500": 3,
+      "517": 3,
+      "520": 1,
+      "530": 1
+    },
+    "passage_rates_at_least_metres": {
+      "410": 0.25,
+      "500": 0.15,
+      "517": 0.15,
+      "520": 0.05,
+      "530": 0.05
+    },
+    "submitted_rows": 6620,
+    "unique_rows_optimized": 6402,
+    "direct_optimizer_coverage": 0.9670694864048338,
+    "unoptimized_submitted_rows": 218,
+    "kl_stopped_updates": 13,
+    "mean_final_full_batch_approx_kl": 0.01432177986521261,
+    "reward_components": {
+      "reward_progress": 521.7000000000021,
+      "reward_terminal": -100.0,
+      "reward_refuel": 42.0,
+      "reward_stall": -0.6075704336166382,
+      "reward_topple_risk": -8.408784031867981
+    },
+    "mean_return": 22.734182276725885,
+    "episodes": [
+      {
+        "behavior_policy": 223,
+        "result_policy": 224,
+        "maximum_trusted_metres": 159.0,
+        "actual_terminal_distance_m": null,
+        "submitted_rows": 176,
+        "unique_rows_optimized": 176,
+        "reward_components": {
+          "reward_progress": 15.89999999999997,
+          "reward_terminal": -5.0,
+          "reward_refuel": 1.0,
+          "reward_stall": 0.0,
+          "reward_topple_risk": -0.1749047040939331
+        }
+      },
+      {
+        "behavior_policy": 224,
+        "result_policy": 225,
+        "maximum_trusted_metres": 310.0,
+        "actual_terminal_distance_m": null,
+        "submitted_rows": 313,
+        "unique_rows_optimized": 313,
+        "reward_components": {
+          "reward_progress": 31.000000000000117,
+          "reward_terminal": -5.0,
+          "reward_refuel": 3.0,
+          "reward_stall": 0.0,
+          "reward_topple_risk": -0.17929452657699585
+        }
+      },
+      {
+        "behavior_policy": 225,
+        "result_policy": 226,
+        "maximum_trusted_metres": 30.0,
+        "actual_terminal_distance_m": null,
+        "submitted_rows": 124,
+        "unique_rows_optimized": 124,
+        "reward_components": {
+          "reward_progress": 3.0000000000000013,
+          "reward_terminal": -5.0,
+          "reward_refuel": 0.0,
+          "reward_stall": -0.180012845993042,
+          "reward_topple_risk": -1.0
+        }
+      },
+      {
+        "behavior_policy": 226,
+        "result_policy": 227,
+        "maximum_trusted_metres": 167.0,
+        "actual_terminal_distance_m": null,
+        "submitted_rows": 167,
+        "unique_rows_optimized": 167,
+        "reward_components": {
+          "reward_progress": 16.69999999999998,
+          "reward_terminal": -5.0,
+          "reward_refuel": 1.0,
+          "reward_stall": 0.0,
+          "reward_topple_risk": -0.15000450611114502
+        }
+      },
+      {
+        "behavior_policy": 227,
+        "result_policy": 228,
+        "maximum_trusted_metres": 309.0,
+        "actual_terminal_distance_m": null,
+        "submitted_rows": 314,
+        "unique_rows_optimized": 314,
+        "reward_components": {
+          "reward_progress": 30.900000000000116,
+          "reward_terminal": -5.0,
+          "reward_refuel": 3.0,
+          "reward_stall": 0.0,
+          "reward_topple_risk": -0.5749965310096741
+        }
+      },
+      {
+        "behavior_policy": 228,
+        "result_policy": 229,
+        "maximum_trusted_metres": 518.0,
+        "actual_terminal_distance_m": null,
+        "submitted_rows": 571,
+        "unique_rows_optimized": 571,
+        "reward_components": {
+          "reward_progress": 51.80000000000042,
+          "reward_terminal": -5.0,
+          "reward_refuel": 4.0,
+          "reward_stall": 0.0,
+          "reward_topple_risk": -0.3750830292701721
+        }
+      },
+      {
+        "behavior_policy": 229,
+        "result_policy": 230,
+        "maximum_trusted_metres": 156.0,
+        "actual_terminal_distance_m": null,
+        "submitted_rows": 172,
+        "unique_rows_optimized": 172,
+        "reward_components": {
+          "reward_progress": 15.599999999999971,
+          "reward_terminal": -5.0,
+          "reward_refuel": 1.0,
+          "reward_stall": 0.0,
+          "reward_topple_risk": -0.1250770092010498
+        }
+      },
+      {
+        "behavior_policy": 230,
+        "result_policy": 231,
+        "maximum_trusted_metres": 158.0,
+        "actual_terminal_distance_m": null,
+        "submitted_rows": 175,
+        "unique_rows_optimized": 175,
+        "reward_components": {
+          "reward_progress": 15.79999999999997,
+          "reward_terminal": -5.0,
+          "reward_refuel": 1.0,
+          "reward_stall": 0.0,
+          "reward_topple_risk": -0.44992274045944214
+        }
+      },
+      {
+        "behavior_policy": 231,
+        "result_policy": 232,
+        "maximum_trusted_metres": 435.0,
+        "actual_terminal_distance_m": null,
+        "submitted_rows": 520,
+        "unique_rows_optimized": 520,
+        "reward_components": {
+          "reward_progress": 43.50000000000029,
+          "reward_terminal": -5.0,
+          "reward_refuel": 3.0,
+          "reward_stall": -0.044999492168426525,
+          "reward_topple_risk": -0.8250352740287781
+        }
+      },
+      {
+        "behavior_policy": 232,
+        "result_policy": 233,
+        "maximum_trusted_metres": 156.0,
+        "actual_terminal_distance_m": null,
+        "submitted_rows": 173,
+        "unique_rows_optimized": 173,
+        "reward_components": {
+          "reward_progress": 15.599999999999973,
+          "reward_terminal": -5.0,
+          "reward_refuel": 1.0,
+          "reward_stall": 0.0,
+          "reward_topple_risk": -0.19996821880340576
+        }
+      },
+      {
+        "behavior_policy": 233,
+        "result_policy": 234,
+        "maximum_trusted_metres": 134.0,
+        "actual_terminal_distance_m": null,
+        "submitted_rows": 160,
+        "unique_rows_optimized": 160,
+        "reward_components": {
+          "reward_progress": 13.39999999999998,
+          "reward_terminal": -5.0,
+          "reward_refuel": 1.0,
+          "reward_stall": 0.0,
+          "reward_topple_risk": -0.09997802972793579
+        }
+      },
+      {
+        "behavior_policy": 234,
+        "result_policy": 235,
+        "maximum_trusted_metres": 538.0,
+        "actual_terminal_distance_m": null,
+        "submitted_rows": 914,
+        "unique_rows_optimized": 914,
+        "reward_components": {
+          "reward_progress": 53.800000000000445,
+          "reward_terminal": -5.0,
+          "reward_refuel": 5.0,
+          "reward_stall": -0.08420100212097169,
+          "reward_topple_risk": -0.525007963180542
+        }
+      },
+      {
+        "behavior_policy": 235,
+        "result_policy": 236,
+        "maximum_trusted_metres": 168.0,
+        "actual_terminal_distance_m": null,
+        "submitted_rows": 244,
+        "unique_rows_optimized": 244,
+        "reward_components": {
+          "reward_progress": 16.799999999999983,
+          "reward_terminal": -5.0,
+          "reward_refuel": 1.0,
+          "reward_stall": -0.1641929388046265,
+          "reward_topple_risk": -0.27500325441360474
+        }
+      },
+      {
+        "behavior_policy": 236,
+        "result_policy": 237,
+        "maximum_trusted_metres": 158.0,
+        "actual_terminal_distance_m": null,
+        "submitted_rows": 181,
+        "unique_rows_optimized": 181,
+        "reward_components": {
+          "reward_progress": 15.799999999999972,
+          "reward_terminal": -5.0,
+          "reward_refuel": 1.0,
+          "reward_stall": 0.0,
+          "reward_topple_risk": -0.5
+        }
+      },
+      {
+        "behavior_policy": 237,
+        "result_policy": 238,
+        "maximum_trusted_metres": 159.0,
+        "actual_terminal_distance_m": null,
+        "submitted_rows": 177,
+        "unique_rows_optimized": 177,
+        "reward_components": {
+          "reward_progress": 15.899999999999972,
+          "reward_terminal": -5.0,
+          "reward_refuel": 1.0,
+          "reward_stall": 0.0,
+          "reward_topple_risk": -0.7001990079879761
+        }
+      },
+      {
+        "behavior_policy": 238,
+        "result_policy": 239,
+        "maximum_trusted_metres": 435.0,
+        "actual_terminal_distance_m": null,
+        "submitted_rows": 491,
+        "unique_rows_optimized": 491,
+        "reward_components": {
+          "reward_progress": 43.5000000000003,
+          "reward_terminal": -5.0,
+          "reward_refuel": 4.0,
+          "reward_stall": -0.02499220371246338,
+          "reward_topple_risk": -0.6793297529220581
+        }
+      },
+      {
+        "behavior_policy": 239,
+        "result_policy": 240,
+        "maximum_trusted_metres": 518.0,
+        "actual_terminal_distance_m": null,
+        "submitted_rows": 916,
+        "unique_rows_optimized": 916,
+        "reward_components": {
+          "reward_progress": 51.80000000000044,
+          "reward_terminal": -5.0,
+          "reward_refuel": 5.0,
+          "reward_stall": 0.0,
+          "reward_topple_risk": -0.20000100135803223
+        }
+      },
+      {
+        "behavior_policy": 240,
+        "result_policy": 241,
+        "maximum_trusted_metres": 205.0,
+        "actual_terminal_distance_m": null,
+        "submitted_rows": 230,
+        "unique_rows_optimized": 230,
+        "reward_components": {
+          "reward_progress": 20.50000000000002,
+          "reward_terminal": -5.0,
+          "reward_refuel": 2.0,
+          "reward_stall": 0.0,
+          "reward_topple_risk": -0.22499901056289673
+        }
+      },
+      {
+        "behavior_policy": 241,
+        "result_policy": 242,
+        "maximum_trusted_metres": 164.0,
+        "actual_terminal_distance_m": null,
+        "submitted_rows": 178,
+        "unique_rows_optimized": 160,
+        "reward_components": {
+          "reward_progress": 16.399999999999974,
+          "reward_terminal": -5.0,
+          "reward_refuel": 1.0,
+          "reward_stall": 0.0,
+          "reward_topple_risk": -0.14997947216033936
+        }
+      },
+      {
+        "behavior_policy": 242,
+        "result_policy": 243,
+        "maximum_trusted_metres": 340.0,
+        "actual_terminal_distance_m": null,
+        "submitted_rows": 424,
+        "unique_rows_optimized": 224,
+        "reward_components": {
+          "reward_progress": 34.00000000000017,
+          "reward_terminal": -5.0,
+          "reward_refuel": 3.0,
+          "reward_stall": -0.10917195081710816,
+          "reward_topple_risk": -1.0
+        }
+      }
+    ]
+  },
+  "post_upgrade_first10": {
+    "terminal_episodes": 10,
+    "chronological_maximum_trusted_metres": [
+      159.0,
+      310.0,
+      30.0,
+      167.0,
+      309.0,
+      518.0,
+      156.0,
+      158.0,
+      435.0,
+      156.0
+    ],
+    "mean_metres": 239.8,
+    "median_metres": 163.0,
+    "minimum_metres": 30.0,
+    "maximum_metres": 518.0,
+    "early_at_most170m_count": 6,
+    "early_at_most170m_rate": 0.6,
+    "passage_counts_at_least_metres": {
+      "410": 2,
+      "500": 1,
+      "517": 1,
+      "520": 0,
+      "530": 0
+    },
+    "passage_rates_at_least_metres": {
+      "410": 0.2,
+      "500": 0.1,
+      "517": 0.1,
+      "520": 0.0,
+      "530": 0.0
+    },
+    "submitted_rows": 2705,
+    "unique_rows_optimized": 2705,
+    "direct_optimizer_coverage": 1.0,
+    "unoptimized_submitted_rows": 0,
+    "kl_stopped_updates": 7,
+    "mean_final_full_batch_approx_kl": 0.012805200002140768,
+    "reward_components": {
+      "reward_progress": 239.8000000000008,
+      "reward_terminal": -50.0,
+      "reward_refuel": 18.0,
+      "reward_stall": -0.2250123381614685,
+      "reward_topple_risk": -4.054286539554596
+    },
+    "mean_return": 20.352070112228485,
+    "episodes": [
+      {
+        "behavior_policy": 223,
+        "result_policy": 224,
+        "maximum_trusted_metres": 159.0,
+        "actual_terminal_distance_m": null,
+        "submitted_rows": 176,
+        "unique_rows_optimized": 176,
+        "reward_components": {
+          "reward_progress": 15.89999999999997,
+          "reward_terminal": -5.0,
+          "reward_refuel": 1.0,
+          "reward_stall": 0.0,
+          "reward_topple_risk": -0.1749047040939331
+        }
+      },
+      {
+        "behavior_policy": 224,
+        "result_policy": 225,
+        "maximum_trusted_metres": 310.0,
+        "actual_terminal_distance_m": null,
+        "submitted_rows": 313,
+        "unique_rows_optimized": 313,
+        "reward_components": {
+          "reward_progress": 31.000000000000117,
+          "reward_terminal": -5.0,
+          "reward_refuel": 3.0,
+          "reward_stall": 0.0,
+          "reward_topple_risk": -0.17929452657699585
+        }
+      },
+      {
+        "behavior_policy": 225,
+        "result_policy": 226,
+        "maximum_trusted_metres": 30.0,
+        "actual_terminal_distance_m": null,
+        "submitted_rows": 124,
+        "unique_rows_optimized": 124,
+        "reward_components": {
+          "reward_progress": 3.0000000000000013,
+          "reward_terminal": -5.0,
+          "reward_refuel": 0.0,
+          "reward_stall": -0.180012845993042,
+          "reward_topple_risk": -1.0
+        }
+      },
+      {
+        "behavior_policy": 226,
+        "result_policy": 227,
+        "maximum_trusted_metres": 167.0,
+        "actual_terminal_distance_m": null,
+        "submitted_rows": 167,
+        "unique_rows_optimized": 167,
+        "reward_components": {
+          "reward_progress": 16.69999999999998,
+          "reward_terminal": -5.0,
+          "reward_refuel": 1.0,
+          "reward_stall": 0.0,
+          "reward_topple_risk": -0.15000450611114502
+        }
+      },
+      {
+        "behavior_policy": 227,
+        "result_policy": 228,
+        "maximum_trusted_metres": 309.0,
+        "actual_terminal_distance_m": null,
+        "submitted_rows": 314,
+        "unique_rows_optimized": 314,
+        "reward_components": {
+          "reward_progress": 30.900000000000116,
+          "reward_terminal": -5.0,
+          "reward_refuel": 3.0,
+          "reward_stall": 0.0,
+          "reward_topple_risk": -0.5749965310096741
+        }
+      },
+      {
+        "behavior_policy": 228,
+        "result_policy": 229,
+        "maximum_trusted_metres": 518.0,
+        "actual_terminal_distance_m": null,
+        "submitted_rows": 571,
+        "unique_rows_optimized": 571,
+        "reward_components": {
+          "reward_progress": 51.80000000000042,
+          "reward_terminal": -5.0,
+          "reward_refuel": 4.0,
+          "reward_stall": 0.0,
+          "reward_topple_risk": -0.3750830292701721
+        }
+      },
+      {
+        "behavior_policy": 229,
+        "result_policy": 230,
+        "maximum_trusted_metres": 156.0,
+        "actual_terminal_distance_m": null,
+        "submitted_rows": 172,
+        "unique_rows_optimized": 172,
+        "reward_components": {
+          "reward_progress": 15.599999999999971,
+          "reward_terminal": -5.0,
+          "reward_refuel": 1.0,
+          "reward_stall": 0.0,
+          "reward_topple_risk": -0.1250770092010498
+        }
+      },
+      {
+        "behavior_policy": 230,
+        "result_policy": 231,
+        "maximum_trusted_metres": 158.0,
+        "actual_terminal_distance_m": null,
+        "submitted_rows": 175,
+        "unique_rows_optimized": 175,
+        "reward_components": {
+          "reward_progress": 15.79999999999997,
+          "reward_terminal": -5.0,
+          "reward_refuel": 1.0,
+          "reward_stall": 0.0,
+          "reward_topple_risk": -0.44992274045944214
+        }
+      },
+      {
+        "behavior_policy": 231,
+        "result_policy": 232,
+        "maximum_trusted_metres": 435.0,
+        "actual_terminal_distance_m": null,
+        "submitted_rows": 520,
+        "unique_rows_optimized": 520,
+        "reward_components": {
+          "reward_progress": 43.50000000000029,
+          "reward_terminal": -5.0,
+          "reward_refuel": 3.0,
+          "reward_stall": -0.044999492168426525,
+          "reward_topple_risk": -0.8250352740287781
+        }
+      },
+      {
+        "behavior_policy": 232,
+        "result_policy": 233,
+        "maximum_trusted_metres": 156.0,
+        "actual_terminal_distance_m": null,
+        "submitted_rows": 173,
+        "unique_rows_optimized": 173,
+        "reward_components": {
+          "reward_progress": 15.599999999999973,
+          "reward_terminal": -5.0,
+          "reward_refuel": 1.0,
+          "reward_stall": 0.0,
+          "reward_topple_risk": -0.19996821880340576
+        }
+      }
+    ]
+  },
+  "post_upgrade_second10": {
+    "terminal_episodes": 10,
+    "chronological_maximum_trusted_metres": [
+      134.0,
+      538.0,
+      168.0,
+      158.0,
+      159.0,
+      435.0,
+      518.0,
+      205.0,
+      164.0,
+      340.0
+    ],
+    "mean_metres": 281.9,
+    "median_metres": 186.5,
+    "minimum_metres": 134.0,
+    "maximum_metres": 538.0,
+    "early_at_most170m_count": 5,
+    "early_at_most170m_rate": 0.5,
+    "passage_counts_at_least_metres": {
+      "410": 3,
+      "500": 2,
+      "517": 2,
+      "520": 1,
+      "530": 1
+    },
+    "passage_rates_at_least_metres": {
+      "410": 0.3,
+      "500": 0.2,
+      "517": 0.2,
+      "520": 0.1,
+      "530": 0.1
+    },
+    "submitted_rows": 3915,
+    "unique_rows_optimized": 3697,
+    "direct_optimizer_coverage": 0.9443167305236271,
+    "unoptimized_submitted_rows": 218,
+    "kl_stopped_updates": 6,
+    "mean_final_full_batch_approx_kl": 0.01583835972828445,
+    "reward_components": {
+      "reward_progress": 281.9000000000012,
+      "reward_terminal": -50.0,
+      "reward_refuel": 24.0,
+      "reward_stall": -0.3825580954551697,
+      "reward_topple_risk": -4.354497492313385
+    },
+    "mean_return": 25.116294441223285,
+    "episodes": [
+      {
+        "behavior_policy": 233,
+        "result_policy": 234,
+        "maximum_trusted_metres": 134.0,
+        "actual_terminal_distance_m": null,
+        "submitted_rows": 160,
+        "unique_rows_optimized": 160,
+        "reward_components": {
+          "reward_progress": 13.39999999999998,
+          "reward_terminal": -5.0,
+          "reward_refuel": 1.0,
+          "reward_stall": 0.0,
+          "reward_topple_risk": -0.09997802972793579
+        }
+      },
+      {
+        "behavior_policy": 234,
+        "result_policy": 235,
+        "maximum_trusted_metres": 538.0,
+        "actual_terminal_distance_m": null,
+        "submitted_rows": 914,
+        "unique_rows_optimized": 914,
+        "reward_components": {
+          "reward_progress": 53.800000000000445,
+          "reward_terminal": -5.0,
+          "reward_refuel": 5.0,
+          "reward_stall": -0.08420100212097169,
+          "reward_topple_risk": -0.525007963180542
+        }
+      },
+      {
+        "behavior_policy": 235,
+        "result_policy": 236,
+        "maximum_trusted_metres": 168.0,
+        "actual_terminal_distance_m": null,
+        "submitted_rows": 244,
+        "unique_rows_optimized": 244,
+        "reward_components": {
+          "reward_progress": 16.799999999999983,
+          "reward_terminal": -5.0,
+          "reward_refuel": 1.0,
+          "reward_stall": -0.1641929388046265,
+          "reward_topple_risk": -0.27500325441360474
+        }
+      },
+      {
+        "behavior_policy": 236,
+        "result_policy": 237,
+        "maximum_trusted_metres": 158.0,
+        "actual_terminal_distance_m": null,
+        "submitted_rows": 181,
+        "unique_rows_optimized": 181,
+        "reward_components": {
+          "reward_progress": 15.799999999999972,
+          "reward_terminal": -5.0,
+          "reward_refuel": 1.0,
+          "reward_stall": 0.0,
+          "reward_topple_risk": -0.5
+        }
+      },
+      {
+        "behavior_policy": 237,
+        "result_policy": 238,
+        "maximum_trusted_metres": 159.0,
+        "actual_terminal_distance_m": null,
+        "submitted_rows": 177,
+        "unique_rows_optimized": 177,
+        "reward_components": {
+          "reward_progress": 15.899999999999972,
+          "reward_terminal": -5.0,
+          "reward_refuel": 1.0,
+          "reward_stall": 0.0,
+          "reward_topple_risk": -0.7001990079879761
+        }
+      },
+      {
+        "behavior_policy": 238,
+        "result_policy": 239,
+        "maximum_trusted_metres": 435.0,
+        "actual_terminal_distance_m": null,
+        "submitted_rows": 491,
+        "unique_rows_optimized": 491,
+        "reward_components": {
+          "reward_progress": 43.5000000000003,
+          "reward_terminal": -5.0,
+          "reward_refuel": 4.0,
+          "reward_stall": -0.02499220371246338,
+          "reward_topple_risk": -0.6793297529220581
+        }
+      },
+      {
+        "behavior_policy": 239,
+        "result_policy": 240,
+        "maximum_trusted_metres": 518.0,
+        "actual_terminal_distance_m": null,
+        "submitted_rows": 916,
+        "unique_rows_optimized": 916,
+        "reward_components": {
+          "reward_progress": 51.80000000000044,
+          "reward_terminal": -5.0,
+          "reward_refuel": 5.0,
+          "reward_stall": 0.0,
+          "reward_topple_risk": -0.20000100135803223
+        }
+      },
+      {
+        "behavior_policy": 240,
+        "result_policy": 241,
+        "maximum_trusted_metres": 205.0,
+        "actual_terminal_distance_m": null,
+        "submitted_rows": 230,
+        "unique_rows_optimized": 230,
+        "reward_components": {
+          "reward_progress": 20.50000000000002,
+          "reward_terminal": -5.0,
+          "reward_refuel": 2.0,
+          "reward_stall": 0.0,
+          "reward_topple_risk": -0.22499901056289673
+        }
+      },
+      {
+        "behavior_policy": 241,
+        "result_policy": 242,
+        "maximum_trusted_metres": 164.0,
+        "actual_terminal_distance_m": null,
+        "submitted_rows": 178,
+        "unique_rows_optimized": 160,
+        "reward_components": {
+          "reward_progress": 16.399999999999974,
+          "reward_terminal": -5.0,
+          "reward_refuel": 1.0,
+          "reward_stall": 0.0,
+          "reward_topple_risk": -0.14997947216033936
+        }
+      },
+      {
+        "behavior_policy": 242,
+        "result_policy": 243,
+        "maximum_trusted_metres": 340.0,
+        "actual_terminal_distance_m": null,
+        "submitted_rows": 424,
+        "unique_rows_optimized": 224,
+        "reward_components": {
+          "reward_progress": 34.00000000000017,
+          "reward_terminal": -5.0,
+          "reward_refuel": 3.0,
+          "reward_stall": -0.10917195081710816,
+          "reward_topple_risk": -1.0
+        }
+      }
+    ]
+  },
+  "differences": {
+    "all_post_minus_all_pre_mean_metres": -128.0590909090909,
+    "all_post_minus_all_pre_median_metres": -193.5,
+    "post_second10_minus_first10_mean_metres": 42.099999999999966,
+    "post_second10_minus_first10_median_metres": 23.5,
+    "post_second10_minus_first10_maximum_metres": 20.0
+  },
+  "censored_completed_updates": [
+    {
+      "run": "artifacts/hcr-10hz-026",
+      "behavior_policy": 216,
+      "result_policy": 217,
+      "maximum_trusted_metres": 202.0,
+      "submitted_rows": 224,
+      "unique_rows_optimized": 224,
+      "reason": "environment_truncation",
+      "scope": "Completed durable update with censored episode endpoint; excluded from terminal means, medians and terminal passage rates."
+    },
+    {
+      "run": "artifacts/hcr-10hz-027",
+      "behavior_policy": 243,
+      "result_policy": 244,
+      "maximum_trusted_metres": 298.0,
+      "submitted_rows": 310,
+      "unique_rows_optimized": 310,
+      "reason": "time_limit",
+      "scope": "Completed durable update with censored episode endpoint; excluded from terminal means, medians and terminal passage rates."
+    }
+  ],
+  "run027_final_training_totals": {
+    "completed_updates": 21,
+    "terminal_updates": 20,
+    "truncated_updates": 1,
+    "last_policy_version": 244,
+    "all_submitted_rows": 6930,
+    "all_unique_optimizer_rows": 6712,
+    "final_status": "completed",
+    "original_environment_closed": true,
+    "failed_collection_attempts": 0,
+    "discarded_completed_steps_known": 0
+  },
+  "final_findings": [
+    {
+      "finding": "Later post-upgrade terminal distances improve descriptively within the unchanged upgraded condition.",
+      "evidence": "First10 mean239.8m/median163.0m becomes second10 mean281.9m/median186.5m; gains are42.1m mean and23.5m median. Early\u2264170m terminals decline only6/10\u21925/10.",
+      "limit": "This is an observed training trajectory, not proof that learning caused the change. The second cohort remains inconsistent."
+    },
+    {
+      "finding": "The upgraded final distribution remains below the immediate pre-upgrade terminal reference.",
+      "evidence": "Run02611 terminals mean388.91m/median361m; run02720 terminals mean260.85m/median167.5m. Finalpost best538m exceeds prebest518m, but the higher record does not reverse the lower mean/median."
+    },
+    {
+      "finding": "The hill was passed once beyond520m and530m, not reliably solved.",
+      "evidence": "Of20post-upgrade terminals,3reach\u2265517m,1reaches\u2265520m and1reaches\u2265530m. The unique538m episode is behavior234\u2192checkpoint235. Beforeupgrades,2/11reach\u2265517m and0reach520/530m.",
+      "limit": "All threshold comparisons use\u2265 consistently. A single successful passage is not a success-rate guarantee."
+    },
+    {
+      "finding": "The early-failure and reward-onset evidence remains relevant, but does not prove a reward bug.",
+      "evidence": "The earlier independently audited11post episodes contain six rapid-pitch corridor failures at134\u2013167m and a separate30m upset. Firsttopplecost occurred above90degrees in9/11. That analysis also showed higher entropy, slightly lower accelerator share, and complete direct optimizer coverage in those11updates.",
+      "limit": "Those pose/action measurements cover the earlier11episode snapshot; no unseen pose behavior is imputed to the later9terminal episodes."
+    },
+    {
+      "finding": "Later PPO coverage is high but not perfect.",
+      "evidence": "First10post rows optimized2705/2705; second10optimized3697/3915, leaving218rows without direct optimizer exposure. All20terminal coverage is6402/6620.",
+      "limit": "Preserve the KL early-stop guard. Coverage alone neither proves nor disproves useful learning."
+    }
+  ],
+  "next_reward_recommendation": {
+    "apply_in_closed_window": false,
+    "new_trial_authorized_by_this_report": false,
+    "decision": "Do not claim or deploy a reward fix from these results. The next reward experiment, if separately resumed and authorized, should evaluate earlier rate-aware outward-pitch warning rather than a blanket cost increase, general stagnation cost, or action-specific penalty.",
+    "why": "Repeated rapid pitch in the early post-upgrade corridor and audited cost onset after90degrees support examining timing. The later cohort improves somewhat and reaches538m once, so rewards are not shown to be broken and a stronger global penalty could suppress useful recovery.",
+    "concrete_offline_candidate": {
+      "name": "rate_aware_early_topple_warning",
+      "screening_only_thresholds": {
+        "minimum_abs_angle_deg": 45,
+        "minimum_outward_rate_deg_s": 120,
+        "minimum_consecutive_source_intervals": 2,
+        "projection_horizon_seconds": 0.1,
+        "minimum_projected_abs_angle_deg": 75
+      },
+      "threshold_status": "Unvalidated design hypotheses; not recommended production values and not applied.",
+      "cost_and_caps": "Keep existing0.25reward/s and share the existing0.5incident/1.0episode caps with current topple cost. Avoid double-charging and never backfill intervals before warning evidence exists.",
+      "guards": "Retain accepted-pose confidence, sameepisode/stream/history, missing/deferred reset, sourcegap and wrapped45degree/360degree-per-second ambiguity rules; all pipeline freshness/lease guards remain unchanged.",
+      "required_negative_controls": [
+        "Recovered near10m positive-pitch episode that later reached435m.",
+        "The538m passage and its slow517\u2192530m section.",
+        "Ordinary pre/post-upgrade hill tilts and successful134\u2013167m crossings.",
+        "Missing-distance and ambiguous-motion intervals."
+      ],
+      "advance_condition": "First demonstrate earlier onset on repeated harmful rotations with limited extra charges on successful recoveries using fixed archived data; then use focused realframe/native validation at a stopped boundary. A new experiment is outside this expiredwindow."
+    },
+    "not_recommended": [
+      "Blanket acceleration, brake, upright or speed reward.",
+      "Increasing all topplecosts solely because current mean distance is low.",
+      "General stagnation penalty as the primary answer to rapid nose-down failures.",
+      "Changing physical-force assumptions based only on bodyangle."
+    ]
+  },
+  "scope_limits": [
+    "The untrained native validation episodes at129m and161m remain excluded from all learning and terminal-cohort statistics.",
+    "Sourceframes/contact/airborne status were not newly inspected for this final aggregate review.",
+    "Terminal overlays hide actual endpoint distance; no final metres are invented.",
+    "The deadline298mtruncation is censored, not a late poor driving result."
+  ],
+  "operations": {
+    "source_configuration_changes": false,
+    "new_runs": false,
+    "trials_or_tests": false,
+    "device_actions": false,
+    "preview_operations": false
+  }
+}

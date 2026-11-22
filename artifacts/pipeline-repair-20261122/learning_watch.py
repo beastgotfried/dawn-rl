@@ -21,6 +21,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 COMPONENTS = ('reward_progress', 'reward_terminal', 'reward_refuel', 'reward_stall', 'reward_topple_risk')
+OPERATING_CONDITIONS = ROOT/'artifacts/pipeline-repair-20261122/operating-conditions.json'
 
 
 def number(value):
@@ -33,6 +34,57 @@ def digest(data):
 
 def config_fingerprint(config):
     return digest(json.dumps(config, sort_keys=True, separators=(',', ':')).encode())
+
+
+def cohort_fingerprint(configuration_fingerprint, operating_condition_id):
+    if configuration_fingerprint is None:
+        return None
+    return digest(json.dumps([configuration_fingerprint, operating_condition_id], separators=(',', ':')).encode())
+
+
+def condition_id(record):
+    # Absence of a condition record is not evidence that two runs share physics.
+    return record.get('operating_condition_id') or 'unverified-run:'+record['run']
+
+
+def cohort_key(record):
+    return cohort_fingerprint(record.get('configuration_fingerprint'), condition_id(record))
+
+
+def operating_condition(run, registry):
+    record = registry.get('runs', {}).get(run)
+    if record is None:
+        return {'operating_condition_id':'unverified-run:'+run,
+                'operating_condition_verified':False,
+                'operating_condition_scope':'No bound condition evidence; isolated to this run.'}
+    if not isinstance(record, dict) or not isinstance(record.get('operating_condition_id'), str) or not record['operating_condition_id'].strip():
+        raise ValueError('Operating-condition record needs a nonempty identity: '+run)
+    refs = record.get('evidence')
+    if not isinstance(refs, list) or not refs:
+        raise ValueError('Operating-condition identity needs hash-bound evidence: '+run)
+    for ref in refs:
+        if not isinstance(ref, dict) or not isinstance(ref.get('path'), str):
+            raise ValueError('Invalid operating-condition evidence reference: '+run)
+        path = Path(ref['path']); path = path if path.is_absolute() else ROOT/path
+        if not path.is_file() or digest(path.read_bytes()) != ref.get('sha256'):
+            raise ValueError('Operating-condition evidence is absent or changed: '+run)
+    return {'operating_condition_id':record['operating_condition_id'],
+            'operating_condition_verified':True,
+            'operating_condition_scope':record.get('description'),
+            'operating_condition_evidence':refs}
+
+
+def bind_operating_conditions(episodes, runs, registry, warnings):
+    if not isinstance(registry, dict) or registry.get('schema_version') != 1 or not isinstance(registry.get('runs'), dict):
+        raise ValueError('Invalid operating-condition registry')
+    identities = {}
+    for run in sorted({row['run'] for row in [*runs, *episodes]}):
+        identities[run] = operating_condition(run, registry)
+        if not identities[run]['operating_condition_verified']:
+            warnings.append(run+': operating conditions unbound; cross-run pooling disabled')
+    for row in [*runs, *episodes]:
+        row.update(identities[row['run']])
+        row['cohort_fingerprint'] = cohort_key(row)
 
 
 def relative(path):
@@ -273,18 +325,25 @@ def aggregate(episodes):
             'last_trusted_distance_100m_bands': dict(Counter(str(100*int(e['last_trusted_metres']//100))+'–'+str(100*int(e['last_trusted_metres']//100)+99)+' m' for e in episodes if number(e['last_trusted_metres'])))}
 
 
-def compare_cohorts(episodes, group_size, fingerprint=None):
-    # The latest configuration is the only eligible tuning comparison. A config
-    # change starts a fresh cohort; historical configs remain visible on chart.
-    same = [e for e in episodes if e['configuration_fingerprint'] == fingerprint]
+def compare_cohorts(episodes, group_size, fingerprint=None, operating_condition_id=None):
+    # Both configuration and operating condition must match. An unbound run is
+    # isolated rather than assumed to share another run's vehicle/settings.
+    configured = [e for e in episodes if e['configuration_fingerprint'] == fingerprint]
+    if operating_condition_id is None and configured:
+        operating_condition_id = condition_id(configured[-1])
+    same = [e for e in configured if condition_id(e) == operating_condition_id]
     terminals = [e for e in same if e['terminal']]
-    result = {'configuration_fingerprint': fingerprint, 'terminal_count': len(terminals),
+    result = {'configuration_fingerprint': fingerprint,
+              'operating_condition_id':operating_condition_id,
+              'cohort_fingerprint':cohort_fingerprint(fingerprint, operating_condition_id),
+              'configuration_terminal_count':sum(e['terminal'] for e in configured),
+              'terminal_count': len(terminals),
               'required_terminals_per_disjoint_cohort': group_size, 'cohorts_disjoint': True,
               'status': 'insufficient_terminal_evidence', 'tuning_recommendation': None,
               'recommendation_is_automatic_action': False,
               'scope': 'Descriptive changing-policy training cohorts, not a randomized fixed-policy evaluation. Return is never a tuning trigger.'}
     if len(terminals) < 2*group_size:
-        result['reason'] = f'Need {2*group_size} terminal episodes under one configuration; have {len(terminals)}. Truncations are censored, not failures.'
+        result['reason'] = f'Need {2*group_size} terminal episodes under one configuration and operating condition; have {len(terminals)}. Truncations are censored, not failures.'
         return result
     earlier = terminals[-2*group_size:-group_size]
     later = terminals[-group_size:]
@@ -317,12 +376,13 @@ def rolling_terminal_statistics(episodes, size=10):
     for episode in episodes:
         if not episode['terminal']:
             continue
-        group=groups.setdefault(episode['configuration_fingerprint'],[])
+        group=groups.setdefault(cohort_key(episode),[])
         group.append(episode)
         if len(group)>=size:
             recent=group[-size:]
             values=aggregate(recent)
             result.append({'ordinal':episode['ordinal'],'configuration_fingerprint':episode['configuration_fingerprint'],
+                           'operating_condition_id':condition_id(episode),'cohort_fingerprint':cohort_key(episode),
                            'terminal_window_size':size,'median_maximum_trusted_metres':values['median_maximum_trusted_metres'],
                            'mean_maximum_trusted_metres':values['mean_maximum_trusted_metres'],
                            'beyond_410_rate':values['beyond_410_rate'],'beyond_500_rate':values['beyond_500_rate']})
@@ -331,20 +391,23 @@ def rolling_terminal_statistics(episodes, size=10):
 
 def diagnostic_checklist(episodes, comparison):
     eligible = comparison['status'] in ('descriptive_decline_in_disjoint_cohorts', 'descriptive_stagnation_in_disjoint_cohorts')
-    current = [e for e in episodes if e['configuration_fingerprint'] == comparison['configuration_fingerprint']]
+    current = [e for e in episodes if cohort_key(e) == comparison['cohort_fingerprint']]
     terminal = [e for e in current if e['terminal']]
     a = comparison.get('earlier', {})
     b = comparison.get('later', aggregate(terminal))
     return {'assessment_status':'evidence_review_due' if eligible else 'descriptive_checks_only_no_stagnation_conclusion',
             'configuration_fingerprint': comparison['configuration_fingerprint'],
-            'current_configuration_terminal_count': len(terminal),
+            'operating_condition_id':comparison['operating_condition_id'],
+            'cohort_fingerprint':comparison['cohort_fingerprint'],
+            'current_condition_terminal_count': len(terminal),
+            'current_configuration_terminal_count':comparison['configuration_terminal_count'],
             'eligible_for_stagnation_review':eligible,
             'checks':[
                 {'topic':'Reward components versus metres', 'evidence':{'earlier_mean_return':a.get('mean_return'),'later_mean_return':b.get('mean_return'),'earlier_mean_max_metres':a.get('mean_maximum_trusted_metres'),'later_mean_max_metres':b.get('mean_maximum_trusted_metres'),'later_components':b.get('reward_component_totals')}, 'question':'Does refuel reward grow while metres and threshold crossing stay flat? Keep stall/topple costs separate; higher return alone is not better driving.'},
                 {'topic':'Topple cost timing', 'evidence':{'later_risk_episode_rate':b.get('confirmed_topple_risk_episode_rate'),'later_median_seconds_first_confirmation_to_terminal':b.get('median_terminal_after_first_risk_confirmation_seconds')}, 'question':'Inspect confirmed risk bouts and cost onset against the approach to terminal. Angles are not contact/terrain truth, so this alone cannot establish that the penalty was too late.'},
                 {'topic':'Terrain or distance bottleneck', 'evidence':{'earlier_last_trusted_100m_bands':a.get('last_trusted_distance_100m_bands'),'later_last_trusted_100m_bands':b.get('last_trusted_distance_100m_bands')}, 'question':'Do repeated terminal episodes cluster near the same section with similar action/tilt traces? Last readable distance can precede death; bands suggest review locations, not a proven terrain cause.'},
                 {'topic':'Optimizer coverage, KL and entropy', 'evidence':{'later_direct_coverage':b.get('direct_optimizer_row_coverage'),'later_kl_stopped_updates':b.get('kl_stopped_updates'),'later_mean_full_batch_kl':b.get('mean_final_full_batch_approx_kl'),'earlier_entropy':a.get('mean_sampling_entropy_nats'),'later_entropy':b.get('mean_sampling_entropy_nats')}, 'question':'Check whether poor direct row inclusion, KL early stopping or collapsing sampling entropy accompanies weak distance gains before attributing the problem to rewards.'},
-                {'topic':'Censoring and distance visibility', 'evidence':{'current_configuration_boundary_counts':dict(Counter(e['boundary'] for e in current)),'earlier_trusted_distance_fraction':a.get('trusted_distance_row_fraction'),'later_trusted_distance_fraction':b.get('trusted_distance_row_fraction')}, 'question':'Keep clock/time/step resets out of terminal failure cohorts and inspect missing-distance coverage. A short censored rollout or unreadable terminal is not evidence of poor driving.'},
+                {'topic':'Censoring and distance visibility', 'evidence':{'current_condition_boundary_counts':dict(Counter(e['boundary'] for e in current)),'earlier_trusted_distance_fraction':a.get('trusted_distance_row_fraction'),'later_trusted_distance_fraction':b.get('trusted_distance_row_fraction')}, 'question':'Keep clock/time/step resets out of terminal failure cohorts and inspect missing-distance coverage. A short censored rollout or unreadable terminal is not evidence of poor driving.'},
                 {'topic':'Stall rule already active after three seconds', 'evidence':{'later_measured_near_vertical_seconds':b.get('near_vertical_same_distance_seconds'),'later_measured_near_vertical_time_fraction':b.get('near_vertical_time_fraction')}, 'question':'Review real near-vertical, unchanged-distance bouts. General low-speed or horizontal stalls are outside this measurement; do not claim that lowering the existing three-second grace fixes unmeasured behavior.'}]}
 
 
@@ -380,7 +443,7 @@ const D=__DATA__;const $=id=>document.getElementById(id);const fmt=(x,n=1)=>type
 $('subtitle').textContent='Generated '+D.generated_at_utc+' · window '+(D.window_id??'unknown');
 $('stats').innerHTML=[['Checkpointed episodes',D.episodes.length],['Terminal episodes',D.episodes.filter(e=>e.terminal).length],['Censored episodes',D.episodes.filter(e=>e.truncated).length],['Best trusted metres',fmt(Math.max(...D.episodes.map(e=>e.maximum_trusted_metres??0)))],['Direct optimizer coverage',D.overall.direct_optimizer_row_coverage===null?'unknown':fmt(100*D.overall.direct_optimizer_row_coverage)+'%']].map(([k,v])=>'<div class="stat"><strong>'+esc(v)+'</strong>'+esc(k)+'</div>').join('');
 $('verdict').textContent=C.status.replaceAll('_',' ');$('reason').textContent=C.reason;
-$('cohorts').textContent='Requires '+C.required_terminals_per_disjoint_cohort+' earlier and '+C.required_terminals_per_disjoint_cohort+' later terminal episodes under one identical configuration. Available: '+C.terminal_count+'. '+C.scope;
+$('cohorts').textContent='Requires '+C.required_terminals_per_disjoint_cohort+' earlier and '+C.required_terminals_per_disjoint_cohort+' later terminal episodes under one identical configuration and operating condition. Available: '+C.terminal_count+'. '+C.scope;
 if(C.earlier){const keys=[['Median max metres','median_maximum_trusted_metres'],['Beyond410 rate','beyond_410_rate'],['Beyond500 rate','beyond_500_rate'],['Median progress m/s','median_progress_m_per_s'],['Stall time fraction','near_vertical_time_fraction'],['Topple-risk episode rate','confirmed_topple_risk_episode_rate'],['Mean policy entropy','mean_sampling_entropy_nats']];$('comparison').innerHTML='<table><tr><th>Measure</th><th>Earlier</th><th>Later</th></tr>'+keys.map(([label,key])=>'<tr><td>'+label+'</td><td>'+fmt(C.earlier[key],3)+'</td><td>'+fmt(C.later[key],3)+'</td></tr>').join('')+'</table>'}
 $('recommendation').textContent=C.tuning_recommendation?C.tuning_recommendation.reasons.join(' ')+' '+C.tuning_recommendation.requires:'No parameter change is recommended from this snapshot. Shaped return alone never triggers tuning.';
 const cols=[['Episode',e=>e.ordinal],['Policy',e=>e.behavior_policy+' → '+e.result_policy],['Max m',e=>fmt(e.maximum_trusted_metres)],['End',e=>e.boundary],['m/s',e=>fmt(e.measured_net_progress_m_per_s,2)],['Stall s',e=>fmt(e.near_vertical_same_distance_seconds)],['Risk bouts',e=>e.topple_risk_confirmation_bouts],['Entropy',e=>fmt(e.sampling_policy_entropy_nats,3)],['Direct rows',e=>e.direct_optimizer_unique_rows+'/'+e.rows]];
@@ -391,7 +454,7 @@ const theme=getComputedStyle(document.body),color=(name,fallback)=>theme.getProp
 for(let m=0;m<=maxY;m+=100){shape('line',{x1:left,x2:right,y1:y(m),y2:y(m),stroke:grid});shape('text',{x:left-10,y:y(m)+5,fill:label,'text-anchor':'end','font-size':12},m)}
 for(const m of [410,500]){shape('line',{x1:left,x2:right,y1:y(m),y2:y(m),stroke:label,'stroke-dasharray':'5 5'});shape('text',{x:right,y:y(m)-5,fill:label,'text-anchor':'end','font-size':12},m+' m')}
 if(base.length){const sep=(x(base.length-1)+x(base.length))/2;shape('line',{x1:sep,x2:sep,y1:plotTop,y2:bottom,stroke:orange,'stroke-dasharray':'3 5'})}
-let medianPath='',priorConfig=null;for(const item of D.rolling_terminal_statistics){medianPath+=(priorConfig===item.configuration_fingerprint?'L':'M')+x(base.length+item.ordinal-1)+' '+y(item.median_maximum_trusted_metres)+' ';priorConfig=item.configuration_fingerprint}if(medianPath)shape('path',{d:medianPath,fill:'none',stroke:purple,'stroke-width':3,opacity:.85});points.forEach((e,i)=>{if(e.maximum_trusted_metres===null)return;const color=e.canary?orange:green;const n=shape('circle',{cx:x(i),cy:y(e.maximum_trusted_metres),r:5,fill:e.truncated?surface:color,stroke:color,'stroke-width':2,tabindex:0});const detail=(e.canary?'Frozen canary '+(e.rollout_index+1):'Episode '+e.ordinal)+' · '+fmt(e.maximum_trusted_metres)+' m · '+e.boundary+' · policy '+e.behavior_policy+' · '+fmt(e.measured_net_progress_m_per_s,2)+' m/s · near-vertical same-distance '+fmt(e.near_vertical_same_distance_seconds)+' s · confirmed risk bouts '+(e.topple_risk_confirmation_bouts??'unknown')+' · '+e.run;const title=document.createElementNS(NS,'title');title.textContent=detail;n.append(title);for(const event of ['pointerenter','focus','click'])n.addEventListener(event,()=>$('detail').textContent=detail);if(points.length<=25||i===0||i===points.length-1||i%Math.ceil(points.length/15)===0)shape('text',{x:x(i),y:bottom+23,fill:label,'text-anchor':'middle','font-size':11},e.canary?'C'+(i+1):e.ordinal)});shape('text',{x:(left+right)/2,y:bottom+50,fill:label,'text-anchor':'middle','font-size':13},'Canary reference, then chronological checkpointed training episodes');
+let medianPath='',priorConfig=null;for(const item of D.rolling_terminal_statistics){medianPath+=(priorConfig===item.cohort_fingerprint?'L':'M')+x(base.length+item.ordinal-1)+' '+y(item.median_maximum_trusted_metres)+' ';priorConfig=item.cohort_fingerprint}if(medianPath)shape('path',{d:medianPath,fill:'none',stroke:purple,'stroke-width':3,opacity:.85});points.forEach((e,i)=>{if(e.maximum_trusted_metres===null)return;const color=e.canary?orange:green;const n=shape('circle',{cx:x(i),cy:y(e.maximum_trusted_metres),r:5,fill:e.truncated?surface:color,stroke:color,'stroke-width':2,tabindex:0});const detail=(e.canary?'Frozen canary '+(e.rollout_index+1):'Episode '+e.ordinal)+' · '+fmt(e.maximum_trusted_metres)+' m · '+e.boundary+' · policy '+e.behavior_policy+' · '+fmt(e.measured_net_progress_m_per_s,2)+' m/s · near-vertical same-distance '+fmt(e.near_vertical_same_distance_seconds)+' s · confirmed risk bouts '+(e.topple_risk_confirmation_bouts??'unknown')+' · '+e.run;const title=document.createElementNS(NS,'title');title.textContent=detail;n.append(title);for(const event of ['pointerenter','focus','click'])n.addEventListener(event,()=>$('detail').textContent=detail);if(points.length<=25||i===0||i===points.length-1||i%Math.ceil(points.length/15)===0)shape('text',{x:x(i),y:bottom+23,fill:label,'text-anchor':'middle','font-size':11},e.canary?'C'+(i+1):e.ordinal)});shape('text',{x:(left+right)/2,y:bottom+50,fill:label,'text-anchor':'middle','font-size':13},'Canary reference, then chronological checkpointed training episodes');
 </script></html>'''
 
 
@@ -408,11 +471,12 @@ def atomic_write(path, contents):
 def active_configuration(manifest, runs):
     active = Path(manifest['run_dir'])
     active = active if active.is_absolute() else ROOT/active
-    info = next((row for row in runs if (ROOT/row['run']).resolve()==active.resolve()
-                 and row.get('configuration_fingerprint')), None)
+    info = next((row for row in runs if (ROOT/row['run']).resolve()==active.resolve()), None)
     saved = active/'configuration.json'
     if info:
-        return {**info, 'identity_source':'active_run_saved_configuration'}
+        return {**info, 'configuration_fingerprint':info.get('configuration_fingerprint'),
+                'reward_settings':info.get('reward_settings',{}),
+                'identity_source':'active_run_saved_configuration' if info.get('configuration_fingerprint') else 'active_run_configuration_not_yet_available'}
     if saved.is_file():
         raw = saved.read_bytes(); config = json.loads(raw)
         return {'run':relative(active),'configuration_sha256':digest(raw),
@@ -432,15 +496,23 @@ def write_snapshot(args):
     for name in dict.fromkeys(run_paths):
         run=Path(name);run=run if run.is_absolute() else ROOT/run
         group,info=read_training_run(run,warnings);episodes.extend(group);runs.append(info)
+    registry_path=getattr(args,'operating_conditions',OPERATING_CONDITIONS)
+    registry=load(registry_path) if registry_path.is_file() else {'schema_version':1,'runs':{}}
+    bind_operating_conditions(episodes,runs,registry,warnings)
     for i,e in enumerate(episodes,1):
         e['ordinal']=i;e['id']=e['run']+':'+str(e['rollout_index'])
     active=active_configuration(manifest,runs)
-    comparison=compare_cohorts(episodes,args.cohort_size,active['configuration_fingerprint'])
+    active.update(operating_condition(active['run'],registry))
+    active['cohort_fingerprint']=cohort_key(active)
+    comparison=compare_cohorts(episodes,args.cohort_size,active['configuration_fingerprint'],active['operating_condition_id'])
     reference=read_canary(args.canary,comparison['configuration_fingerprint'],warnings)
-    data={'schema_version':2,'generated_at_utc':datetime.now(timezone.utc).isoformat(),
+    canary_condition=operating_condition(relative(args.canary),registry)
+    reference.update(canary_condition, same_operating_condition=canary_condition['operating_condition_id']==active['operating_condition_id'])
+    data={'schema_version':3,'generated_at_utc':datetime.now(timezone.utc).isoformat(),
           'window_id':manifest.get('window_id'),'manifest':relative(args.manifest),
           'active_run':manifest['run_dir'],'active_configuration':active,
           'fixed_cutoff_utc':manifest.get('monitor_stop_after_utc'),
+          'operating_conditions_registry':{'path':relative(registry_path),'sha256':digest(registry_path.read_bytes()) if registry_path.is_file() else None},
           'scope':'Completed checkpointed update events only; startup, failed partials and uncheckpointed work excluded.',
           'durability_evidence':'update_completed is emitted only after save_checkpoint. No checkpoint/Torch load or status inference.',
           'runs':runs,'episodes':episodes,'overall':aggregate(episodes),
@@ -456,6 +528,7 @@ def write_snapshot(args):
                         'Confirmed topple-risk bouts are consecutive image-angle confirmation intervals, not verified physical overturns or causes of death.',
                         'Sampling entropy and direct optimizer row coverage are reported separately from empirical action frequencies and submitted row counts.',
                         'Two disjoint terminal cohorts are a descriptive monitoring threshold, not statistical proof. Changing policies, censoring and adaptive inspection limit causal inference.',
+                        'Configuration equality alone does not establish equal vehicle/settings; unbound operating conditions are isolated by run.',
                         'The three frozen-policy167 canary episodes are an underpowered reference. No tuning action, device action or source/configuration modification is performed.']}
     json_path=args.output/'summary.json';html_path=args.output/'index.html'
     atomic_write(json_path,json.dumps(data,indent=2,allow_nan=False)+'\n')
@@ -469,6 +542,7 @@ def main():
     parser.add_argument('--manifest',type=Path,default=ROOT/'artifacts/native-session-002/active-monitor.json')
     parser.add_argument('--output',type=Path,default=ROOT/'artifacts/pipeline-repair-20261122/learning-watch')
     parser.add_argument('--canary',type=Path,default=ROOT/'artifacts/pipeline-repair-20261122/native-10hz-topple-003')
+    parser.add_argument('--operating-conditions',type=Path,default=OPERATING_CONDITIONS)
     parser.add_argument('--cohort-size',type=int,default=10)
     args=parser.parse_args()
     if args.cohort_size<10:

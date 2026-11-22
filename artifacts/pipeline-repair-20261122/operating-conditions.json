@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "scope": "Explicit run operating-condition boundary map for monitoring only. Missing records are isolated by run and never assumed equivalent. This file does not authorize a launch or modify training.",
+  "runs": {
+    "artifacts/hcr-10hz-027": {
+      "operating_condition_id": "hillclimber-engine5-suspension5-tires5-4wd5-dirt-off-20261122",
+      "description": "Same Hill Climber upgraded from all level1 to all level5 at stopped checkpoint223; DrawDirt observed off. First post-upgrade run027; earlier same-config runs are not pooled.",
+      "evidence": [
+        {
+          "path": "artifacts/pipeline-repair-20261122/vehicle-upgrade-verification.json",
+          "sha256": "79cde4ab5d7d7b1d39bdfd3d0b8fa4297947752eb166c3a4356c1604cb896396"
+        },
+        {
+          "path": "artifacts/pipeline-repair-20261122/vehicle-upgrade/final-terminal-upgrade-comparison.json",
+          "sha256": "6f707f5e2f91dd16d846c1de514cd621d6d22eb00b5ed77f2655a44109e7f783"
+        },
+        {
+          "path": "artifacts/pipeline-repair-20261122/vehicle-upgrade/first10-terminal-condition-review-through234.json",
+          "sha256": "0602470515de451b646f1d792c315445764c171f63308da440036fc7c7c83b4d"
+        }
+      ]
+    }
+  }
+}

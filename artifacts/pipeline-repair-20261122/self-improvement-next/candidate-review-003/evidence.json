@@ -1,0 +1,790 @@
+{
+  "schema_version": 1,
+  "created_at_utc": "2026-11-22T13:19:16.268363+00:00",
+  "scope": "Stopped-run diagnostic replay; no device operations, production reward edits or live learning",
+  "source_evidence": [
+    {
+      "path": "artifacts/pipeline-repair-20261122/self-improvement-next/candidate-screen-002/report.json",
+      "sha256": "de84781594e7c075afbe61cb6459f06c002839da7d5a6d95780f73dc58bef542",
+      "bytes": 183195
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/self-improvement-next/candidate-screen-002/traces.json",
+      "sha256": "b30a1daaf5cd3ff3d92f7046cb30dbb6532bcaf633e1183bccfd71d8e120f72c",
+      "bytes": 8921657
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/self-improvement-next/build_candidate_review.py",
+      "sha256": "3405cd785cb7685faabbe4d78fc1701ceb752de40fc7e04de7e3065be65d5a1f",
+      "bytes": 14326
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/self-improvement-next/replay_candidate_screen.py",
+      "sha256": "7f0905c1fcdf79f9c98d67d98d9744d43d4eeebbb020c0fb55139dff82a304fe",
+      "bytes": 14792
+    },
+    {
+      "path": "scripts/hcr_monitor/record_monitor_verification.py",
+      "sha256": "219786b3931cfab707b799933f630b8ea6145ccbd6c1efd277855461b9ab6a8d",
+      "bytes": 43966
+    },
+    {
+      "path": "artifacts/hcr-10hz-023/events.jsonl",
+      "sha256": "dab59348d9d18f19abab55b6bf2bacfc4d10ff0541c8e1046450dcf2ee0dd9a1",
+      "bytes": 40356872
+    },
+    {
+      "path": "artifacts/hcr-10hz-023/status.json",
+      "sha256": "2ea7a875d86299ccdb0a0fcabb9c7167e41f2e625dbe444e2f7757b1e23fdbcd",
+      "bytes": 5535
+    },
+    {
+      "path": "artifacts/hcr-10hz-023/configuration.json",
+      "sha256": "bd1f38e9fa761751fd88045748b0174d41597624285793e74fd5b4d66ffd304b",
+      "bytes": 2598
+    },
+    {
+      "path": "artifacts/hcr-10hz-025/events.jsonl",
+      "sha256": "890ca07267e757ba017046c7455d06b0bdfd605836e3a3eb374af9fcfabebed0",
+      "bytes": 14027561
+    },
+    {
+      "path": "artifacts/hcr-10hz-025/status.json",
+      "sha256": "599e078a35a0bfa061174c5a79689c6844bc94a0a628bf49f914172703392855",
+      "bytes": 8694
+    },
+    {
+      "path": "artifacts/hcr-10hz-025/configuration.json",
+      "sha256": "8ffe334c9503298d1e8fffaf76af925b281a2f8599ce6f798e938128e69d40d3",
+      "bytes": 2634
+    },
+    {
+      "path": "artifacts/hcr-10hz-026/events.jsonl",
+      "sha256": "7af394050a25643f6d5ec07af6b7c5670fcf624eb35ff4c7be3aa33f7d82b6d4",
+      "bytes": 21696256
+    },
+    {
+      "path": "artifacts/hcr-10hz-026/status.json",
+      "sha256": "5a32fbc38e46d5ff88e877cfb33dfa6657dfa347bdd9bf9b5540ea057845c6f9",
+      "bytes": 8074
+    },
+    {
+      "path": "artifacts/hcr-10hz-026/configuration.json",
+      "sha256": "8ffe334c9503298d1e8fffaf76af925b281a2f8599ce6f798e938128e69d40d3",
+      "bytes": 2634
+    },
+    {
+      "path": "artifacts/hcr-10hz-027/events.jsonl",
+      "sha256": "1d048fdd863a4af2da5e49b6e3ae3b7df1efc3b33abf7d576bf541671f0ac5f0",
+      "bytes": 23037576
+    },
+    {
+      "path": "artifacts/hcr-10hz-027/status.json",
+      "sha256": "5ac18edd3f99ddbffbbc55636bbadcaa8ed6c7806547e28b988af92258b4868c",
+      "bytes": 5548
+    },
+    {
+      "path": "artifacts/hcr-10hz-027/configuration.json",
+      "sha256": "8ffe334c9503298d1e8fffaf76af925b281a2f8599ce6f798e938128e69d40d3",
+      "bytes": 2634
+    }
+  ],
+  "hypothesis": {
+    "minimum_abs_angle_deg": 45.0,
+    "minimum_outward_rate_deg_s": 120.0,
+    "consecutive_source_intervals": 2,
+    "projection_horizon_seconds": 0.1,
+    "minimum_projected_abs_angle_deg": 75.0,
+    "maximum_wrapped_step_deg": 45.0,
+    "maximum_wrapped_rate_deg_s": 360.0,
+    "maximum_sample_gap_seconds": 0.25,
+    "projection_rate": "minimum of the last two outward rates; not their maximum",
+    "tilt_gate": "latest accepted pose; preceding poses may be below45degrees",
+    "charging": "Screen onset only; no candidate cost or return is manufactured",
+    "candidate_cost_if_later_admitted": "Retain0.25/s and shared0.5incident/1.0episode caps; no backfill or double charging"
+  },
+  "screen_summary": {
+    "checkpointed_episodes": 77,
+    "checkpointed_rows": 30404,
+    "terminal_episodes": 70,
+    "truncations_excluded_from_terminal_claims": 7
+  },
+  "original_reward_audits_fully_verified": true,
+  "synthetic_contract_controls_passed": 15,
+  "vehicle_comparison": {
+    "level1_run026": {
+      "terminal_episodes": 11,
+      "distances_m": [
+        518.0,
+        394.0,
+        360.0,
+        348.0,
+        360.0,
+        361.0,
+        438.0,
+        305.0,
+        239.0,
+        438.0,
+        517.0
+      ],
+      "mean_m": 388.90909090909093,
+      "median_m": 361.0,
+      "best_m": 518.0,
+      "at_least517m": 2,
+      "at_least520m": 0,
+      "at_least530m": 0
+    },
+    "level5_run027": {
+      "terminal_episodes": 20,
+      "distances_m": [
+        159.0,
+        310.0,
+        30.0,
+        167.0,
+        309.0,
+        518.0,
+        156.0,
+        158.0,
+        435.0,
+        156.0,
+        134.0,
+        538.0,
+        168.0,
+        158.0,
+        159.0,
+        435.0,
+        518.0,
+        205.0,
+        164.0,
+        340.0
+      ],
+      "mean_m": 260.85,
+      "median_m": 167.5,
+      "best_m": 538.0,
+      "at_least517m": 3,
+      "at_least520m": 1,
+      "at_least530m": 1
+    },
+    "level5_first10": {
+      "terminal_episodes": 10,
+      "distances_m": [
+        159.0,
+        310.0,
+        30.0,
+        167.0,
+        309.0,
+        518.0,
+        156.0,
+        158.0,
+        435.0,
+        156.0
+      ],
+      "mean_m": 239.8,
+      "median_m": 163.0,
+      "best_m": 518.0,
+      "at_least517m": 1,
+      "at_least520m": 0,
+      "at_least530m": 0
+    },
+    "level5_second10": {
+      "terminal_episodes": 10,
+      "distances_m": [
+        134.0,
+        538.0,
+        168.0,
+        158.0,
+        159.0,
+        435.0,
+        518.0,
+        205.0,
+        164.0,
+        340.0
+      ],
+      "mean_m": 281.9,
+      "median_m": 186.5,
+      "best_m": 538.0,
+      "at_least517m": 2,
+      "at_least520m": 1,
+      "at_least530m": 1
+    }
+  },
+  "selected_cases": [
+    {
+      "role": "original517m_failure",
+      "run": "artifacts/hcr-10hz-026",
+      "rollout_index": 11,
+      "behavior_policy": 222,
+      "result_policy": 223,
+      "rows": 729,
+      "terminal": true,
+      "truncated": false,
+      "maximum_trusted_metres": 517.0,
+      "warning_rows": 4,
+      "warning_bouts": [
+        {
+          "index": 673,
+          "source_seconds": 67.29978609085083,
+          "distance_m": 517.0,
+          "angle_deg": 57.712783759306056,
+          "rates_deg_s": [
+            183.59506621656328,
+            190.6959918257709
+          ],
+          "already_recorded_confirmed": false,
+          "already_recorded_charged": false,
+          "next_recorded_charge_seconds": 0.3835780620574951,
+          "crosses_abs90_within2s": true,
+          "recovers_below45_within2s": false,
+          "following_contiguous_seconds": 1.4997968673706055
+        }
+      ],
+      "regions": [
+        {
+          "band_m": [
+            0,
+            30
+          ],
+          "rows": 57,
+          "warning_rows": 0,
+          "first_warning": null,
+          "first_recorded_confirmation": null,
+          "first_recorded_charge": null
+        },
+        {
+          "band_m": [
+            120,
+            180
+          ],
+          "rows": 58,
+          "warning_rows": 0,
+          "first_warning": null,
+          "first_recorded_confirmation": null,
+          "first_recorded_charge": null
+        },
+        {
+          "band_m": [
+            390,
+            430
+          ],
+          "rows": 67,
+          "warning_rows": 0,
+          "first_warning": null,
+          "first_recorded_confirmation": null,
+          "first_recorded_charge": null
+        },
+        {
+          "band_m": [
+            480,
+            530
+          ],
+          "rows": 165,
+          "warning_rows": 4,
+          "first_warning": {
+            "index": 673,
+            "source_seconds": 67.29978609085083,
+            "distance_m": 517.0,
+            "angle_deg": 57.712783759306056
+          },
+          "first_recorded_confirmation": {
+            "index": 676,
+            "source_seconds": 67.58348202705383,
+            "distance_m": 517.0,
+            "angle_deg": 107.22133892877153
+          },
+          "first_recorded_charge": {
+            "index": 677,
+            "source_seconds": 67.68336415290833,
+            "distance_m": 517.0,
+            "angle_deg": 116.44839509767478
+          }
+        }
+      ]
+    },
+    {
+      "role": "upgraded 518 m_failure",
+      "run": "artifacts/hcr-10hz-027",
+      "rollout_index": 5,
+      "behavior_policy": 228,
+      "result_policy": 229,
+      "rows": 571,
+      "terminal": true,
+      "truncated": false,
+      "maximum_trusted_metres": 518.0,
+      "warning_rows": 1,
+      "warning_bouts": [
+        {
+          "index": 528,
+          "source_seconds": 52.79965806007385,
+          "distance_m": 517.0,
+          "angle_deg": -98.05566259549181,
+          "rates_deg_s": [
+            124.7962311993766,
+            121.02896817229646
+          ],
+          "already_recorded_confirmed": true,
+          "already_recorded_charged": false,
+          "next_recorded_charge_seconds": 0.09993100166320801,
+          "crosses_abs90_within2s": true,
+          "recovers_below45_within2s": false,
+          "following_contiguous_seconds": 0.4001491069793701
+        }
+      ],
+      "regions": [
+        {
+          "band_m": [
+            0,
+            30
+          ],
+          "rows": 44,
+          "warning_rows": 0,
+          "first_warning": null,
+          "first_recorded_confirmation": null,
+          "first_recorded_charge": null
+        },
+        {
+          "band_m": [
+            120,
+            180
+          ],
+          "rows": 56,
+          "warning_rows": 0,
+          "first_warning": null,
+          "first_recorded_confirmation": null,
+          "first_recorded_charge": null
+        },
+        {
+          "band_m": [
+            390,
+            430
+          ],
+          "rows": 42,
+          "warning_rows": 0,
+          "first_warning": null,
+          "first_recorded_confirmation": null,
+          "first_recorded_charge": null
+        },
+        {
+          "band_m": [
+            480,
+            530
+          ],
+          "rows": 76,
+          "warning_rows": 1,
+          "first_warning": {
+            "index": 528,
+            "source_seconds": 52.79965806007385,
+            "distance_m": 517.0,
+            "angle_deg": -98.05566259549181
+          },
+          "first_recorded_confirmation": {
+            "index": 528,
+            "source_seconds": 52.79965806007385,
+            "distance_m": 517.0,
+            "angle_deg": -98.05566259549181
+          },
+          "first_recorded_charge": {
+            "index": 529,
+            "source_seconds": 52.89958906173706,
+            "distance_m": 517.0,
+            "angle_deg": -108.55454009026766
+          }
+        }
+      ]
+    },
+    {
+      "role": "upgraded538m_local_crossing_control",
+      "run": "artifacts/hcr-10hz-027",
+      "rollout_index": 11,
+      "behavior_policy": 234,
+      "result_policy": 235,
+      "rows": 914,
+      "terminal": true,
+      "truncated": false,
+      "maximum_trusted_metres": 538.0,
+      "warning_rows": 4,
+      "warning_bouts": [
+        {
+          "index": 612,
+          "source_seconds": 61.19925618171692,
+          "distance_m": 517.0,
+          "angle_deg": 61.70601691405148,
+          "rates_deg_s": [
+            269.6699686710642,
+            339.78224382733157
+          ],
+          "already_recorded_confirmed": false,
+          "already_recorded_charged": false,
+          "next_recorded_charge_seconds": null,
+          "crosses_abs90_within2s": false,
+          "recovers_below45_within2s": true,
+          "following_contiguous_seconds": 1.199965000152588
+        },
+        {
+          "index": 866,
+          "source_seconds": 86.61586999893188,
+          "distance_m": 538.0,
+          "angle_deg": 115.067520416424,
+          "rates_deg_s": [
+            192.71856897220087,
+            209.95811736637188
+          ],
+          "already_recorded_confirmed": true,
+          "already_recorded_charged": false,
+          "next_recorded_charge_seconds": 0.08345818519592285,
+          "crosses_abs90_within2s": true,
+          "recovers_below45_within2s": false,
+          "following_contiguous_seconds": 1.9998531341552734
+        }
+      ],
+      "regions": [
+        {
+          "band_m": [
+            0,
+            30
+          ],
+          "rows": 43,
+          "warning_rows": 0,
+          "first_warning": null,
+          "first_recorded_confirmation": null,
+          "first_recorded_charge": null
+        },
+        {
+          "band_m": [
+            120,
+            180
+          ],
+          "rows": 63,
+          "warning_rows": 0,
+          "first_warning": null,
+          "first_recorded_confirmation": null,
+          "first_recorded_charge": null
+        },
+        {
+          "band_m": [
+            390,
+            430
+          ],
+          "rows": 60,
+          "warning_rows": 0,
+          "first_warning": null,
+          "first_recorded_confirmation": {
+            "index": 447,
+            "source_seconds": 44.69939613342285,
+            "distance_m": 421.0,
+            "angle_deg": 81.27373472058694
+          },
+          "first_recorded_charge": {
+            "index": 448,
+            "source_seconds": 44.79942798614502,
+            "distance_m": 422.0,
+            "angle_deg": 90.96988788454996
+          }
+        },
+        {
+          "band_m": [
+            480,
+            530
+          ],
+          "rows": 264,
+          "warning_rows": 1,
+          "first_warning": {
+            "index": 612,
+            "source_seconds": 61.19925618171692,
+            "distance_m": 517.0,
+            "angle_deg": 61.70601691405148
+          },
+          "first_recorded_confirmation": null,
+          "first_recorded_charge": null
+        }
+      ]
+    },
+    {
+      "role": "upgraded435m_early_recovery_control",
+      "run": "artifacts/hcr-10hz-027",
+      "rollout_index": 8,
+      "behavior_policy": 231,
+      "result_policy": 232,
+      "rows": 520,
+      "terminal": true,
+      "truncated": false,
+      "maximum_trusted_metres": 435.0,
+      "warning_rows": 6,
+      "warning_bouts": [
+        {
+          "index": 21,
+          "source_seconds": 2.1000170707702637,
+          "distance_m": 9.0,
+          "angle_deg": 81.16034746806902,
+          "rates_deg_s": [
+            120.67547915307695,
+            128.14499489181276
+          ],
+          "already_recorded_confirmed": false,
+          "already_recorded_charged": false,
+          "next_recorded_charge_seconds": 0.2000288963317871,
+          "crosses_abs90_within2s": true,
+          "recovers_below45_within2s": true,
+          "following_contiguous_seconds": 1.9001379013061523
+        },
+        {
+          "index": 231,
+          "source_seconds": 23.099972009658813,
+          "distance_m": 236.0,
+          "angle_deg": 72.55967478198875,
+          "rates_deg_s": [
+            143.55230036808442,
+            142.14357675384218
+          ],
+          "already_recorded_confirmed": false,
+          "already_recorded_charged": false,
+          "next_recorded_charge_seconds": 0.3833608627319336,
+          "crosses_abs90_within2s": true,
+          "recovers_below45_within2s": true,
+          "following_contiguous_seconds": 1.9999639987945557
+        },
+        {
+          "index": 467,
+          "source_seconds": 46.69977688789368,
+          "distance_m": 426.0,
+          "angle_deg": -58.287707671048494,
+          "rates_deg_s": [
+            289.84120063032486,
+            219.63727380268043
+          ],
+          "already_recorded_confirmed": false,
+          "already_recorded_charged": false,
+          "next_recorded_charge_seconds": 0.5000011920928955,
+          "crosses_abs90_within2s": true,
+          "recovers_below45_within2s": false,
+          "following_contiguous_seconds": 1.9000740051269531
+        },
+        {
+          "index": 478,
+          "source_seconds": 47.799757957458496,
+          "distance_m": 434.0,
+          "angle_deg": -158.71409460112756,
+          "rates_deg_s": [
+            168.29712251128345,
+            170.96007814723026
+          ],
+          "already_recorded_confirmed": true,
+          "already_recorded_charged": true,
+          "next_recorded_charge_seconds": 0.10002708435058594,
+          "crosses_abs90_within2s": true,
+          "recovers_below45_within2s": false,
+          "following_contiguous_seconds": 1.9000039100646973
+        }
+      ],
+      "regions": [
+        {
+          "band_m": [
+            0,
+            30
+          ],
+          "rows": 48,
+          "warning_rows": 1,
+          "first_warning": {
+            "index": 21,
+            "source_seconds": 2.1000170707702637,
+            "distance_m": 9.0,
+            "angle_deg": 81.16034746806902
+          },
+          "first_recorded_confirmation": {
+            "index": 22,
+            "source_seconds": 2.200021982192993,
+            "distance_m": 10.0,
+            "angle_deg": 91.13604751823175
+          },
+          "first_recorded_charge": {
+            "index": 23,
+            "source_seconds": 2.300045967102051,
+            "distance_m": 11.0,
+            "angle_deg": 90.87145925180779
+          }
+        },
+        {
+          "band_m": [
+            120,
+            180
+          ],
+          "rows": 70,
+          "warning_rows": 0,
+          "first_warning": null,
+          "first_recorded_confirmation": {
+            "index": 144,
+            "source_seconds": 14.383543968200684,
+            "distance_m": 151.0,
+            "angle_deg": 86.3113615604728
+          },
+          "first_recorded_charge": {
+            "index": 145,
+            "source_seconds": 14.5,
+            "distance_m": 152.0,
+            "angle_deg": 98.40103056717072
+          }
+        },
+        {
+          "band_m": [
+            390,
+            430
+          ],
+          "rows": 53,
+          "warning_rows": 2,
+          "first_warning": {
+            "index": 467,
+            "source_seconds": 46.69977688789368,
+            "distance_m": 426.0,
+            "angle_deg": -58.287707671048494
+          },
+          "first_recorded_confirmation": {
+            "index": 471,
+            "source_seconds": 47.099807024002075,
+            "distance_m": 429.0,
+            "angle_deg": -86.79801804196003
+          },
+          "first_recorded_charge": {
+            "index": 472,
+            "source_seconds": 47.19977807998657,
+            "distance_m": 430.0,
+            "angle_deg": -94.48234201644762
+          }
+        },
+        {
+          "band_m": [
+            480,
+            530
+          ],
+          "rows": 0,
+          "warning_rows": 0,
+          "first_warning": null,
+          "first_recorded_confirmation": null,
+          "first_recorded_charge": null
+        }
+      ]
+    },
+    {
+      "role": "original 537 m_local_crossing_control",
+      "run": "artifacts/hcr-10hz-023",
+      "rollout_index": 14,
+      "behavior_policy": 181,
+      "result_policy": 182,
+      "rows": 713,
+      "terminal": true,
+      "truncated": false,
+      "maximum_trusted_metres": 537.0,
+      "warning_rows": 2,
+      "warning_bouts": [
+        {
+          "index": 671,
+          "source_seconds": 67.1162679195404,
+          "distance_m": 537.0,
+          "angle_deg": -101.52829681856092,
+          "rates_deg_s": [
+            120.78702126185438,
+            125.48771526727542
+          ],
+          "already_recorded_confirmed": true,
+          "already_recorded_charged": true,
+          "next_recorded_charge_seconds": 0.08336210250854492,
+          "crosses_abs90_within2s": true,
+          "recovers_below45_within2s": false,
+          "following_contiguous_seconds": 1.8833529949188232
+        },
+        {
+          "index": 674,
+          "source_seconds": 67.39963006973267,
+          "distance_m": 537.0,
+          "angle_deg": -133.4235634119359,
+          "rates_deg_s": [
+            121.305989541926,
+            123.26990079522952
+          ],
+          "already_recorded_confirmed": true,
+          "already_recorded_charged": true,
+          "next_recorded_charge_seconds": 0.11659884452819824,
+          "crosses_abs90_within2s": true,
+          "recovers_below45_within2s": false,
+          "following_contiguous_seconds": 1.9999439716339111
+        }
+      ],
+      "regions": [
+        {
+          "band_m": [
+            0,
+            30
+          ],
+          "rows": 51,
+          "warning_rows": 0,
+          "first_warning": null,
+          "first_recorded_confirmation": null,
+          "first_recorded_charge": null
+        },
+        {
+          "band_m": [
+            120,
+            180
+          ],
+          "rows": 60,
+          "warning_rows": 0,
+          "first_warning": null,
+          "first_recorded_confirmation": null,
+          "first_recorded_charge": null
+        },
+        {
+          "band_m": [
+            390,
+            430
+          ],
+          "rows": 57,
+          "warning_rows": 0,
+          "first_warning": null,
+          "first_recorded_confirmation": null,
+          "first_recorded_charge": null
+        },
+        {
+          "band_m": [
+            480,
+            530
+          ],
+          "rows": 106,
+          "warning_rows": 0,
+          "first_warning": null,
+          "first_recorded_confirmation": null,
+          "first_recorded_charge": null
+        }
+      ]
+    }
+  ],
+  "early_corridor_crossing_controls": {
+    "band_m": [
+      120,
+      180
+    ],
+    "episodes": 9,
+    "warning_free_episodes": 9
+  },
+  "decision": {
+    "candidate_id": "rate-aware-early-topple-warning-screen-20261122",
+    "status": "not_admitted_failed_required_recovery_control",
+    "production_reward_changed": false,
+    "native_admission_performed": false,
+    "training_started": false,
+    "learning_improvement_demonstrated": false,
+    "reason": "Warning also triggers during the only post-upgrade 538 m passage at 517 m; car recovers below 45 degrees in 0.417 s without reaching 90 degrees in the following contiguous evidence. The upgraded 518 m nose-down warning starts only at 98 degrees after the existing detector already confirms risk.",
+    "supported_finding": "Earlier evidence exists on some rapid rotations, but this fixed scalar warning does not reliably distinguish harmful rotation from successful recovery at the hill.",
+    "next_step": "Validate local terrain/body-relative pitch or wheel/contact and recovery evidence on saved real frames before designing another bounded cost; collect a fixed-policy same-car evaluation for causal vehicle/reward claims.",
+    "do_not_do": [
+      "No threshold sweep to fit these same examples",
+      "No blanket stronger topple or generic stagnation cost",
+      "No action-identity penalty or upright/speed bonus",
+      "No new experiment inferred from the expired cutoff"
+    ]
+  },
+  "limitations": [
+    "Screen only: no implemented reward, no native admission, no optimizer update and no learned benefit.",
+    "Historical changing-policy trajectories are diagnostic examples, not held-out causal evaluation.",
+    "A local crossing can contain recoverable risk; a warning does not prove an inevitable crash.",
+    "No terrain/contact/airborne measurement; source-time projection is a heuristic, not a dynamics model.",
+    "Reported returns, measurements, completed checkpoints and closed window remain unchanged."
+  ]
+}

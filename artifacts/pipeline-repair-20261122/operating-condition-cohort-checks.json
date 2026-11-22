@@ -1,0 +1,136 @@
+{
+  "schema_version": 1,
+  "kind": "focused_offline_operating_condition_checks",
+  "passed": true,
+  "check_count": 28,
+  "checks": [
+    {
+      "name": "actual active run is completed run027",
+      "passed": true
+    },
+    {
+      "name": "all checkpointed history preserved",
+      "passed": true
+    },
+    {
+      "name": "config-only terminal count preserved separately",
+      "passed": true
+    },
+    {
+      "name": "upgraded-car active terminal count is twenty",
+      "passed": true
+    },
+    {
+      "name": "both active disjoint cohorts contain only upgraded run027 episodes",
+      "passed": true
+    },
+    {
+      "name": "active condition is independently verified",
+      "passed": true
+    },
+    {
+      "name": "existing final distance means retained",
+      "passed": true
+    },
+    {
+      "name": "rolling statistics wait for ten terminals within upgraded condition",
+      "passed": true
+    },
+    {
+      "name": "diagnostics retain configuration count but use active condition evidence",
+      "passed": true
+    },
+    {
+      "name": "unknown conditions use separate run-isolated fallbacks",
+      "passed": true
+    },
+    {
+      "name": "unknown condition is explicitly unverified",
+      "passed": true
+    },
+    {
+      "name": "condition-specific comparison excludes another same-config unknown run",
+      "passed": true
+    },
+    {
+      "name": "bound shared condition pools only matching configuration and condition",
+      "passed": true
+    },
+    {
+      "name": "changed evidence hash rejects pooling",
+      "passed": true
+    },
+    {
+      "name": "absent evidence file rejects pooling",
+      "passed": true
+    },
+    {
+      "name": "empty evidence list rejects pooling",
+      "passed": true
+    },
+    {
+      "name": "empty condition identity rejects pooling",
+      "passed": true
+    },
+    {
+      "name": "unsupported registry schema rejects pooling",
+      "passed": true
+    },
+    {
+      "name": "evaluate preserves historical review input objects unchanged",
+      "passed": true
+    },
+    {
+      "name": "historical pending review retained",
+      "passed": true
+    },
+    {
+      "name": "new condition creates its own review despite older configuration count",
+      "passed": true
+    },
+    {
+      "name": "new review identity differs from old config-only review",
+      "passed": true
+    },
+    {
+      "name": "repeated unchanged condition snapshot does not duplicate review",
+      "passed": true
+    },
+    {
+      "name": "pending historical review stays pending on repeated invocation",
+      "passed": true
+    },
+    {
+      "name": "candidate bound to different operating condition archives stale despite same config and completed updates",
+      "passed": true
+    },
+    {
+      "name": "matching condition candidate is admitted but not applied without checkpointed updates",
+      "passed": true
+    },
+    {
+      "name": "matching condition candidate applies only when checkpointed updates exist",
+      "passed": true
+    },
+    {
+      "name": "offline check leaves authoritative monitor and reward-loop state unchanged",
+      "passed": true
+    }
+  ],
+  "source_sha256": {
+    "artifacts/pipeline-repair-20261122/learning_watch.py": "eecc4e97954f0b570fa8ee59c3ec7caf7b4090c4f6c231ba97a21a37ebbaad1a",
+    "artifacts/pipeline-repair-20261122/reward_loop.py": "ad3723d33bbee98e26d27585d236a113d100aed00a65b553541e04f42c0971e4",
+    "artifacts/pipeline-repair-20261122/operating-conditions.json": "19ec1f1e48200092d91583cc4c33fcd6c352a5de7a2424c5331ba7abaaadb067",
+    "artifacts/pipeline-repair-20261122/check_operating_condition_cohorts.py": "c8003d7dbc36fd240389184f7a8293b9d842d1b15e292d81e17eaa9ccddba6ab"
+  },
+  "actual_evidence": {
+    "run": "artifacts/hcr-10hz-027",
+    "checkpointed_updates": 77,
+    "active_condition_terminal_count": 20,
+    "configuration_terminal_count": 41,
+    "cohort_fingerprint": "4968edc63b00382931e836b87616316c5dc752f6cb98920a5b8cbbb22c070cc2",
+    "condition_id": "hillclimber-engine5-suspension5-tires5-4wd5-dirt-off-20261122"
+  },
+  "scope": "Retained artifact reads and temporary scalar/JSON snapshots only; no Torch, native operations, trainer signals, production edits, or authoritative state writes.",
+  "completed_at_utc": "2026-11-22T13:18:34.613631+00:00"
+}

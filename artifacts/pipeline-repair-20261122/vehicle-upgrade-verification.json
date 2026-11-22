@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "kind": "vehicle_upgrade",
+  "from_run_dir": "artifacts/hcr-10hz-026",
+  "vehicle_before": "Hill Climber",
+  "vehicle_after": "Hill Climber",
+  "requested_at_utc": "2026-11-22T12:28:21.989729+00:00",
+  "completed_at_utc": "2026-11-22T12:36:19.918470+00:00",
+  "purchases_currency": "earned_coins",
+  "before": {
+    "path": "artifacts/pipeline-repair-20261122/vehicle-upgrade-before.png",
+    "sha256": "0b47d7a18382c1a3f0838e6fae33c5137b50ff018094061fb1830565e6aee497"
+  },
+  "after": {
+    "path": "artifacts/pipeline-repair-20261122/vehicle-upgrade-after.png",
+    "sha256": "d9863a7b9057be29c848d0c94e7b40a1b367e489c0ad883a40d84ec3ce7c55ca"
+  },
+  "upgrades_before": {
+    "engine": 1,
+    "suspension": 1,
+    "tires": 1,
+    "4wd": 1
+  },
+  "upgrades_after": {
+    "engine": 5,
+    "suspension": 5,
+    "tires": 5,
+    "4wd": 5
+  },
+  "maximum_levels": {
+    "engine": 13,
+    "suspension": 14,
+    "tires": 16,
+    "4wd": 10
+  },
+  "coins_before": 224645,
+  "coins_after": 8645,
+  "coins_spent": 216000,
+  "gems_before": 989,
+  "gems_after": 989,
+  "real_money_spent": false,
+  "configuration_unchanged": true,
+  "preview_remained_open": true,
+  "decision": "Balanced level5 upgrades exhaust affordable next steps; each next upgrade costs36000. Same vehicle preserves visual body assumptions; no claim of solved517m bottleneck yet."
+}

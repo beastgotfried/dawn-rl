@@ -1,0 +1,145 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-11-22T13:21:51.511240+00:00",
+  "window_id": "20261122T105805447206Z",
+  "state": "completed",
+  "current_run": "artifacts/hcr-10hz-027",
+  "new_run_started": false,
+  "fixed_cutoff_utc": "2026-11-22T12:58:05.447206+00:00",
+  "scheduled_monitor_enabled": false,
+  "process_verification": [
+    {
+      "role": "trainer",
+      "pid": 18163,
+      "absent": true,
+      "signal_sent": false
+    },
+    {
+      "role": "guardian",
+      "pid": 96901,
+      "absent": true,
+      "signal_sent": false
+    }
+  ],
+  "checkpoint": {
+    "path": "artifacts/hcr-10hz-027/checkpoint-preserved-policy-244.pt",
+    "policy_version": 244,
+    "sha256": "453347253bfeb4e55af1238091afa77f43e2feb5b1149bfc47421d4cd1a7c018"
+  },
+  "cohort_state": {
+    "terminal_count": 20,
+    "configuration_terminal_count": 41,
+    "checkpointed_updates": 77,
+    "current_configuration_fingerprint": "ecc71b9daa57a3dee153622ff83d30360d77e807ca795bc2b014d40db6c95576",
+    "current_operating_condition_id": "hillclimber-engine5-suspension5-tires5-4wd5-dirt-off-20261122",
+    "current_cohort_fingerprint": "4968edc63b00382931e836b87616316c5dc752f6cb98920a5b8cbbb22c070cc2",
+    "current_action": "finalize_window",
+    "pending_review": null,
+    "pending_candidate": null
+  },
+  "review_dispositions": [
+    {
+      "review_id": "763f24def18bf9b9a7163e2d",
+      "configuration_fingerprint": "ecc71b9daa57a3dee153622ff83d30360d77e807ca795bc2b014d40db6c95576",
+      "terminal_count": 41,
+      "cohort_fingerprint": null,
+      "operating_condition_id": null,
+      "disposition": {
+        "kind": "no_change_after_diagnosis",
+        "recorded_at_utc": "2026-11-22T13:20:33.707427+00:00",
+        "reason": "Completed upgrade cohort and fixed offline screen reviewed. Earlier warning fails successful517m recovery control; no production reward change. Cohort grouping repaired separately; immutable historical review retained.",
+        "evidence": [
+          {
+            "path": "artifacts/pipeline-repair-20261122/self-improvement-next/candidate-review-003/evidence.json",
+            "sha256": "43047faac4242538217f050080ef0086bc2acac36be6c3c06ff80f1c16608631"
+          },
+          {
+            "path": "artifacts/pipeline-repair-20261122/operating-condition-cohort-audit.json",
+            "sha256": "57675ac92ab4a384a6846354c693398dfa310e792b9c7ca5f860a995d0b305dd"
+          },
+          {
+            "path": "artifacts/pipeline-repair-20261122/operating-condition-cohort-checks.json",
+            "sha256": "bf66738c1a3741c1e89f7d7c9ceb4a908775309d52f690f4695a53de347b7a4c"
+          }
+        ]
+      },
+      "acknowledged_at_utc": "2026-11-22T13:20:34.376139+00:00"
+    },
+    {
+      "review_id": "cc6b46c3b3889cdbd43a497f",
+      "configuration_fingerprint": "ecc71b9daa57a3dee153622ff83d30360d77e807ca795bc2b014d40db6c95576",
+      "terminal_count": 20,
+      "cohort_fingerprint": "4968edc63b00382931e836b87616316c5dc752f6cb98920a5b8cbbb22c070cc2",
+      "operating_condition_id": "hillclimber-engine5-suspension5-tires5-4wd5-dirt-off-20261122",
+      "disposition": {
+        "kind": "no_change_after_diagnosis",
+        "recorded_at_utc": "2026-11-22T13:20:53.749770+00:00",
+        "reason": "All20upgraded-car terminal episodes independently reviewed. Fixed pitch-warning hypothesis fails required recovery control and is rejected for admission. Keep rewards unchanged; prospective geometry/contact validation is outside the completed window.",
+        "evidence": [
+          {
+            "path": "artifacts/pipeline-repair-20261122/self-improvement-next/candidate-review-003/evidence.json",
+            "sha256": "43047faac4242538217f050080ef0086bc2acac36be6c3c06ff80f1c16608631"
+          },
+          {
+            "path": "artifacts/pipeline-repair-20261122/operating-condition-cohort-audit.json",
+            "sha256": "57675ac92ab4a384a6846354c693398dfa310e792b9c7ca5f860a995d0b305dd"
+          },
+          {
+            "path": "artifacts/pipeline-repair-20261122/operating-condition-cohort-checks.json",
+            "sha256": "bf66738c1a3741c1e89f7d7c9ceb4a908775309d52f690f4695a53de347b7a4c"
+          }
+        ]
+      },
+      "acknowledged_at_utc": "2026-11-22T13:20:54.437517+00:00"
+    }
+  ],
+  "rejected_candidate": {
+    "revision_id": "rate-aware-early-topple-warning-screen-20261122",
+    "status": "rejected",
+    "stage": "offline_onset_screen",
+    "window_id": "20261122T105805447206Z",
+    "source_run": "artifacts/hcr-10hz-027",
+    "source_configuration_fingerprint": "ecc71b9daa57a3dee153622ff83d30360d77e807ca795bc2b014d40db6c95576",
+    "source_operating_condition_id": "hillclimber-engine5-suspension5-tires5-4wd5-dirt-off-20261122",
+    "source_cohort_fingerprint": "4968edc63b00382931e836b87616316c5dc752f6cb98920a5b8cbbb22c070cc2",
+    "recorded_at_utc": "2026-11-22T13:20:53.749770+00:00",
+    "disposition_reason": "Required successful517m recovery control triggers; upgraded518m onset remains beyond90degrees. No candidate cost, native admission or learning performed.",
+    "source_evidence": [
+      {
+        "path": "artifacts/pipeline-repair-20261122/self-improvement-next/candidate-review-003/evidence.json",
+        "sha256": "43047faac4242538217f050080ef0086bc2acac36be6c3c06ff80f1c16608631"
+      },
+      {
+        "path": "artifacts/pipeline-repair-20261122/operating-condition-cohort-audit.json",
+        "sha256": "57675ac92ab4a384a6846354c693398dfa310e792b9c7ca5f860a995d0b305dd"
+      },
+      {
+        "path": "artifacts/pipeline-repair-20261122/operating-condition-cohort-checks.json",
+        "sha256": "bf66738c1a3741c1e89f7d7c9ceb4a908775309d52f690f4695a53de347b7a4c"
+      }
+    ]
+  },
+  "evidence": [
+    {
+      "path": "artifacts/pipeline-repair-20261122/self-improvement-next/candidate-review-003/evidence.json",
+      "sha256": "43047faac4242538217f050080ef0086bc2acac36be6c3c06ff80f1c16608631"
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/operating-condition-cohort-audit.json",
+      "sha256": "57675ac92ab4a384a6846354c693398dfa310e792b9c7ca5f860a995d0b305dd"
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/operating-condition-cohort-checks.json",
+      "sha256": "bf66738c1a3741c1e89f7d7c9ceb4a908775309d52f690f4695a53de347b7a4c"
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/reward-loop-state.json",
+      "sha256": "115dd61b6221b05fcb5db5fa81d4023db47a7f803706465bdcbfa4d4b9ddbe92"
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/learning-watch/summary.json",
+      "sha256": "16b36c1204d84eff4b2d2b57a7c3ad4752e0f3a64226cd4d7f0734e039dfbeb5"
+    }
+  ],
+  "scope": "Offline diagnostics and monitor repair only; no production reward change, device operation or new training window. Preview not controlled."
+}

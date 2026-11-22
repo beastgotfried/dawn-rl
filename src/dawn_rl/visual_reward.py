@@ -46,6 +46,10 @@ the separately validated, versioned estimators; the UI gate stays external.
             refuel_tracker = refuel_tracker or RefuelTracker()
         if pose_estimator is None:
             from .pose_vision import estimate
+            # NumPy percentile/unique lazily imports masked-array support on
+            # its first pose measurement. Load it during construction, before
+            # live controls open, without observing a frame or reward state.
+            import numpy.ma
             pose_estimator = estimate
         self.config = config
         self.fuel_estimator = fuel_estimator

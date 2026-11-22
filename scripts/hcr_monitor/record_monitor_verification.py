@@ -3,6 +3,7 @@ import datetime
 from collections import Counter
 import json
 import math
+import runpy
 import os
 from pathlib import Path
 import subprocess
@@ -383,81 +384,113 @@ def audit_rewards(events, configuration):
 
 
 def main():
-    m = read_json(MANIFEST)
+    verifier = runpy.run_path(str(Path(__file__).with_name('verify_current_run.py')))
+    lock, identity = verifier['manifest_lock'], verifier['identity']
+    with lock():
+        m = read_json(MANIFEST)
     r = ROOT / m['run_dir']
-    v = json.loads(subprocess.check_output(
-        [sys.executable, 'artifacts/native-session-002/verify_current_run.py'],
-        cwd=ROOT, text=True,
-    ))
-    assert v['run_dir'] == m['run_dir'] and v['pid'] == m['pid']
-    s = read_json(r / 'status.json')
-    v['guard_configuration'] = {
-        'max_collection_retries': s['limits']['max_collection_retries'],
-        'collection_retries': s.get('collection_retries'),
-        'discarded_rollouts': s.get('discarded_rollouts'),
-        'failed_collection_attempts': s.get('failed_collection_attempts'),
-        'discarded_completed_steps': s.get('discarded_completed_steps'),
-    }
+    v = verifier['build_report'](m)
+    s = read_json(r / 'status.json') if (r / 'status.json').exists() else None
+    if s is not None:
+        v['guard_configuration'] = {
+            'available': True,
+            'max_collection_retries': (s.get('limits') or {}).get('max_collection_retries'),
+            **{key: s.get(key) for key in ('collection_retries', 'discarded_rollouts',
+                                         'failed_collection_attempts', 'discarded_completed_steps')},
+        }
+    else:
+        v['guard_configuration'] = {
+            'available': False, 'reason': 'status.json not published',
+            'configured_max_collection_retries': m.get('max_collection_retries'),
+            'collection_retries': None, 'discarded_rollouts': None,
+            'failed_collection_attempts': None, 'discarded_completed_steps': None,
+        }
     configuration_path = r / 'configuration.json'
-    configuration = read_json(configuration_path)
-    reward_audit = audit_rewards(
-        (json.loads(line) for line in (r / 'events.jsonl').read_text().splitlines()),
-        configuration,
-    )
-    v['reward_component_audit'] = reward_audit.pop('component_audit')
-    v['reward_delta_audit'] = {
-        'verified_at_utc': datetime.datetime.now(datetime.timezone.utc).isoformat(),
-        'run_dir': m['run_dir'], 'configuration_file': str(configuration_path.relative_to(ROOT)),
-        **reward_audit,
-    }
+    events_path = r / 'events.jsonl'
+    if configuration_path.exists() and events_path.exists() and v['audit'].get('available'):
+        events = []
+        for line in events_path.read_text().splitlines():
+            if not line.strip():
+                continue
+            try:
+                events.append(json.loads(line))
+            except json.JSONDecodeError:
+                v['events_incomplete_tail'] = True
+                break
+        reward_audit = audit_rewards(events, read_json(configuration_path))
+        v['reward_component_audit'] = reward_audit.pop('component_audit')
+        v['reward_delta_audit'] = {
+            'available': True,
+            'verified_at_utc': datetime.datetime.now(datetime.timezone.utc).isoformat(),
+            'run_dir': m['run_dir'], 'configuration_file': str(configuration_path.relative_to(ROOT)),
+            **reward_audit,
+        }
+    else:
+        unavailable = {'available': False, 'passed': None, 'fully_verified': False,
+                       'reason': 'No recorded transition evidence to audit', 'transitions': 0}
+        v['reward_component_audit'] = dict(unavailable)
+        v['reward_delta_audit'] = dict(unavailable)
     for key in ('deadline_guard', 'caffeinate'):
-        actual = subprocess.run(
-            ['ps', '-p', str(m[key]['pid']), '-o', 'command='],
-            capture_output=True, text=True,
-        ).stdout.strip()
-        expected = m[key].get('command') or m[key].get('process_identity', {}).get('command')
-        v[key] = {'pid': m[key]['pid'], 'process_matches': bool(actual and expected and actual == expected),
+        recorded = m.get(key) or {}
+        pid = recorded.get('pid')
+        actual = subprocess.run(['ps', '-p', str(pid), '-o', 'command='],
+                                capture_output=True, text=True).stdout.strip() if pid else ''
+        expected = recorded.get('command') or recorded.get('process_identity', {}).get('command')
+        v[key] = {'pid': pid, 'process_matches': bool(actual and expected and actual == expected),
                   'command': actual, 'expected_command_recorded': bool(expected)}
     deadline_report = ROOT / ('artifacts/native-session-002/deadline-' + m['window_id'] + '.json')
     v['deadline_guard_report_exists'] = deadline_report.exists()
     v['progress_since_previous_verification'] = {
-        key: m.get(key) for key in (
-            'last_verified_at_utc', 'checkpoint_policy_version',
-            'updates_completed', 'transitions_collected',
+        key: m.get(key) for key in ('last_verified_at_utc', 'checkpoint_policy_version',
+                                  'updates_completed', 'transitions_collected')}
+    # Merge only verification fields into the latest manifest under the same
+    # lock used by the launcher. Never write the expensive audit's stale copy.
+    with lock():
+        current = read_json(MANIFEST)
+        if identity(current) != identity(m):
+            raise RuntimeError('Run identity changed during monitor verification; no report or manifest written')
+        v['manifest_identity_unchanged'] = True
+        report_path = r / 'monitor-verification.json'
+        save_json(report_path, v)
+        current.update(
+            state=v['status'], last_verified_at_utc=v['verified_at_utc'],
+            process_alive=v['process_matches'],
+            updates_completed=v['updates_completed'], transitions_collected=v['transitions_collected'],
+            verification_file=str(report_path.relative_to(ROOT)),
+            last_audit=v['audit'], last_reward_delta_audit=v['reward_delta_audit'],
+            last_reward_component_audit=v['reward_component_audit'],
         )
-    }
-    current = read_json(MANIFEST)
-    assert all(current[key] == m[key] for key in ('run_dir', 'pid', 'window_id'))
-    report_path = r / 'monitor-verification.json'
-    save_json(report_path, v)
-    current.update(
-        state=v['status'], last_verified_at_utc=v['verified_at_utc'],
-        process_alive=v['process_matches'],
-        checkpoint_policy_version=((s.get('durable_checkpoint') or {}).get('learner_counters') or v['learner_counters'])['policy_version'],
-        last_durable_checkpoint=s.get('durable_checkpoint'),
-        updates_completed=v['updates_completed'], transitions_collected=v['transitions_collected'],
-        verification_file=str(report_path.relative_to(ROOT)),
-        last_audit=v['audit'], last_reward_delta_audit=v['reward_delta_audit'],
-        last_reward_component_audit=v['reward_component_audit'],
-    )
-    current['latest_measurements'] = {
-        key: (v['last_rollout'] or {}).get(key) for key in (
-            'observed_source_hz', 'scheduled_action_hz', 'action_switches_per_second',
-            'completed_action_run_mean_seconds', 'episode_return', 'termination_reason',
-            'inference_p95_ms', 'stream_epoch', 'publication_age_p95_ms',
-            'source_age_at_schedule_p95_ms', 'visual_measurement_p95_ms',
-        )
-    }
-    for key in ('deadline_guard', 'caffeinate'):
-        if v[key]['process_matches']:
-            current[key]['verified_at_utc'] = v['verified_at_utc']
-    save_json(MANIFEST, current)
+        if s is not None:
+            durable = s.get('durable_checkpoint') or {}
+            counters = durable.get('learner_counters') or v.get('learner_counters') or {}
+            if counters.get('policy_version') is not None:
+                current['checkpoint_policy_version'] = counters['policy_version']
+            current['last_durable_checkpoint'] = s.get('durable_checkpoint')
+        else:
+            # A preserved checkpoint is predecessor evidence. Do not present it
+            # as this run's update or replace an existing durable identity.
+            checkpoint = v.get('checkpoint') or {}
+            if checkpoint.get('role') == 'preserved_resume_checkpoint':
+                current['last_verified_preserved_checkpoint'] = checkpoint
+                if checkpoint.get('matches_preserved_sha256') and checkpoint.get('policy_version') is not None:
+                    current['checkpoint_policy_version'] = checkpoint['policy_version']
+        current['latest_measurements'] = {
+            key: (v['last_rollout'] or {}).get(key) for key in (
+                'observed_source_hz', 'scheduled_action_hz', 'action_switches_per_second',
+                'completed_action_run_mean_seconds', 'episode_return', 'termination_reason',
+                'inference_p95_ms', 'stream_epoch', 'publication_age_p95_ms',
+                'source_age_at_schedule_p95_ms', 'visual_measurement_p95_ms')}
+        current['latest_measurements_scope'] = ('completed_run_rollout' if v['last_rollout'] else
+                                                 'unavailable_no_completed_rollout')
+        for key in ('deadline_guard', 'caffeinate'):
+            if v[key]['process_matches']:
+                current[key]['verified_at_utc'] = v['verified_at_utc']
+        save_json(MANIFEST, current)
     summary = {key: v.get(key) for key in (
-        'verified_at_utc', 'run_dir', 'status', 'process_matches', 'updates_completed',
-        'transitions_collected', 'learner_counters', 'checkpoint', 'guard_configuration',
-        'audit', 'reward_delta_audit', 'reward_component_audit', 'deadline_guard', 'caffeinate',
-        'deadline_guard_report_exists', 'absolute_stop', 'error',
-    )}
+        'verified_at_utc', 'run_dir', 'status', 'status_available', 'events_available',
+        'process_matches', 'updates_completed', 'transitions_collected', 'learner_counters',
+        'checkpoint', 'guard_configuration', 'audit', 'reward_delta_audit', 'reward_component_audit',
+        'deadline_guard', 'caffeinate', 'deadline_guard_report_exists', 'absolute_stop', 'error')}
     summary['latest_measurements'] = current['latest_measurements']
     print(json.dumps(summary, indent=2))
 

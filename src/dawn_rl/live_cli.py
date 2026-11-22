@@ -312,11 +312,13 @@ def main(argv=None) -> int:
                 native.close()
                 raise
 
-        transport = create_transport()
+        # Finish estimator dependency initialization before starting the native
+        # stream or accepting controls; the first gameplay frame has a deadline.
         visual_reward = None
         if "visual_reward" in payload:
             from .visual_reward import VisualRewardConfig, VisualRewardShaper
             visual_reward = VisualRewardShaper(VisualRewardConfig(**payload["visual_reward"]))
+        transport = create_transport()
         env = LiveRaceEnv(transport, RaceVision(RaceCalibration.load(payload["race_calibration"])),
                           ProgressReward(**payload["reward"]), HudCalibration(**payload["hud_calibration"]),
                           timing=TimingConfig(**payload["timing"]), config=LiveEnvConfig(**payload["environment"]),

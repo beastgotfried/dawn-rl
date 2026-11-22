@@ -105,3 +105,11 @@ The explicit two-hour restart request remains unconsumed. Native failures are me
 The final source-only diagnostic used the paused emulator for 20.0006 seconds: 1,199 frames, zero gaps/overwrites, receipt age p95 9.420 ms and maximum 18.778 ms, with no Torch or perception loaded. Its source-only cleanliness does not explain or clear the gameplay/combined-load failures. Both release acknowledgements and worker shutdown succeeded.
 
 Monitoring verification also handles historical guardian records without an expected command by reporting no verified match, rather than crashing or matching empty strings. Future recovery admission requires identities for every source module and all four compatibility entry points.
+
+## Explicit two-hour run and startup recovery
+
+The user subsequently instructed proceeding with the current pipeline, deferring enhancements and monitoring/repairing mechanical faults. Window `20261122T054242979817Z` runs from2026-11-22T05:42:42.979817UTC to07:42:42.979817UTC. Original multi-episode canary failures remain recorded as failures.
+
+Run020 startup stopped with zero validated partial rows and zero optimizer updates after its first visual measurement took71.326ms. Exact-frame fresh-process profiling reproduced a5.559ms lazy NumPy masked-array import in the pose percentile path. Default estimator construction now preloads that dependency before native transport creation; first profiled measurement fell8.399→2.473ms, with allfive fuel, pose, reward and provenance outputs exactly preserved except timing. This explains a specific cold cost, not the entire71ms delay or historical loaded-host stalls.
+
+Startup-failure recovery now binds the unchanged original completed checkpoint to the failed startup error/readiness/configuration and original learner status, with zero invented updates. It forbids a new window and requires normal diagnosed-repair/source evidence. Monitoring reports unavailable training audits during startup and shares the launcher manifest lock. Run021 resumed165 within the original cutoff and passed256native startup decisions:20.003937Hz actions,59.999758Hz source,12.213ms publication-agep95. Training collection then began; this is an interim launch result, not a completed two-hour experiment.

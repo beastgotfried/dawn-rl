@@ -220,13 +220,99 @@ def _validate_post_failure_cleanup(manifest, previous_state, resume, old_command
           'stopped-state image changed or is missing')
 
 
+def _startup_failure_predecessor(manifest, previous, resume, old_command, *, new_window):
+ """Validate an untrained startup failure against its original durable learner.
+
+ The returned mapping is internal checkpoint provenance, never a replacement
+ status file. The failed startup completed zero updates and produced no learner
+ checkpoint. Mechanical recovery still requires the ordinary diagnosis/source
+ admission below and must retain this window's original deadline.
+ """
+ _require(not new_window,'startup failure recovery must retain its original window')
+ _require(not old_command.strip(),'startup predecessor PID is still present')
+ pid=manifest.get('pid')
+ _require(type(pid) is int and pid>0,'startup predecessor PID is invalid')
+ try:
+  os.kill(pid,0)
+ except ProcessLookupError:
+  pass
+ except PermissionError:
+  raise RuntimeError('Startup failure predecessor PID still exists') from None
+ else:
+  raise RuntimeError('Startup failure predecessor PID still exists')
+ for name in ('status.json','events.jsonl','checkpoint-initial.pt','checkpoint-latest.pt'):
+  _require(not (previous/name).exists(),'startup failure has training evidence: '+name)
+ evidence=manifest.get('recovery_validation',{}).get('startup_failure_checkpoint')
+ _require(isinstance(evidence,dict) and evidence.get('schema_version')==1,
+          'explicit startup failure checkpoint evidence is missing')
+ for key in ('window_id','monitor_stop_after_utc','pid'):
+  _require(evidence.get(key)==manifest.get(key),'startup checkpoint evidence differs in '+key)
+ _require(evidence.get('from_run_dir')==str(previous),'startup checkpoint evidence is for another run')
+ records={}
+ for name,key in (('launch-error.json','launch_error_sha256'),('readiness.json','readiness_sha256'),
+                  ('configuration.json','configuration_sha256')):
+  path=previous/name
+  _require(path.is_file() and evidence.get(key)==_sha256(path),'startup evidence changed or missing: '+name)
+  records[name]=json.loads(path.read_text())
+ failure,readiness,configuration=(records[name] for name in ('launch-error.json','readiness.json','configuration.json'))
+ _require(failure.get('status')=='failed' and failure.get('training_started') is False,
+          'startup failure does not prove training remained stopped')
+ _require((failure.get('collection_failure') or {}).get('halt_confirmed') is True,
+          'startup failure lacks confirmed gameplay halt')
+ cleanup=failure.get('cleanup_transport_diagnostics') or {}
+ _require(cleanup.get('failure_code') is None and all(cleanup.get(key) is expected for key,expected in (
+          ('closed',True),('stop_requested',True),('bridge_alive',False),('guardian_alive',False))),
+          'startup transport cleanup is not clean and complete')
+ learner=readiness.get('learner_configuration') or {}
+ _require(readiness.get('training_started') is False and learner.get('resumed') is True
+          and learner.get('effective_ppo')==configuration.get('ppo'),
+          'startup readiness does not prove resumed untrained learner configuration')
+ launch_identity=manifest.get('launch_configuration_identity') or {}
+ _require(launch_identity.get('sha256')==evidence['configuration_sha256'],
+          'startup configuration differs from the originally launched identity')
+ origin=Path(evidence.get('origin_run_dir','missing'))
+ _require(origin.resolve()!=previous.resolve(),'startup checkpoint origin cannot be the failed startup')
+ origin_path=origin/'status.json'
+ _require(origin_path.is_file() and evidence.get('origin_status_sha256')==_sha256(origin_path),
+          'original completed learner status changed or missing')
+ original=json.loads(origin_path.read_text())
+ _require(type(original.get('updates_completed')) is int and original['updates_completed']>0,
+          'original learner has no completed update')
+ durable=original.get('durable_checkpoint') or {}
+ counters=durable.get('learner_counters') or original.get('learner_counters')
+ _require(isinstance(counters,dict) and all(type(counters.get(key)) is int and counters[key]>=0 for key in
+          ('policy_version','optimizer_steps','rollouts_processed','transitions_processed')),
+          'original durable learner counters are incomplete')
+ checkpoint=evidence.get('checkpoint') or {}
+ original_checkpoint=Path(original.get('last_checkpoint','missing'))
+ _require(original_checkpoint.is_file() and Path(checkpoint.get('path','missing')).resolve()==original_checkpoint.resolve(),
+          'startup checkpoint does not identify the original last durable learner')
+ digest=_sha256(original_checkpoint)
+ _require(checkpoint.get('sha256')==digest==_sha256(resume),'startup resume checkpoint bytes differ')
+ _require(Path(manifest.get('resume_checkpoint','missing')).is_file()
+          and _sha256(Path(manifest['resume_checkpoint']))==digest,'startup manifest resume checkpoint changed')
+ _require(checkpoint.get('learner_counters')==counters,'startup checkpoint counters differ from durable origin')
+ if durable:
+  _require(durable.get('sha256')==digest and Path(durable.get('path','missing')).resolve()==original_checkpoint.resolve(),
+           'original durable checkpoint identity disagrees with status')
+ return {'status':'failed','environment_closed':True,'updates_completed':0,'transitions_collected':0,
+         'training_started':False,'startup_failure':True,'last_checkpoint':str(original_checkpoint),
+         'learner_counters':dict(counters),
+         'durable_checkpoint':{'path':str(original_checkpoint.resolve()),'sha256':digest,'learner_counters':dict(counters)},
+         'checkpoint_provenance':{'origin_run_dir':str(origin),'origin_status_sha256':evidence['origin_status_sha256'],
+                                  'scope':'unchanged learner resumed before failed startup validation'}}
+
+
 def _preflight(manifest, run, resume, *, new_window):
  old_command=subprocess.run(['ps','-p',str(manifest['pid']),'-o','command='],capture_output=True,text=True).stdout
  if manifest['process_command_marker'] in old_command:raise RuntimeError('Existing trainer still active')
  if run.exists():raise RuntimeError('Use a new, absent run directory')
  if not resume.is_file() or resume.stat().st_size<1024:raise RuntimeError('Completed checkpoint is missing')
  previous=Path(manifest['run_dir'])
- previous_state=json.loads((previous/'status.json').read_text())
+ if (previous/'status.json').is_file():
+  previous_state=json.loads((previous/'status.json').read_text())
+ else:
+  previous_state=_startup_failure_predecessor(manifest,previous,resume,old_command,new_window=new_window)
  approval=manifest.get('recovery_validation',{})
  if previous_state.get('status')=='completed':
   _require(not new_window,'completed canary continuation must retain its original window')
@@ -244,7 +330,8 @@ def _preflight(manifest, run, resume, *, new_window):
   _require(previous_state.get('status')=='failed','predecessor must be a failed run or reviewed completed canary')
  if new_window or not previous_state.get('environment_closed'):
   _validate_post_failure_cleanup(manifest,previous_state,resume,old_command,new_window=new_window)
- if not previous_state.get('updates_completed'):raise RuntimeError('Previous run has no completed update')
+ if not previous_state.get('updates_completed') and not previous_state.get('startup_failure'):
+  raise RuntimeError('Previous run has no completed update')
  if resume.read_bytes()!=Path(previous_state['last_checkpoint']).read_bytes():raise RuntimeError('Resume checkpoint is not the last completed policy')
  expected_calibration=manifest['calibration_sha256']
  config_path=Path(manifest['config'])

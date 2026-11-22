@@ -1,0 +1,65 @@
+{
+  "scope": "PurePython replay of completed retained run029 rows; realized same-episode discounted returns atgamma.9801, no bootstrap attrue terminal. Descriptive mixed changing-policy data, not heldout critic calibration.",
+  "all": {
+    "rows": 18044,
+    "explained_variance_realized_discounted_return": 0.6415157378243701,
+    "explained_variance_lambda_return": 0.9471464896094987,
+    "mean_value": 2.463146614153496,
+    "mean_realized_discounted_return": 3.3282952774456707,
+    "mean_value_overprediction": -0.8651486632921747
+  },
+  "first10": {
+    "rows": 4529,
+    "explained_variance_realized_discounted_return": 0.7894136269537128,
+    "explained_variance_lambda_return": 0.9748631835947855,
+    "mean_value": 2.591944018959105,
+    "mean_realized_discounted_return": 3.522091520190697,
+    "mean_value_overprediction": -0.9301475012315915
+  },
+  "final10": {
+    "rows": 5211,
+    "explained_variance_realized_discounted_return": 0.718910125673379,
+    "explained_variance_lambda_return": 0.9378156952094925,
+    "mean_value": 2.186166327134918,
+    "mean_realized_discounted_return": 3.3667239084813128,
+    "mean_value_overprediction": -1.1805575813463947
+  },
+  "hill500_550": {
+    "rows": 748,
+    "explained_variance_realized_discounted_return": -0.02743435931685334,
+    "explained_variance_lambda_return": 0.7544457870023598,
+    "mean_value": -2.8745327666261793,
+    "mean_realized_discounted_return": -0.8797780529741211,
+    "mean_value_overprediction": -1.994754713652058
+  },
+  "reported_mean_per_episode_lambda_ev": 0.9426296742221975,
+  "generated_at_utc": "2026-11-22T17:26:50.321568+00:00",
+  "source": {
+    "events": "artifacts/hcr-10hz-029/events.jsonl",
+    "sha256": "1560e60747ea7fbcb331537edc55779a963e01f195c857dc913f70d3d692c704"
+  },
+  "recurrence": {
+    "realized_return": "G[t]=reward[t]+gamma*G[t+1], gamma=.9801; G after true terminal=0",
+    "lambda_target": "value[t]+GAE[t]; GAE[t]=reward[t]+gamma*next_value[t]-value[t]+gamma*lambda*continuation*GAE[t+1]",
+    "variance": "population variance; EV=1-Var(target-value)/Var(target)"
+  },
+  "independent_replay_matches": true,
+  "limitations": [
+    "Outcome-distance selected rows; value belongs to preceding decision observation.",
+    "Values estimate expectations while each realized return is one stochastic outcome.",
+    "Changing policies; correlated rows from ten hill episodes, not748independent samples or finalpolicy307evaluation.",
+    "Reward units include all configured components and are not metres.",
+    "Row weighting depends on episode residence; sensitive to rare successful trajectory."
+  ],
+  "sensitivity_hill_exclusions": {
+    "exclude_rollout13": {
+      "realized_ev_approx": 0.3171,
+      "mean_value_minus_return_approx": -0.8585
+    },
+    "exclude_rollouts13_and41": {
+      "realized_ev_approx": 0.511,
+      "mean_value_minus_return_approx": -0.344
+    },
+    "scope": "Sensitivity only; excluded analyses do not replace full result."
+  }
+}

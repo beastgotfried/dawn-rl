@@ -1,0 +1,1211 @@
+{
+  "schema_version": 1,
+  "stage": "FINAL; user stopped; all selected run records ended",
+  "verified_at_utc": "2026-11-22T07:48:54.180994+00:00",
+  "window": {
+    "window_id": "20261122T054242979817Z",
+    "window_started_at_utc": "2026-11-22T05:42:42.979817+00:00",
+    "cutoff_at_utc": "2026-11-22T07:42:42.979817+00:00",
+    "authorized_wall_seconds": 7200.0
+  },
+  "disposition": {
+    "state": "parked_user_stop",
+    "recovery_permitted": false,
+    "monitor_enabled": false,
+    "schedule_disable_confirmed": true,
+    "next_run_at": null,
+    "process_checks": {
+      "trainer": {
+        "pid": 19168,
+        "present": false,
+        "actual_process": ""
+      },
+      "deadline_guard": {
+        "pid": 15346,
+        "present": false,
+        "actual_process": ""
+      },
+      "caffeinate": {
+        "pid": 15459,
+        "present": false,
+        "actual_process": ""
+      }
+    },
+    "signal_sent": false,
+    "guardian_report_available": false,
+    "guardian_report_verified": false,
+    "cleanup_scope": "Integrity of retained cleanup certificates; no fresh device observation."
+  },
+  "checkpoint": {
+    "path": "artifacts/hcr-20hz-022/checkpoint-preserved-policy-167.pt",
+    "policy_version": 167,
+    "sha256": "98965fa797a22de5c5f65151c273efeb7d02ca9168476fff8c61f5694f496f7c"
+  },
+  "durable_counters": {
+    "policy_version": 167,
+    "optimizer_steps": 5922,
+    "rollouts_processed": 167,
+    "transitions_processed": 63486
+  },
+  "selected_summary": {
+    "runs": 3,
+    "all_records_finished": true,
+    "completed_collections": 2,
+    "submitted_rollouts": 2,
+    "checkpointed_updates": 2,
+    "accepted_transition_rows": 1543,
+    "submitted_rows": 1543,
+    "optimizer_exposures": 2272,
+    "unique_rows_optimized": 1392,
+    "unoptimized_submitted_rows": 151,
+    "unique_row_coverage": 0.9021386908619572,
+    "mean_exposures_per_submitted_row": 1.4724562540505508,
+    "epochs_completed": 2,
+    "kl_stopped_updates": 2,
+    "distance": {
+      "samples": 2,
+      "mean_m": 322.5,
+      "median_m": 322.5,
+      "best_m": 348.0,
+      "first10_samples": 2,
+      "first10_mean_m": 322.5,
+      "last10_samples": 2,
+      "last10_mean_m": 322.5,
+      "terminal_rollouts": 2,
+      "truncated_rollouts": 0,
+      "measured_terminal_distances": 0,
+      "terminal_blind_seconds": {
+        "samples": 2,
+        "p50": 0.05007350444793701,
+        "p95": 0.05013605356216431,
+        "p99": 0.05014161348342896,
+        "max": 0.05014300346374512
+      }
+    },
+    "failed_collection_attempts": 2,
+    "startup_validation_failures": 1,
+    "discarded_completed_steps_known": 1130,
+    "failed_attempts_with_unknown_step_count": 0,
+    "collection_retries": null,
+    "known_collection_retries": 0,
+    "collection_retry_counter_runs": 2,
+    "reward_components": {
+      "reward_progress": 64.50000000000038,
+      "reward_terminal": -10.0,
+      "reward_refuel": 6.0,
+      "reward_stall": -0.12748130559921267
+    },
+    "reward_component_rows": 1543,
+    "total_return": 60.372518694401215,
+    "wall": {
+      "summed_run_elapsed_seconds": 171.01279279199662,
+      "observed_span_seconds": 515.2696135044098,
+      "elapsed_runs": 2,
+      "missing_elapsed_runs": 1,
+      "elapsed_coverage_complete": false,
+      "submitted_rows_per_run_wall_second": 9.022716808541661,
+      "optimizer_exposures_per_run_wall_second": 13.285555793264194,
+      "submitted_rows_per_observed_span_second": 2.994548794573532,
+      "definition": "Known summed run elapsed includes recorded collection, optimization and run overhead; runs without elapsed evidence are excluded, not measured as zero. Observed span uses available status timestamps and adds intervening gaps. Neither includes all startup/recovery/blocked time nor represents the authorized or actual monitored window duration."
+    },
+    "rates": {
+      "observed_source_hz": {
+        "completed_rollout_samples": 2,
+        "mean_over_rollouts": 59.98904566991294,
+        "min": 59.9775328860123,
+        "max": 60.000558453813575
+      },
+      "scheduled_action_hz": {
+        "completed_rollout_samples": 2,
+        "mean_over_rollouts": 19.998095801383556,
+        "min": 19.997653853343856,
+        "max": 19.998537749423257
+      }
+    },
+    "timing_ms": {
+      "source_age_at_schedule_ms": {
+        "samples": 1543,
+        "p50": 16.817586962133646,
+        "p95": 18.958766940340865,
+        "p99": 21.734787532186555,
+        "max": 57.386301952647045
+      },
+      "inference_duration_ms": {
+        "samples": 1543,
+        "p50": 3.4212080063298345,
+        "p95": 3.9002923003863526,
+        "p99": 5.096558720397288,
+        "max": 44.51074999815319
+      },
+      "inference_completed_to_dispatch_ms": {
+        "samples": 1543,
+        "p50": 0.18554199778009206,
+        "p95": 0.226991597446613,
+        "p99": 0.2805150029598734,
+        "max": 0.3664170071715489
+      },
+      "inference_completed_to_ack_ms": {
+        "samples": 1543,
+        "p50": 0.29366600210778415,
+        "p95": 1.0571458027698097,
+        "p99": 1.1505203568958677,
+        "max": 2.0261669997125864
+      },
+      "action_dispatch_to_ack_ms": {
+        "samples": 1543,
+        "p50": 0.10229198960587382,
+        "p95": 0.8575913016102276,
+        "p99": 0.9673062173533243,
+        "max": 1.8239170021843165
+      },
+      "outcome_age_at_selection_ms": {
+        "samples": 1543,
+        "p50": 10.572137602139264,
+        "p95": 12.3380744465976,
+        "p99": 13.933290372660844,
+        "max": 19.749765953747556
+      },
+      "outcome_selection_to_reward_ms": {
+        "samples": 1543,
+        "p50": 2.2702089918311685,
+        "p95": 2.6363624958321448,
+        "p99": 3.163852356083225,
+        "max": 11.978750000707805
+      },
+      "action_interval_ms": {
+        "samples": 1541,
+        "p50": 49.97725000430364,
+        "p95": 52.30712500633672,
+        "p99": 54.63082480127921,
+        "max": 89.83520799665712
+      }
+    },
+    "legacy_rollout_inference_percentiles_ms": {
+      "inference_p95_ms": {
+        "samples": 2,
+        "mean_of_rollout_percentiles": 3.869717826819396
+      },
+      "inference_p99_ms": {
+        "samples": 2,
+        "mean_of_rollout_percentiles": 4.757774124882408
+      }
+    }
+  },
+  "baseline_summary": {
+    "runs": 3,
+    "all_records_finished": true,
+    "completed_collections": 41,
+    "submitted_rollouts": 41,
+    "checkpointed_updates": 41,
+    "accepted_transition_rows": 15539,
+    "submitted_rows": 15539,
+    "optimizer_exposures": 31196,
+    "unique_rows_optimized": 13056,
+    "unoptimized_submitted_rows": 2483,
+    "unique_row_coverage": 0.8402085076259733,
+    "mean_exposures_per_submitted_row": 2.0075937962545853,
+    "epochs_completed": 73,
+    "kl_stopped_updates": 30,
+    "distance": {
+      "samples": 41,
+      "mean_m": 279.7073170731707,
+      "median_m": 303.0,
+      "best_m": 513.0,
+      "first10_samples": 10,
+      "first10_mean_m": 304.6,
+      "last10_samples": 10,
+      "last10_mean_m": 202.8,
+      "terminal_rollouts": 35,
+      "truncated_rollouts": 6,
+      "measured_terminal_distances": 0,
+      "terminal_blind_seconds": {
+        "samples": 35,
+        "p50": 0.10011482238769531,
+        "p95": 0.4303223133087127,
+        "p99": 2.651678133010857,
+        "max": 3.399803876876831
+      }
+    },
+    "failed_collection_attempts": 3,
+    "startup_validation_failures": 0,
+    "discarded_completed_steps_known": 1084,
+    "failed_attempts_with_unknown_step_count": 1,
+    "collection_retries": 0,
+    "known_collection_retries": 0,
+    "collection_retry_counter_runs": 3,
+    "reward_components": {
+      "reward_progress": 1146.8000000000059,
+      "reward_terminal": -175.0,
+      "reward_refuel": 23.0,
+      "reward_stall": -3.984929263591767
+    },
+    "reward_component_rows": 15539,
+    "total_return": 990.8150707364142,
+    "wall": {
+      "summed_run_elapsed_seconds": 2089.6473965839978,
+      "observed_span_seconds": 3680.0996584892273,
+      "elapsed_runs": 3,
+      "missing_elapsed_runs": 0,
+      "elapsed_coverage_complete": true,
+      "submitted_rows_per_run_wall_second": 7.4361827863409,
+      "optimizer_exposures_per_run_wall_second": 14.928834429673127,
+      "submitted_rows_per_observed_span_second": 4.2224399994589135,
+      "definition": "Known summed run elapsed includes recorded collection, optimization and run overhead; runs without elapsed evidence are excluded, not measured as zero. Observed span uses available status timestamps and adds intervening gaps. Neither includes all startup/recovery/blocked time nor represents the authorized or actual monitored window duration."
+    },
+    "rates": {
+      "observed_source_hz": {
+        "completed_rollout_samples": 41,
+        "mean_over_rollouts": 60.00046012948647,
+        "min": 59.99743017401563,
+        "max": 60.00284016995083
+      },
+      "scheduled_action_hz": {
+        "completed_rollout_samples": 41,
+        "mean_over_rollouts": 9.99862245123129,
+        "min": 9.996262630068086,
+        "max": 9.999678091833477
+      }
+    },
+    "timing_ms": {
+      "source_age_at_schedule_ms": {
+        "samples": 15539,
+        "p50": 22.58500424795784,
+        "p95": 25.664767238777127,
+        "p99": 27.3559624038171,
+        "max": 43.14707257435657
+      },
+      "inference_duration_ms": {
+        "samples": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "max": null
+      },
+      "inference_completed_to_dispatch_ms": {
+        "samples": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "max": null
+      },
+      "inference_completed_to_ack_ms": {
+        "samples": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "max": null
+      },
+      "action_dispatch_to_ack_ms": {
+        "samples": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "max": null
+      },
+      "outcome_age_at_selection_ms": {
+        "samples": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "max": null
+      },
+      "outcome_selection_to_reward_ms": {
+        "samples": 0,
+        "p50": null,
+        "p95": null,
+        "p99": null,
+        "max": null
+      },
+      "action_interval_ms": {
+        "samples": 15498,
+        "p50": 100.03074999258388,
+        "p95": 103.03135255162488,
+        "p99": 105.16754899523222,
+        "max": 151.07887500198558
+      }
+    },
+    "legacy_rollout_inference_percentiles_ms": {
+      "inference_p95_ms": {
+        "samples": 41,
+        "mean_of_rollout_percentiles": 4.062060271080997
+      },
+      "inference_p99_ms": {
+        "samples": 41,
+        "mean_of_rollout_percentiles": 5.076836934636158
+      }
+    }
+  },
+  "optimizer_steps_in_window": 72,
+  "accepted_signed_progress_metres": 645.000000000006,
+  "audits": [
+    {
+      "run": "artifacts/hcr-20hz-020",
+      "transition_rows": 0,
+      "checkpointed_updates": 0,
+      "optimizer_steps": 0,
+      "reward_audit": {
+        "available": false,
+        "passed": null,
+        "reason": "No committed transition evidence."
+      },
+      "integrity_audit": {
+        "available": false,
+        "passed": null,
+        "reason": "No committed transition evidence."
+      }
+    },
+    {
+      "run": "artifacts/hcr-20hz-021",
+      "transition_rows": 1543,
+      "checkpointed_updates": 2,
+      "optimizer_steps": 72,
+      "reward_audit": {
+        "snapshot_transitions": 1543,
+        "rollouts": 2,
+        "checked_deltas": 1543,
+        "mismatches": 0,
+        "exclusions": {
+          "first_measurements": 0,
+          "terminal_transitions": 0,
+          "missing_distance_observations": 8
+        },
+        "distance_scale": 0.1,
+        "passed": true,
+        "component_audit": {
+          "enabled_by_configuration": true,
+          "shaped_transitions": 1543,
+          "component_totals": {
+            "reward_progress": 64.50000000000061,
+            "reward_terminal": -10.0,
+            "reward_refuel": 6.0,
+            "reward_stall": -0.12748130559921267
+          },
+          "recorded_total_reward": 60.372518694401364,
+          "refuel_events_detected": 6,
+          "refuel_events_paid": 6,
+          "refuel_reward_total": 6.0,
+          "stall_penalty_total": 0.12748130559921267,
+          "maximum_episode_stall_penalty": 0.12748130559921267,
+          "episode_stall_cap": 2.0,
+          "deferred_transitions": 6,
+          "evidence_errors": 0,
+          "evidence_error_counts": {},
+          "evidence_error_examples": [],
+          "passed": true,
+          "stall_charges_checked": 1543,
+          "fuel_detections_reconstructed_from_samples": true,
+          "scope": "Independent reconstruction from retained fuel fractions, posture, distance and timestamps; every stall charge including zeros. Not independent source-pixel ground truth. Rollout boundaries are episode resets."
+        },
+        "coverage": {
+          "terminal_distance_unavailable": 2,
+          "terminal_progress_checked": 2
+        },
+        "coverage_complete": true,
+        "fully_verified": true,
+        "scope": "All measurable progress including terminal and missing-distance zero terms, plus first rows with explicit reset baselines. Legacy missing baselines remain unverified; passed only describes checked evidence, fully_verified requires complete baseline coverage."
+      },
+      "integrity_audit": {
+        "invalid_decision_histories": 0,
+        "invalid_nonterminal_outcomes": 0,
+        "max_lease_expirations": 0,
+        "crossed_stream_epochs": 0,
+        "stream_epochs": [
+          1,
+          2
+        ]
+      }
+    },
+    {
+      "run": "artifacts/hcr-20hz-022",
+      "transition_rows": 0,
+      "checkpointed_updates": 0,
+      "optimizer_steps": 0,
+      "reward_audit": {
+        "available": false,
+        "passed": null,
+        "reason": "No committed transition evidence."
+      },
+      "integrity_audit": {
+        "available": false,
+        "passed": null,
+        "reason": "No committed transition evidence."
+      }
+    }
+  ],
+  "selected_run_records": [
+    {
+      "run": "artifacts/hcr-20hz-020",
+      "status": "startup_validation_failed",
+      "recorded_finished": true,
+      "started_timestamp": null,
+      "elapsed_seconds": null,
+      "status_available": false,
+      "events_available": false,
+      "learner_counters": null,
+      "startup_validation_failures": 1,
+      "startup_failure": {
+        "evidence": "Hash-bound startup failure, readiness, and retained process-absence verification",
+        "process_absence_verified_at_utc": "2026-11-22T05:48:24.251738+00:00",
+        "window_id": "20261122T054242979817Z",
+        "phase": "inference",
+        "reason": "observation is stale before inference",
+        "validated_partial_steps": 0,
+        "halt_confirmed": true,
+        "transport_cleanup_verified": true,
+        "source_sha256": {
+          "configuration.json": "b136f9a9e39ffd9d6f5dbbff848ccff22224e0490250b392674d348f439e7b29",
+          "launch-error.json": "e340ad328964b9d9f9e7782f30309efd8f51e995737aabbf99fb8553125ff9cd",
+          "readiness.json": "c59d15f78c667710a8ab453df19788e476eb9f37fe9fdedb5492e4e4bd39b313",
+          "monitor-verification.json": "7d5e0fcc7677d6bf517d74b57de5f96b2f5b5bbefc3312b50e2b8ce20755cd39",
+          "recovery-021/startup-checkpoint-provenance.json": "2c719386752050f83063361d913b741f014117c4041a4381f3243c545270bbcb"
+        }
+      },
+      "finished_timestamp": null,
+      "environment_closed": null,
+      "failed_collection_attempts": 0,
+      "discarded_completed_steps_known": 0,
+      "failed_attempts_with_unknown_step_count": 0,
+      "failure_records": [],
+      "collection_retries": null,
+      "warnings": [],
+      "source_sha256": {
+        "status.json": null,
+        "configuration.json": "b136f9a9e39ffd9d6f5dbbff848ccff22224e0490250b392674d348f439e7b29",
+        "events.jsonl": null,
+        "launch-error.json": "e340ad328964b9d9f9e7782f30309efd8f51e995737aabbf99fb8553125ff9cd",
+        "readiness.json": "c59d15f78c667710a8ab453df19788e476eb9f37fe9fdedb5492e4e4bd39b313",
+        "monitor-verification.json": "7d5e0fcc7677d6bf517d74b57de5f96b2f5b5bbefc3312b50e2b8ce20755cd39",
+        "recovery-021/startup-checkpoint-provenance.json": "2c719386752050f83063361d913b741f014117c4041a4381f3243c545270bbcb"
+      }
+    },
+    {
+      "run": "artifacts/hcr-20hz-021",
+      "status": "failed",
+      "recorded_finished": true,
+      "started_timestamp": 1795326554.954571,
+      "elapsed_seconds": 112.9749334579974,
+      "status_available": true,
+      "events_available": true,
+      "learner_counters": {
+        "policy_version": 167,
+        "optimizer_steps": 5922,
+        "rollouts_processed": 167,
+        "transitions_processed": 63486
+      },
+      "startup_validation_failures": 0,
+      "startup_failure": null,
+      "finished_timestamp": 1795326667.9295044,
+      "environment_closed": false,
+      "failed_collection_attempts": 1,
+      "discarded_completed_steps_known": 0,
+      "failed_attempts_with_unknown_step_count": 0,
+      "failure_records": [
+        {
+          "completed_partial_steps": 0,
+          "reason": "external_error",
+          "phase": "reset",
+          "evidence": "failed_collection"
+        }
+      ],
+      "collection_retries": 0,
+      "warnings": [],
+      "source_sha256": {
+        "status.json": "654de322120aede906f219128118e6011e3ae7177861cc0766c4b46585ac1de6",
+        "configuration.json": "b136f9a9e39ffd9d6f5dbbff848ccff22224e0490250b392674d348f439e7b29",
+        "events.jsonl": "c1009f0ec393045292d0f90ab709e81817ffb925e158c389c220469eace1d1b4",
+        "launch-error.json": "a96fbf6304d8841e5e73d1020f8cc1b5fe0d0596410808ef91bd4b3002067d76"
+      }
+    },
+    {
+      "run": "artifacts/hcr-20hz-022",
+      "status": "failed",
+      "recorded_finished": true,
+      "started_timestamp": 1795327012.186325,
+      "elapsed_seconds": 58.03785933399922,
+      "status_available": true,
+      "events_available": true,
+      "learner_counters": {
+        "policy_version": 167,
+        "optimizer_steps": 5922,
+        "rollouts_processed": 167,
+        "transitions_processed": 63486
+      },
+      "startup_validation_failures": 0,
+      "startup_failure": null,
+      "finished_timestamp": 1795327070.2241845,
+      "environment_closed": true,
+      "failed_collection_attempts": 1,
+      "discarded_completed_steps_known": 1130,
+      "failed_attempts_with_unknown_step_count": 0,
+      "failure_records": [
+        {
+          "completed_partial_steps": 1130,
+          "reason": "frame_stream_timeout",
+          "phase": "action",
+          "evidence": "failed_collection"
+        }
+      ],
+      "collection_retries": 0,
+      "warnings": [],
+      "source_sha256": {
+        "status.json": "ea415d32432fc572f8a74278ea445775c9945ab27a930537620dbc8d8163150a",
+        "configuration.json": "b136f9a9e39ffd9d6f5dbbff848ccff22224e0490250b392674d348f439e7b29",
+        "events.jsonl": "6c6b50ab327995802693da3a030ab77d05957e7acae20e277741436f25b1f062",
+        "launch-error.json": "b98580168b01942a6f6a39b05c7b76a892874854090ea3897d3ee34eef78c4bf"
+      }
+    }
+  ],
+  "measured_rollouts": {
+    "baseline": [
+      {
+        "run": "artifacts/hcr-long-10hz-017",
+        "rollout_index": 0,
+        "behavior_policy": 124,
+        "result_policy": 125,
+        "max_trusted_distance_m": 171.0,
+        "terminal": true,
+        "truncated": false,
+        "submitted_rows": 243,
+        "unique_rows_optimized": 243,
+        "optimizer_exposures": 467,
+        "checkpointed_update": true
+      },
+      {
+        "run": "artifacts/hcr-long-10hz-017",
+        "rollout_index": 1,
+        "behavior_policy": 125,
+        "result_policy": 126,
+        "max_trusted_distance_m": 173.0,
+        "terminal": true,
+        "truncated": false,
+        "submitted_rows": 236,
+        "unique_rows_optimized": 236,
+        "optimizer_exposures": 944,
+        "checkpointed_update": true
+      },
+      {
+        "run": "artifacts/hcr-long-10hz-017",
+        "rollout_index": 2,
+        "behavior_policy": 126,
+        "result_policy": 127,
+        "max_trusted_distance_m": 417.0,
+        "terminal": false,
+        "truncated": true,
+        "submitted_rows": 600,
+        "unique_rows_optimized": 416,
+        "optimizer_exposures": 416,
+        "checkpointed_update": true
+      },
+      {
+        "run": "artifacts/hcr-long-10hz-017",
+        "rollout_index": 3,
+        "behavior_policy": 127,
+        "result_policy": 128,
+        "max_trusted_distance_m": 360.0,
+        "terminal": false,
+        "truncated": true,
+        "submitted_rows": 600,
+        "unique_rows_optimized": 352,
+        "optimizer_exposures": 352,
+        "checkpointed_update": true
+      },
+      {
+        "run": "artifacts/hcr-long-10hz-017",
+        "rollout_index": 4,
+        "behavior_policy": 128,
+        "result_policy": 129,
+        "max_trusted_distance_m": 389.0,
+        "terminal": true,
+        "truncated": false,
+        "submitted_rows": 525,
+        "unique_rows_optimized": 352,
+        "optimizer_exposures": 352,
+        "checkpointed_update": true
+      },
+      {
+        "run": "artifacts/hcr-long-10hz-017",
+        "rollout_index": 5,
+        "behavior_policy": 129,
+        "result_policy": 130,
+        "max_trusted_distance_m": 389.0,
+        "terminal": true,
+        "truncated": false,
+        "submitted_rows": 500,
+        "unique_rows_optimized": 500,
+        "optimizer_exposures": 500,
+        "checkpointed_update": true
+      },
+      {
+        "run": "artifacts/hcr-long-10hz-017",
+        "rollout_index": 6,
+        "behavior_policy": 130,
+        "result_policy": 131,
+        "max_trusted_distance_m": 343.0,
+        "terminal": true,
+        "truncated": false,
+        "submitted_rows": 415,
+        "unique_rows_optimized": 415,
+        "optimizer_exposures": 894,
+        "checkpointed_update": true
+      },
+      {
+        "run": "artifacts/hcr-long-10hz-017",
+        "rollout_index": 7,
+        "behavior_policy": 131,
+        "result_policy": 132,
+        "max_trusted_distance_m": 32.0,
+        "terminal": true,
+        "truncated": false,
+        "submitted_rows": 140,
+        "unique_rows_optimized": 140,
+        "optimizer_exposures": 560,
+        "checkpointed_update": true
+      },
+      {
+        "run": "artifacts/hcr-long-10hz-017",
+        "rollout_index": 8,
+        "behavior_policy": 132,
+        "result_policy": 133,
+        "max_trusted_distance_m": 303.0,
+        "terminal": true,
+        "truncated": false,
+        "submitted_rows": 352,
+        "unique_rows_optimized": 192,
+        "optimizer_exposures": 192,
+        "checkpointed_update": true
+      },
+      {
+        "run": "artifacts/hcr-long-10hz-017",
+        "rollout_index": 9,
+        "behavior_policy": 133,
+        "result_policy": 134,
+        "max_trusted_distance_m": 469.0,
+        "terminal": true,
+        "truncated": false,
+        "submitted_rows": 587,
+        "unique_rows_optimized": 192,
+        "optimizer_exposures": 192,
+        "checkpointed_update": true
+      },
+      {
+        "run": "artifacts/hcr-long-10hz-017",
+        "rollout_index": 10,
+        "behavior_policy": 134,
+        "result_policy": 135,
+        "max_trusted_distance_m": 308.0,
+        "terminal": true,
+        "truncated": false,
+        "submitted_rows": 325,
+        "unique_rows_optimized": 160,
+        "optimizer_exposures": 160,
+        "checkpointed_update": true
+      },
+      {
+        "run": "artifacts/hcr-long-10hz-017",
+        "rollout_index": 11,
+        "behavior_policy": 135,
+        "result_policy": 136,
+        "max_trusted_distance_m": 359.0,
+        "terminal": true,
+        "truncated": false,
+        "submitted_rows": 419,
+        "unique_rows_optimized": 416,
+        "optimizer_exposures": 416,
+        "checkpointed_update": true
+      },
+      {
+        "run": "artifacts/hcr-long-10hz-017",
+        "rollout_index": 12,
+        "behavior_policy": 136,
+        "result_policy": 137,
+        "max_trusted_distance_m": 311.0,
+        "terminal": true,
+        "truncated": false,
+        "submitted_rows": 344,
+        "unique_rows_optimized": 344,
+        "optimizer_exposures": 1096,
+        "checkpointed_update": true
+      },
+      {
+        "run": "artifacts/hcr-long-10hz-017",
+        "rollout_index": 13,
+        "behavior_policy": 137,
+        "result_policy": 138,
+        "max_trusted_distance_m": 359.0,
+        "terminal": true,
+        "truncated": false,
+        "submitted_rows": 481,
+        "unique_rows_optimized": 481,
+        "optimizer_exposures": 1442,
+        "checkpointed_update": true
+      },
+      {
+        "run": "artifacts/hcr-long-10hz-017",
+        "rollout_index": 14,
+        "behavior_policy": 138,
+        "result_policy": 139,
+        "max_trusted_distance_m": 358.0,
+        "terminal": true,
+        "truncated": false,
+        "submitted_rows": 411,
+        "unique_rows_optimized": 128,
+        "optimizer_exposures": 128,
+        "checkpointed_update": true
+      },
+      {
+        "run": "artifacts/hcr-long-10hz-017",
+        "rollout_index": 15,
+        "behavior_policy": 139,
+        "result_policy": 140,
+        "max_trusted_distance_m": 240.0,
+        "terminal": true,
+        "truncated": false,
+        "submitted_rows": 294,
+        "unique_rows_optimized": 294,
+        "optimizer_exposures": 716,
+        "checkpointed_update": true
+      },
+      {
+        "run": "artifacts/hcr-long-10hz-017",
+        "rollout_index": 16,
+        "behavior_policy": 140,
+        "result_policy": 141,
+        "max_trusted_distance_m": 265.0,
+        "terminal": true,
+        "truncated": false,
+        "submitted_rows": 362,
+        "unique_rows_optimized": 362,
+        "optimizer_exposures": 714,
+        "checkpointed_update": true
+      },
+      {
+        "run": "artifacts/hcr-long-10hz-017",
+        "rollout_index": 17,
+        "behavior_policy": 141,
+        "result_policy": 142,
+        "max_trusted_distance_m": 253.0,
+        "terminal": true,
+        "truncated": false,
+        "submitted_rows": 390,
+        "unique_rows_optimized": 390,
+        "optimizer_exposures": 646,
+        "checkpointed_update": true
+      },
+      {
+        "run": "artifacts/hcr-long-10hz-017",
+        "rollout_index": 18,
+        "behavior_policy": 142,
+        "result_policy": 143,
+        "max_trusted_distance_m": 344.0,
+        "terminal": true,
+        "truncated": false,
+        "submitted_rows": 401,
+        "unique_rows_optimized": 352,
+        "optimizer_exposures": 352,
+        "checkpointed_update": true
+      },
+      {
+        "run": "artifacts/hcr-long-10hz-017",
+        "rollout_index": 19,
+        "behavior_policy": 143,
+        "result_policy": 144,
+        "max_trusted_distance_m": 18.0,
+        "terminal": true,
+        "truncated": false,
+        "submitted_rows": 450,
+        "unique_rows_optimized": 450,
+        "optimizer_exposures": 1800,
+        "checkpointed_update": true
+      },
+      {
+        "run": "artifacts/hcr-long-10hz-017",
+        "rollout_index": 20,
+        "behavior_policy": 144,
+        "result_policy": 145,
+        "max_trusted_distance_m": 360.0,
+        "terminal": false,
+        "truncated": true,
+        "submitted_rows": 600,
+        "unique_rows_optimized": 600,
+        "optimizer_exposures": 2400,
+        "checkpointed_update": true
+      },
+      {
+        "run": "artifacts/hcr-long-10hz-017",
+        "rollout_index": 21,
+        "behavior_policy": 145,
+        "result_policy": 146,
+        "max_trusted_distance_m": 258.0,
+        "terminal": true,
+        "truncated": false,
+        "submitted_rows": 319,
+        "unique_rows_optimized": 319,
+        "optimizer_exposures": 1276,
+        "checkpointed_update": true
+      },
+      {
+        "run": "artifacts/hcr-long-10hz-017",
+        "rollout_index": 22,
+        "behavior_policy": 146,
+        "result_policy": 147,
+        "max_trusted_distance_m": 438.0,
+        "terminal": true,
+        "truncated": false,
+        "submitted_rows": 595,
+        "unique_rows_optimized": 595,
+        "optimizer_exposures": 1574,
+        "checkpointed_update": true
+      },
+      {
+        "run": "artifacts/hcr-long-10hz-017",
+        "rollout_index": 23,
+        "behavior_policy": 147,
+        "result_policy": 148,
+        "max_trusted_distance_m": 256.0,
+        "terminal": true,
+        "truncated": false,
+        "submitted_rows": 317,
+        "unique_rows_optimized": 317,
+        "optimizer_exposures": 509,
+        "checkpointed_update": true
+      },
+      {
+        "run": "artifacts/hcr-long-10hz-018",
+        "rollout_index": 0,
+        "behavior_policy": 148,
+        "result_policy": 149,
+        "max_trusted_distance_m": 493.0,
+        "terminal": false,
+        "truncated": true,
+        "submitted_rows": 600,
+        "unique_rows_optimized": 600,
+        "optimizer_exposures": 2400,
+        "checkpointed_update": true
+      },
+      {
+        "run": "artifacts/hcr-long-10hz-018",
+        "rollout_index": 1,
+        "behavior_policy": 149,
+        "result_policy": 150,
+        "max_trusted_distance_m": 170.0,
+        "terminal": true,
+        "truncated": false,
+        "submitted_rows": 245,
+        "unique_rows_optimized": 245,
+        "optimizer_exposures": 980,
+        "checkpointed_update": true
+      },
+      {
+        "run": "artifacts/hcr-long-10hz-018",
+        "rollout_index": 2,
+        "behavior_policy": 150,
+        "result_policy": 151,
+        "max_trusted_distance_m": 361.0,
+        "terminal": true,
+        "truncated": false,
+        "submitted_rows": 436,
+        "unique_rows_optimized": 436,
+        "optimizer_exposures": 1744,
+        "checkpointed_update": true
+      },
+      {
+        "run": "artifacts/hcr-long-10hz-018",
+        "rollout_index": 3,
+        "behavior_policy": 151,
+        "result_policy": 152,
+        "max_trusted_distance_m": 342.0,
+        "terminal": true,
+        "truncated": false,
+        "submitted_rows": 425,
+        "unique_rows_optimized": 352,
+        "optimizer_exposures": 352,
+        "checkpointed_update": true
+      },
+      {
+        "run": "artifacts/hcr-long-10hz-018",
+        "rollout_index": 4,
+        "behavior_policy": 152,
+        "result_policy": 153,
+        "max_trusted_distance_m": 273.0,
+        "terminal": true,
+        "truncated": false,
+        "submitted_rows": 425,
+        "unique_rows_optimized": 425,
+        "optimizer_exposures": 1266,
+        "checkpointed_update": true
+      },
+      {
+        "run": "artifacts/hcr-long-10hz-018",
+        "rollout_index": 5,
+        "behavior_policy": 153,
+        "result_policy": 154,
+        "max_trusted_distance_m": 161.0,
+        "terminal": true,
+        "truncated": false,
+        "submitted_rows": 191,
+        "unique_rows_optimized": 191,
+        "optimizer_exposures": 764,
+        "checkpointed_update": true
+      },
+      {
+        "run": "artifacts/hcr-long-10hz-018",
+        "rollout_index": 6,
+        "behavior_policy": 154,
+        "result_policy": 155,
+        "max_trusted_distance_m": 467.0,
+        "terminal": true,
+        "truncated": false,
+        "submitted_rows": 566,
+        "unique_rows_optimized": 256,
+        "optimizer_exposures": 256,
+        "checkpointed_update": true
+      },
+      {
+        "run": "artifacts/hcr-long-10hz-018",
+        "rollout_index": 7,
+        "behavior_policy": 155,
+        "result_policy": 156,
+        "max_trusted_distance_m": 26.0,
+        "terminal": true,
+        "truncated": false,
+        "submitted_rows": 145,
+        "unique_rows_optimized": 145,
+        "optimizer_exposures": 418,
+        "checkpointed_update": true
+      },
+      {
+        "run": "artifacts/hcr-long-10hz-018",
+        "rollout_index": 8,
+        "behavior_policy": 156,
+        "result_policy": 157,
+        "max_trusted_distance_m": 443.0,
+        "terminal": false,
+        "truncated": true,
+        "submitted_rows": 600,
+        "unique_rows_optimized": 600,
+        "optimizer_exposures": 1016,
+        "checkpointed_update": true
+      },
+      {
+        "run": "artifacts/hcr-long-10hz-018",
+        "rollout_index": 9,
+        "behavior_policy": 157,
+        "result_policy": 158,
+        "max_trusted_distance_m": 170.0,
+        "terminal": true,
+        "truncated": false,
+        "submitted_rows": 243,
+        "unique_rows_optimized": 243,
+        "optimizer_exposures": 710,
+        "checkpointed_update": true
+      },
+      {
+        "run": "artifacts/hcr-long-10hz-018",
+        "rollout_index": 10,
+        "behavior_policy": 158,
+        "result_policy": 159,
+        "max_trusted_distance_m": 155.0,
+        "terminal": true,
+        "truncated": false,
+        "submitted_rows": 193,
+        "unique_rows_optimized": 193,
+        "optimizer_exposures": 193,
+        "checkpointed_update": true
+      },
+      {
+        "run": "artifacts/hcr-long-10hz-018",
+        "rollout_index": 11,
+        "behavior_policy": 159,
+        "result_policy": 160,
+        "max_trusted_distance_m": 513.0,
+        "terminal": false,
+        "truncated": true,
+        "submitted_rows": 600,
+        "unique_rows_optimized": 160,
+        "optimizer_exposures": 160,
+        "checkpointed_update": true
+      },
+      {
+        "run": "artifacts/hcr-long-10hz-018",
+        "rollout_index": 12,
+        "behavior_policy": 160,
+        "result_policy": 161,
+        "max_trusted_distance_m": 20.0,
+        "terminal": true,
+        "truncated": false,
+        "submitted_rows": 140,
+        "unique_rows_optimized": 140,
+        "optimizer_exposures": 204,
+        "checkpointed_update": true
+      },
+      {
+        "run": "artifacts/hcr-long-10hz-019",
+        "rollout_index": 0,
+        "behavior_policy": 161,
+        "result_policy": 162,
+        "max_trusted_distance_m": 200.0,
+        "terminal": true,
+        "truncated": false,
+        "submitted_rows": 229,
+        "unique_rows_optimized": 229,
+        "optimizer_exposures": 916,
+        "checkpointed_update": true
+      },
+      {
+        "run": "artifacts/hcr-long-10hz-019",
+        "rollout_index": 1,
+        "behavior_policy": 162,
+        "result_policy": 163,
+        "max_trusted_distance_m": 157.0,
+        "terminal": true,
+        "truncated": false,
+        "submitted_rows": 196,
+        "unique_rows_optimized": 196,
+        "optimizer_exposures": 784,
+        "checkpointed_update": true
+      },
+      {
+        "run": "artifacts/hcr-long-10hz-019",
+        "rollout_index": 2,
+        "behavior_policy": 163,
+        "result_policy": 164,
+        "max_trusted_distance_m": 143.0,
+        "terminal": true,
+        "truncated": false,
+        "submitted_rows": 172,
+        "unique_rows_optimized": 172,
+        "optimizer_exposures": 676,
+        "checkpointed_update": true
+      },
+      {
+        "run": "artifacts/hcr-long-10hz-019",
+        "rollout_index": 3,
+        "behavior_policy": 164,
+        "result_policy": 165,
+        "max_trusted_distance_m": 201.0,
+        "terminal": true,
+        "truncated": false,
+        "submitted_rows": 227,
+        "unique_rows_optimized": 227,
+        "optimizer_exposures": 259,
+        "checkpointed_update": true
+      }
+    ],
+    "selected": [
+      {
+        "run": "artifacts/hcr-20hz-021",
+        "rollout_index": 0,
+        "behavior_policy": 165,
+        "result_policy": 166,
+        "max_trusted_distance_m": 348.0,
+        "terminal": true,
+        "truncated": false,
+        "submitted_rows": 848,
+        "unique_rows_optimized": 848,
+        "optimizer_exposures": 1728,
+        "checkpointed_update": true
+      },
+      {
+        "run": "artifacts/hcr-20hz-021",
+        "rollout_index": 1,
+        "behavior_policy": 166,
+        "result_policy": 167,
+        "max_trusted_distance_m": 297.0,
+        "terminal": true,
+        "truncated": false,
+        "submitted_rows": 695,
+        "unique_rows_optimized": 544,
+        "optimizer_exposures": 544,
+        "checkpointed_update": true
+      }
+    ]
+  },
+  "source_sha256": {
+    "src/dawn_rl/__init__.py": "7e22751be982956509f0ee08900640ed8013483619b31ee88392d2759adb1ec7",
+    "src/dawn_rl/android.py": "a089b0093cc94df916242ee2fc60edd473bab7932d43f2834d8e78cc755229e2",
+    "src/dawn_rl/dashboard.py": "e47089ea5eca69cf697e45737c50ff6609259be4c129747b3a1ad9312e75e69a",
+    "src/dawn_rl/dashboard_sample.py": "924dbda759cd9a22e951b1df41005a510dcc4b7b78cbcb43ac1412b54711e4f9",
+    "src/dawn_rl/emulator_stream.py": "b90b9b6a41b407a8e7f5da3fe877d555b33d9823afb0751b95bf2ee872adba6a",
+    "src/dawn_rl/env.py": "ad93af5e024300f9661540993a600879420d4dc3310e3baec69e785b308dd1a4",
+    "src/dawn_rl/episode_review.py": "5e16ccf9c9a30bbd41781b4339216baa7dd127fc7725f416440ba94c692eb9a3",
+    "src/dawn_rl/fuel_vision.py": "7383435b34179be3fd66c0a675f1f5b48afcdc396842ce363a022c31e7522cd6",
+    "src/dawn_rl/hcr.py": "c2bd00bab4fc6ee5051bbbdea5344a3fc7651246e69e4b80a2a928596ecd8b70",
+    "src/dawn_rl/hcr_device.py": "2fc73beaeb42048f8db30b855b6f356a2a67c0d33bd3ef3ee9804b119e85ec7c",
+    "src/dawn_rl/hcr_parsewave.py": "520478d6ca2c9a34f23d72af30bef61f4d052e1954f5645a64381ebdb6cdb1ab",
+    "src/dawn_rl/hud_observations.py": "b3056fa1d8590df5f264b031f7e6a4edf438917b4bb161aa93d369f936d0d26a",
+    "src/dawn_rl/hud_policy.py": "d61b0230bfe6d2af3f642a80863a4e61f0cf2429d13a21242a35a7a07ab3d3e1",
+    "src/dawn_rl/live_cli.py": "a14ad89ffa142af97df77d669afe0781d829424f5a19c3e748cbc8fa3232867b",
+    "src/dawn_rl/live_env.py": "67768cbe62e474b3a788b22fa4bd920e4663994847196b4dcf38ba43b2fe9a8d",
+    "src/dawn_rl/live_training.py": "03b4feea445e467b5bf91376d60e1161b154c56b83c8ff068528d6a78152a2df",
+    "src/dawn_rl/menu_controls.py": "c9c5ea74e3a4fd1fd89fd133eaae8c763e70ba0c1bf49b846e676fd6f05df457",
+    "src/dawn_rl/network_telemetry.py": "cb5b3c42863a42cc4be4a49870634c160d6dcec337ab66a352f2841c5f54444a",
+    "src/dawn_rl/neuron_graph.py": "5e1965482f4a43b5fca57f7e9a0d3754e5fd60dcfe3e375513ff99a1f67f2063",
+    "src/dawn_rl/observations.py": "2c2328b276e5c23fdaee4bfe2c539751a06793fe497330bc1b457e5935af1868",
+    "src/dawn_rl/parsewave.py": "206acf39b40bef1b77adcbdbba0ae35857ea95dbf8ad3abce6a1e84f422f67ca",
+    "src/dawn_rl/policy.py": "4aab1efb72072b28164520a9fbb70dc0f0f572522386e186710a54d9f858127d",
+    "src/dawn_rl/policy_check.py": "560b14e447bb36fe05a1c796c14819632e0b5484de160c41cb7edee41eb3b57a",
+    "src/dawn_rl/pose_vision.py": "d5bcd8374e0a8e1208bf073d806a5a5e4858c0eefc65a0347e304c9d968487f2",
+    "src/dawn_rl/ppo.py": "2fbeee7c7282331eb37d1605e9fc3b3fdc0048a3ad0da101aebc3bc1615157c8",
+    "src/dawn_rl/preflight.py": "8242c9ec934ba09ad78f07ff8591359acf8370dcfbaf4fcc1bd70e584a75aeee",
+    "src/dawn_rl/race_vision.py": "1e875907544eba01fbd1a6ac3b1cdc1b890b192107809b8fa767e79d94b519c5",
+    "src/dawn_rl/realtime.py": "0794ba19a1e34d6aeefaefbc718b8b746e20b68cbe83fdfc9ebfddfaa18bbc30",
+    "src/dawn_rl/realtime_check.py": "6c753f9e392edf8c6da692ce769eef9e0dfa91b10dd91fb2d1a2e385b77e5ba5",
+    "src/dawn_rl/stream_frames.py": "33e8a298ceb8de71e096afc4db3e955971186ccc4642464d1b47cd278d9d1c08",
+    "src/dawn_rl/thread_runtime.py": "96951a5505ca0bc2f63d2dc9218b3f4a86e35f5a3f1b996def30e18e5fb57bb5",
+    "src/dawn_rl/training.py": "bfef2c174b2550e8da123d02da47f922f506680acac1d4256bbf88b509ceba10",
+    "src/dawn_rl/trajectory.py": "86a37f506f124ad9fa9c5518c7a9bc633ffe0a2fbafebd568ab4e4c018894c73",
+    "src/dawn_rl/visual_reward.py": "9a13882330563a257793a0cd5c30742478343e66d1bf7004017f900f4dcbefea",
+    "scripts/hcr_monitor/launch_recovered_training.py": "b247d28459c62775b412b6e91238ca5163b8b8569c80042f0d699f1d3ef1c887",
+    "scripts/hcr_monitor/watch_training_deadline.py": "4e1a517cf5956c2b70954ea346648337d52b9700998c9265c2ae05c789a30867",
+    "scripts/hcr_monitor/record_monitor_verification.py": "145791a2e214b14a9e29c1d3bb815a18bfc53d93ab73186d432b4213d0e7c6bd",
+    "scripts/hcr_monitor/verify_current_run.py": "19e601e35fc95055f6d5b5794e4cb303cc8e5162e8ab73f1bab7271a7e6a67d0",
+    "artifacts/native-session-002/launch_recovered_training.py": "e1085a2d5de5800479bf19bd630d8454425976d3cce0bc4e55c24cc26880768e",
+    "artifacts/native-session-002/watch_training_deadline.py": "40065fb026cf90c32bb908a28bdc81ecff483c33f81e00444a9a632e547300b6",
+    "artifacts/native-session-002/record_monitor_verification.py": "e93da30af2d9f207ecc2af43396b999cc43a2aa083a5a386a3767667621dbaba",
+    "artifacts/native-session-002/verify_current_run.py": "92171998b26b5519d76f6d39de8b4739ccf0f9c1bec2bd9d265afcf507048e95"
+  },
+  "evidence_sha256": {
+    "artifacts/hcr-20hz-022/cutoff-monitor-report.json": "3f3f78f6a2e5b666885fb3a7223b7f7c54c866d7d57b74e8f7d60918662e2592",
+    "artifacts/hcr-20hz-022/frame-selection-timeout-diagnosis.json": "c7bb5b0840ffd6f0e6b8e95b273ff4ea4e8cf440d954a6576fce4d65e403f6b6",
+    "artifacts/hcr-20hz-022/post-failure-cleanup-20261122T060045Z/evidence.json": "297798251630aaa871a8224f0391ff6756e78ea7fdcaa3ea8b2097f0a5f23439",
+    "artifacts/hcr-20hz-021/post-failure-cleanup-20261122T055606Z/evidence.json": "05eee4b62a82d3d654ac0f869cf4c774d98e39fee1566ead198df2246738a25d",
+    "artifacts/hcr-20hz-020/configuration.json": "b136f9a9e39ffd9d6f5dbbff848ccff22224e0490250b392674d348f439e7b29",
+    "artifacts/hcr-20hz-020/launch-error.json": "e340ad328964b9d9f9e7782f30309efd8f51e995737aabbf99fb8553125ff9cd",
+    "artifacts/hcr-20hz-020/readiness.json": "c59d15f78c667710a8ab453df19788e476eb9f37fe9fdedb5492e4e4bd39b313",
+    "artifacts/hcr-20hz-021/configuration.json": "b136f9a9e39ffd9d6f5dbbff848ccff22224e0490250b392674d348f439e7b29",
+    "artifacts/hcr-20hz-021/status.json": "654de322120aede906f219128118e6011e3ae7177861cc0766c4b46585ac1de6",
+    "artifacts/hcr-20hz-021/events.jsonl": "c1009f0ec393045292d0f90ab709e81817ffb925e158c389c220469eace1d1b4",
+    "artifacts/hcr-20hz-021/validation.json": "fde9cb13595308c16f9924672f157640e40fd07f903cc02222aa00115230abd2",
+    "artifacts/hcr-20hz-021/launch-error.json": "a96fbf6304d8841e5e73d1020f8cc1b5fe0d0596410808ef91bd4b3002067d76",
+    "artifacts/hcr-20hz-021/readiness.json": "c59d15f78c667710a8ab453df19788e476eb9f37fe9fdedb5492e4e4bd39b313",
+    "artifacts/hcr-20hz-022/configuration.json": "b136f9a9e39ffd9d6f5dbbff848ccff22224e0490250b392674d348f439e7b29",
+    "artifacts/hcr-20hz-022/status.json": "ea415d32432fc572f8a74278ea445775c9945ab27a930537620dbc8d8163150a",
+    "artifacts/hcr-20hz-022/events.jsonl": "6c6b50ab327995802693da3a030ab77d05957e7acae20e277741436f25b1f062",
+    "artifacts/hcr-20hz-022/validation.json": "1a90d2e9f51eb005c6116aad3d92a510e3333a14800602a9de0e0de67d9fbfb5",
+    "artifacts/hcr-20hz-022/launch-error.json": "b98580168b01942a6f6a39b05c7b76a892874854090ea3897d3ee34eef78c4bf",
+    "artifacts/hcr-20hz-022/readiness.json": "31b4c244d683497f70230a9e88d9be648b1dadf85242156b6cbf96d3ed96b9a3",
+    "artifacts/hcr-20hz-window-20261122-final/comparison.json": "ececea569f62211207d94f83b10e150633cde22ad2ca4077aaf06718b914141f",
+    "artifacts/hcr-20hz-window-20261122-final/rollouts.csv": "70b34b7962fe1f67830503dc3b93f2b72cad18a2adb4fe522afb1d32a46e0f32",
+    "scripts/analyze_training_window.py": "20687f07e4ca529d4bbdd04a5a524a78d5eac8e4b0a0e1dd76cf0ff5889d848f",
+    "docs/evidence/20hz-window-final-20261122.html": "cd5fe04508e62efa3ba985ed901d38c9414a08a91e24cb2884f1f0134c3d7fa3"
+  },
+  "limitations": [
+    "The user stopped the experiment. Policy 167 is preserved; trainer, deadline guardian and keep-awake processes are absent. The monitor schedule is disabled with no next run. Recovery and relaunch are parked.",
+    "The fixed authorized window was 7,200 seconds: 2026-11-22 05:42:42.979817 to 07:42:42.979817 UTC. This was not two hours of continuous training. Known run elapsed is 171.013 seconds across 2 of 3 runs.",
+    "The independent deadline guardian report is missing. Process exit does not verify its final deadline check. Retained cleanup integrity is verified, without a fresh device observation.",
+    "Sequential evolving training policies are not matched fixed-policy evaluations. These descriptive records cannot establish causal policy improvement or isolate reward, frequency, pipeline, or training-age effects.",
+    "The distance chart uses maximum accepted distance_m with configured minimum confidence, never raw OCR or shaped reward. Unreadable terminal distance remains unknown; earlier available distance can underestimate distance at death.",
+    "Terminal and truncated rollouts are both included and separately labelled. Completed-rollout selection excludes failed partial attempts, whose exact counts are shown only when retained.",
+    "Existing transitions_processed counts complete rollout submissions. Direct optimizer exposures and unique coverage are separate. Legacy exposures are reconstructed from shuffled epoch/minibatch counts.",
+    "Transition timing percentiles cover retained accepted rows. Missing historical timings remain absent. Scheduling ACK is not measured game-effective input time.",
+    "Startup validation failures are separately evidenced by hash-bound launch/readiness records and retained process-absence verification; absent trainer status/events/counters/timestamps remain absent. They add no completed rollouts or reward-audit passes.",
+    "Run elapsed and retry counters may be unavailable for startup failures. Known sums include only recorded values, with run coverage reported; missing durations are not measured zero. Authorized and actual monitored window durations require separate window evidence.",
+    "A final export means all explicitly supplied run records have ended, including separately evidenced startup failures; the operator must supply the full intended window. It does not imply the full authorized duration was used or establish a completed fixed-policy evaluation of the final checkpoint."
+  ],
+  "reproduction": {
+    "analysis_command": "python3 scripts/analyze_training_window.py --runs artifacts/hcr-20hz-020 artifacts/hcr-20hz-021 artifacts/hcr-20hz-022 --output <new-report-directory> --final",
+    "operator_supplement": "index.html includes a separate final disposition note from cutoff-monitor-report.json and final retained audit; comparison.json remains the unmodified analyzer output.",
+    "no_runtime_or_device_activity": true,
+    "test_suites_run": false
+  }
+}

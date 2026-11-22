@@ -1,0 +1,287 @@
+{
+  "verified_at_utc": "2026-11-22T16:49:33.662497+00:00",
+  "requested_window_is_historical": true,
+  "window_id": "20261122T141249783082Z",
+  "run_dir": "artifacts/hcr-10hz-029",
+  "state": "failed_recovery_blocked",
+  "fixed_cutoff_utc": "2026-11-22T16:12:49.783082+00:00",
+  "window_expired": true,
+  "processes": {
+    "trainer": {
+      "expected_identity": {
+        "pid": 40086,
+        "started_at": "Sun Nov 22 20:37:27 2026",
+        "command": ".venv/bin/python artifacts/native-session-002/launch_recovered_training.py --run-dir artifacts/hcr-10hz-029 --resume artifacts/hcr-10hz-028/checkpoint-preserved-policy-264.pt",
+        "argv": [
+          ".venv/bin/python",
+          "artifacts/native-session-002/launch_recovered_training.py",
+          "--run-dir",
+          "artifacts/hcr-10hz-029",
+          "--resume",
+          "artifacts/hcr-10hz-028/checkpoint-preserved-policy-264.pt"
+        ]
+      },
+      "absent": true
+    },
+    "guardian": {
+      "expected_identity": {
+        "pid": 33584,
+        "started_at": "Sun Nov 22 19:43:56 2026",
+        "command": ".venv/bin/python artifacts/native-session-002/watch_training_deadline.py --window-id 20261122T141249783082Z",
+        "argv": [
+          ".venv/bin/python",
+          "artifacts/native-session-002/watch_training_deadline.py",
+          "--window-id",
+          "20261122T141249783082Z"
+        ]
+      },
+      "absent": true
+    },
+    "caffeinate": {
+      "expected_identity": {
+        "pid": 33586,
+        "started_at": "Sun Nov 22 19:43:56 2026",
+        "command": "caffeinate -is -w 33584",
+        "argv": [
+          "caffeinate",
+          "-is",
+          "-w",
+          "33584"
+        ]
+      },
+      "absent": true
+    }
+  },
+  "checkpoint_hashes": {
+    "artifacts/hcr-10hz-029/checkpoint-preserved-policy-307.pt": "333fd2aa6e8b1e25c36c3605f195edc35263d329a6568087f229008904b110d8",
+    "artifacts/hcr-10hz-029/checkpoint-latest.pt": "333fd2aa6e8b1e25c36c3605f195edc35263d329a6568087f229008904b110d8"
+  },
+  "completed_updates": 43,
+  "submitted_rows": 18044,
+  "learner_counters": {
+    "policy_version": 307,
+    "optimizer_steps": 9626,
+    "rollouts_processed": 307,
+    "transitions_processed": 119640
+  },
+  "failed_partial_rows_excluded": 522,
+  "guard_configuration": {
+    "available": true,
+    "max_collection_retries": 0,
+    "collection_retries": 0,
+    "discarded_rollouts": 1,
+    "failed_collection_attempts": 1,
+    "discarded_completed_steps": 522,
+    "timing_configuration_available": true,
+    "timing_guards": {
+      "capture_hz": 60.0,
+      "history_hz": 30.0,
+      "control_hz": 10.0,
+      "control_period_seconds": 0.1,
+      "max_frame_age_seconds": 0.08,
+      "max_visual_selection_age_seconds": 0.04,
+      "effective_visual_selection_age_seconds": 0.04,
+      "visual_reward_enabled": true,
+      "visual_selection_age_source": "environment.max_visual_selection_age_seconds",
+      "max_action_age_seconds": 0.25,
+      "max_history_gap_seconds": 0.075
+    },
+    "configuration_file": "artifacts/hcr-10hz-029/configuration.json",
+    "configuration_sha256": "be7a6b720984450235cc9ec48bc9ae83f53e34f23d89bea4982371b859fe532f",
+    "configuration_matches_launch_identity": true
+  },
+  "completed_row_audit": {
+    "available": true,
+    "transitions": 18044,
+    "invalid_decision_histories": 0,
+    "invalid_nonterminal_outcomes": 0,
+    "max_lease_expirations": 0,
+    "crossed_stream_epochs": 0,
+    "stream_epochs": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19,
+      20,
+      21,
+      22,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28,
+      29,
+      30,
+      31,
+      32,
+      33,
+      34,
+      35,
+      36,
+      37,
+      38,
+      39,
+      40,
+      41,
+      42,
+      43
+    ],
+    "terminal_transitions": 43,
+    "rewards_finite": true,
+    "measured_rewards": 1382.107107794285,
+    "max_measured_distance": 767.0
+  },
+  "reward_component_audit": {
+    "enabled_by_configuration": true,
+    "shaped_transitions": 18044,
+    "component_totals": {
+      "reward_progress": 1485.0999999998562,
+      "reward_terminal": -215.0,
+      "reward_refuel": 136.0,
+      "reward_stall": -1.4800136685371403,
+      "reward_topple_risk": -22.51287853717804
+    },
+    "recorded_total_reward": 1382.1071077941965,
+    "refuel_events_detected": 136,
+    "refuel_events_paid": 136,
+    "refuel_reward_total": 136.0,
+    "stall_penalty_total": 1.4800136685371403,
+    "topple_risk_enabled": true,
+    "topple_penalty_total": 22.51287853717804,
+    "topple_detector_version": 2,
+    "topple_charges_checked": 18044,
+    "topple_confirmations_reconstructed": 1167,
+    "maximum_episode_topple_penalty": 1.0,
+    "maximum_incident_topple_penalty": 0.5,
+    "episode_topple_cap": 1.0,
+    "incident_topple_cap": 0.5,
+    "maximum_episode_stall_penalty": 0.4591637492179871,
+    "episode_stall_cap": 2.0,
+    "deferred_transitions": 95,
+    "evidence_errors": 0,
+    "evidence_error_counts": {},
+    "evidence_error_examples": [],
+    "passed": true,
+    "stall_charges_checked": 18044,
+    "fuel_detections_reconstructed_from_samples": true,
+    "scope": "Independent reconstruction from retained fuel fractions, posture, distance and timestamps; every stall/topple charge including zeros, with source continuity and separate incident/episode topple caps. Not independent source-pixel ground truth. Rollout boundaries are episode resets."
+  },
+  "reward_delta_audit": {
+    "available": true,
+    "verified_at_utc": "2026-11-22T16:49:33.437066+00:00",
+    "run_dir": "artifacts/hcr-10hz-029",
+    "configuration_file": "artifacts/hcr-10hz-029/configuration.json",
+    "snapshot_transitions": 18044,
+    "rollouts": 43,
+    "checked_deltas": 18045,
+    "mismatches": 0,
+    "exclusions": {
+      "first_measurements": 0,
+      "terminal_transitions": 0,
+      "missing_distance_observations": 139
+    },
+    "distance_scale": 0.1,
+    "passed": true,
+    "coverage": {
+      "terminal_distance_unavailable": 43,
+      "terminal_progress_checked": 43
+    },
+    "coverage_complete": true,
+    "fully_verified": true,
+    "scope": "All measurable progress including terminal and missing-distance zero terms, plus first rows with explicit reset baselines. Legacy missing baselines remain unverified; passed only describes checked evidence, fully_verified requires complete baseline coverage."
+  },
+  "guardian_report": {
+    "window_id": "20261122T141249783082Z",
+    "guardian_pid": 33584,
+    "signal_sent": false,
+    "started_at_utc": "2026-11-22T14:13:57.009284+00:00",
+    "bound_monitor_stop_after_utc": "2026-11-22T16:12:49.783082+00:00",
+    "checked_pid": 40086,
+    "command_matches": false,
+    "checked_at_utc": "2026-11-22T16:12:49.788191+00:00",
+    "process_still_matches": false,
+    "outcome": "deadline_checked",
+    "finished_at_utc": "2026-11-22T16:12:49.788251+00:00"
+  },
+  "original_evidence_hashes_unchanged": [
+    {
+      "path": "artifacts/hcr-10hz-029/status.json",
+      "sha256": "bec255cf99c52cfacb8c37d080472b27f65d5269e9f34a428005678f75a3fcb1"
+    },
+    {
+      "path": "artifacts/hcr-10hz-029/events.jsonl",
+      "sha256": "1560e60747ea7fbcb331537edc55779a963e01f195c857dc913f70d3d692c704"
+    },
+    {
+      "path": "artifacts/hcr-10hz-029/checkpoint-preserved-policy-307.pt",
+      "sha256": "333fd2aa6e8b1e25c36c3605f195edc35263d329a6568087f229008904b110d8"
+    },
+    {
+      "path": "configs/hcr-live-10hz-visual-v5-evidence.json",
+      "sha256": "be7a6b720984450235cc9ec48bc9ae83f53e34f23d89bea4982371b859fe532f"
+    },
+    {
+      "path": "artifacts/native-session-002/deadline-20261122T141249783082Z.json",
+      "sha256": "04f9ca6718ca495a0ae4f87bbe9535e320e48e6f5785aa42a39723957f283ef2"
+    },
+    {
+      "path": "artifacts/hcr-10hz-029/cutoff-monitor-report.json",
+      "sha256": "fe7927dd59fb22482c3752002b85baa79ff275c8046a7a0eb5b8e48a727b5287"
+    },
+    {
+      "path": "artifacts/hcr-10hz-window-20261122T141249-final/compact-evidence-index.json",
+      "sha256": "4fbb38f7ad383eeae37c1059fee471783442d7a9649ba47a1aa124c8b50a2e70"
+    },
+    {
+      "path": "docs/self-improvement-window-20261122T141249.md",
+      "sha256": "753ea69e0e39a7a0796d10447a3f77f888604b496ad08b425a3a14f3dcb75b36"
+    }
+  ],
+  "prior_final_analysis_remains_current": {
+    "path": "artifacts/hcr-10hz-window-20261122T141249-final/comparison.json",
+    "reason": "Source status/events/config/checkpoint/final-report hashes unchanged; no new training. Chronological final analyzer already rerun during16:43UTC recheck and matched original except generation timestamp."
+  },
+  "retained_cleanup_recheck": {
+    "reference": {
+      "path": "artifacts/hcr-10hz-029/post-failure-cleanup-20261122T155415Z/evidence.json",
+      "sha256": "88569f8ebe21de3a9955c5b0e3a53855597a0ac51d81725dd6feddcf6d27e4c2"
+    },
+    "hash_matches": true,
+    "stopped_state_hash_matches": true,
+    "release_acknowledgements": 3,
+    "transport_closed_and_workers_exited": true,
+    "scope": "Fresh integrity check of retained15:54UTCcleanup evidence; not a new device observation."
+  },
+  "preview_untouched": true,
+  "new_window_started": false,
+  "recovery_validation": {
+    "kind": "unresolved_native_source_history_gap",
+    "from_run_dir": "artifacts/hcr-10hz-029",
+    "diagnosis_file": "artifacts/hcr-10hz-029/independent-screen-history-audit.json",
+    "cleanup_evidence_file": "artifacts/hcr-10hz-029/post-failure-cleanup-20261122T155415Z/evidence.json",
+    "repair_report": null,
+    "test_report": null,
+    "automatic_retry_allowed": false
+  },
+  "schedule": {
+    "scheduled_task_id": "scheduled-task:38161eff-9002-4423-b7ea-567800ad4b83",
+    "enabled": false,
+    "nextRunAt": null
+  }
+}

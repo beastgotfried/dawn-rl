@@ -62,6 +62,23 @@ class HudCalibration:
             object.__setattr__(self, name, roi)
 
 
+class _OwnedRgbFrameStack(FrameStack):
+    """Prepare the builder's already-owned RGB image without copying it again."""
+
+    def _prepare(self, frame: np.ndarray | Image.Image) -> np.ndarray:
+        if not isinstance(frame, Image.Image) or frame.mode != "RGB":
+            return super()._prepare(frame)
+        scale = min(self.width / frame.width, self.height / frame.height)
+        resized_width = max(1, min(self.width, round(frame.width * scale)))
+        resized_height = max(1, min(self.height, round(frame.height * scale)))
+        resized = frame.resize((resized_width, resized_height), Image.Resampling.BILINEAR)
+        if resized.size != (self.width, self.height):
+            canvas = Image.new("RGB", (self.width, self.height), color=(0, 0, 0))
+            canvas.paste(resized, ((self.width - resized_width) // 2, (self.height - resized_height) // 2))
+            resized = canvas
+        return np.ascontiguousarray(np.asarray(resized, dtype=np.uint8).transpose(2, 0, 1))
+
+
 class HudObservationBuilder:
     """Keep four RGB scene frames and two crops from the newest source frame.
 
@@ -81,7 +98,7 @@ class HudObservationBuilder:
         if calibration is not None and not isinstance(calibration, HudCalibration):
             raise TypeError("calibration must be a HudCalibration")
         self.calibration = calibration if calibration is not None else HudCalibration()
-        self._stack = FrameStack(stack_size=4, width=160, height=72)
+        self._stack = _OwnedRgbFrameStack(stack_size=4, width=160, height=72)
         self._fuel: np.ndarray | None = None
         self._rpm: np.ndarray | None = None
 
@@ -114,8 +131,11 @@ class HudObservationBuilder:
                 raise ValueError("NumPy frame must have RGB uint8 shape (height, width, 3)")
             if frame.shape[0] <= 0 or frame.shape[1] <= 0:
                 raise ValueError("frame dimensions must be positive")
-            # Make one stable source for the full scene and both crops.
-            image = Image.fromarray(frame.copy())
+            # frombytes decodes into owned Pillow storage, avoiding a second
+            # full-frame NumPy copy before that copy. Strided inputs need a
+            # contiguous byte buffer; all crops still share one stable image.
+            pixels = frame if frame.flags.c_contiguous else frame.tobytes()
+            image = Image.frombytes("RGB", (frame.shape[1], frame.shape[0]), pixels)
         elif isinstance(frame, Image.Image):
             image = frame.convert("RGB")
         else:

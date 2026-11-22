@@ -141,6 +141,47 @@ def test_terminal_without_distance_is_explicit(simple_calibration):
     assert result.confidence == 0 and result.state_confidence == 1
 
 
+@pytest.mark.parametrize("ready_first", [False, True])
+def test_ready_revive_template_overrides_better_obscured_body_match(simple_calibration, ready_first):
+    cal, frame = simple_calibration
+    variants = [("revive_prompt", (210, 4, 226, 15)),
+                ("revive_prompt_obscured", (10, 70, 50, 100))]
+    for reason, roi in variants if ready_first else reversed(variants):
+        cal.add_state_sample(frame, "terminal", [roi], source="synthetic revive fixture",
+                             terminal_reason=reason)
+    # The body matches exactly while the ready heading/control has a small,
+    # still-accepted difference. Priority must not depend on order or score.
+    frame[4:15, 210:226] = (250, 145, 5)
+    result = RaceVision(cal).analyze(frame)
+    assert result.state == "terminal" and result.terminal_reason == "revive_prompt"
+    assert result.state_confidence == pytest.approx(1 - 5 / 255)
+
+
+def test_obscured_revive_is_terminal_without_imputed_distance_or_changed_penalty(simple_calibration):
+    cal, frame = simple_calibration
+    cal.add_state_sample(frame, "terminal", [(210, 4, 226, 15)],
+                         source="synthetic ready fixture", terminal_reason="revive_prompt")
+    cal.add_state_sample(frame, "terminal", [(10, 70, 50, 100)],
+                         source="synthetic obscured fixture", terminal_reason="revive_prompt_obscured")
+    frame[4:15, 210:226] = 0
+    frame[15:50, 60:180] = 0
+    result = RaceVision(cal).analyze(frame)
+    assert result.state == "terminal" and result.terminal_reason == "revive_prompt_obscured"
+    assert result.distance_m is None and result.state_confidence == 1
+    reward = ProgressReward(distance_scale=.1, terminal_penalty=-5)
+    reward.reset(reading(10), 1)
+    assert reward.advance(result, 1.1) == -5 and reward.distance_m == 10
+
+
+def test_ready_revive_priority_does_not_resolve_conflicting_screen_classes(simple_calibration):
+    cal, frame = simple_calibration
+    for state, reason in [("terminal", "revive_prompt"),
+                          ("terminal", "revive_prompt_obscured"), ("paused", None)]:
+        cal.add_state_sample(frame, state, [(210, 4, 226, 15)],
+                             source="conflicting fixture", terminal_reason=reason)
+    assert RaceVision(cal).analyze(frame).state == "unknown"
+
+
 def test_terminal_state_confidence_cannot_promote_uncertain_distance(simple_calibration, monkeypatch):
     cal, frame = simple_calibration
     cal.add_state_sample(frame, "terminal", [(210, 4, 226, 15)],

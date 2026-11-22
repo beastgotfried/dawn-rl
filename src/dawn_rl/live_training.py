@@ -12,6 +12,8 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
+import gc
+import hashlib
 import json
 import math
 from numbers import Integral, Real
@@ -26,6 +28,7 @@ import numpy as np
 import torch
 
 from .hcr import HCRAction
+from .fuel_vision import FULL_TOPUP_MINIMUM_FRACTION, FULL_TOPUP_MINIMUM_INCREASE
 from .live_env import LiveEnvironmentError, LiveTimingError, TerminalBeforeDispatch
 from .ppo import PPOTrainer, RolloutBatch
 from .race_vision import RewardUnavailable
@@ -47,7 +50,7 @@ class CollectionCancelled(CollectionError):
 
 
 _COLLECTION_PHASES = frozenset({"pre_reset", "reset", "observation", "inference",
-                               "action", "outcome", "bootstrap", "final_checks"})
+                               "action", "outcome", "bootstrap", "final_checks", "post_halt", "prepare_optimization"})
 _COLLECTION_ERROR_TYPES = frozenset({"CollectionCancelled", "CollectionError", "LiveTimingError",
                                     "LiveEnvironmentError", "RewardUnavailable", "KeyboardInterrupt",
                                     "SystemExit", "ExternalError"})
@@ -107,6 +110,7 @@ def sanitize_collection_failure(value: object) -> dict | None:
         "completed_partial_steps": steps if type(steps) is int and 0 <= steps <= 16384 else None,
         "termination_reason": reason if isinstance(reason, str) and reason in (
             "terminal", "time_limit", "rollout_limit", "environment_truncation") else None,
+        "halt_confirmed": value.get("halt_confirmed") is True,
     }
 
 
@@ -243,6 +247,40 @@ def _audit_observation(audit: dict, prefix: str, metadata: dict) -> None:
         audit.pop(prefix + "_history_frame_sequence_ids", None)
 
 
+def _reward_baseline(metadata: dict) -> dict | None:
+    """Retain the reset measurement used for the first progress delta."""
+    raw = metadata.get("reward_baseline")
+    if raw is None:
+        return None  # Legacy/offline adapters may not supply reset provenance.
+    if not isinstance(raw, dict):
+        raise CollectionError("reset reward baseline must be a dictionary")
+    baseline = {}
+    try:
+        for name in ("distance_m", "confidence", "state_confidence", "captured_at"):
+            baseline[name] = _finite(raw[name], "reset baseline " + name)
+        for name in ("source_sequence_id", "stream_epoch"):
+            value = raw[name]
+            if isinstance(value, bool) or not isinstance(value, Integral) or value < 0:
+                raise ValueError("invalid reset baseline sequence")
+            baseline[name] = int(value)
+        for name in ("observation_generation", "history_invalidations"):
+            if name in raw:
+                value = raw[name]
+                if isinstance(value, bool) or not isinstance(value, Integral) or value < 0:
+                    raise ValueError("invalid reset baseline history identity")
+                baseline[name] = int(value)
+        if (baseline["distance_m"] < 0 or baseline["captured_at"] < 0
+                or not 0 <= baseline["confidence"] <= 1
+                or not 0 <= baseline["state_confidence"] <= 1
+                or baseline["stream_epoch"] != metadata.get("stream_epoch")
+                or baseline["source_sequence_id"] > metadata.get("source_sequence_id", -1)
+                or baseline["captured_at"] > metadata.get("observation_captured_at", -1)):
+            raise ValueError("reset baseline disagrees with reset observation")
+    except (KeyError, TypeError, ValueError) as exc:
+        raise CollectionError("invalid reset reward baseline provenance") from exc
+    return baseline
+
+
 def _action_metrics(rows: list[dict]) -> dict[str, int | float | None]:
     """Describe accepted complete rows, never unexecuted candidate samples.
 
@@ -310,6 +348,95 @@ def _collection_measurements(rows, inference_times, env) -> dict:
     return metrics
 
 
+_REWARD_COMPONENTS = ("reward_progress", "reward_terminal", "reward_refuel", "reward_stall")
+_VISUAL_MEASUREMENTS = ("fuel_fraction", "body_angle_deg", "near_vertical_stall_seconds",
+                        "stall_penalty_episode_total", "refuel_events_paid", "visual_measurement_ms",
+                        "refuel_event_timestamp", "refuel_minimum_increase", "refuel_confirmation_samples",
+                        "refuel_confirmation_seconds", "refuel_source_sequence_id", "refuel_detector_version",
+                        "refuel_baseline_fraction", "refuel_minimum_sustained_fraction")
+
+
+def _audit_visual_reward(audit: dict, info: dict, reward: float) -> None:
+    """Require a complete additive accounting when optional shaping is enabled."""
+    if not any(name in info for name in _REWARD_COMPONENTS):
+        return
+    try:
+        components = {name: _finite(info[name], name) for name in _REWARD_COMPONENTS}
+    except (KeyError, TypeError, ValueError) as exc:
+        raise CollectionError("visual reward component accounting is incomplete") from exc
+    if (components["reward_terminal"] > 0 or components["reward_refuel"] < 0
+            or components["reward_stall"] > 0
+            or not math.isclose(sum(components.values()), reward, abs_tol=1e-8)):
+        raise CollectionError("visual reward components disagree with the transition reward")
+    if info.get("reward_deferred") is True and any(components.values()):
+        raise CollectionError("deferred reward cannot contain nonzero visual or base components")
+    audit.update(components)
+    for name in _VISUAL_MEASUREMENTS:
+        audit[name] = None if info.get(name) is None else _finite(info[name], name)
+    for name in ("stall_penalty_episode_total", "refuel_events_paid"):
+        if audit.get(name) is not None and audit[name] < 0:
+            raise CollectionError("visual reward counters must be nonnegative")
+    if audit.get("refuel_events_paid") is not None and audit["refuel_events_paid"] % 1:
+        raise CollectionError("paid refuel count must be integral")
+    if type(info.get("refuel_detected")) is not bool:
+        raise CollectionError("refuel detection must be an explicit boolean")
+    audit["refuel_detected"] = info["refuel_detected"]
+    version = info.get("refuel_detector_version", 1)
+    if type(version) is not int or version not in (1, 2):
+        raise CollectionError("unknown refuel detector version")
+    audit["refuel_detector_version"] = version
+    mode = info.get("refuel_detection_mode")
+    if mode not in (None, "large_rise", "full_topup"):
+        raise CollectionError("unknown refuel detection mode")
+    audit["refuel_detection_mode"] = mode
+    if components["reward_refuel"] > 0 or info["refuel_detected"]:
+        required = ("refuel_event_timestamp", "refuel_minimum_increase", "refuel_confirmation_samples",
+                    "refuel_confirmation_seconds", "refuel_source_sequence_id")
+        if any(audit.get(name) is None for name in required):
+            raise CollectionError("refuel reward lacks confirmed event evidence")
+        minimum_increase = 0.25
+        if version == 2:
+            baseline = audit["refuel_baseline_fraction"]
+            sustained = audit["refuel_minimum_sustained_fraction"]
+            if (mode is None or baseline is None or sustained is None
+                    or not 0 <= baseline <= sustained <= 1
+                    or not math.isclose(sustained-baseline, audit["refuel_minimum_increase"], abs_tol=1e-8)):
+                raise CollectionError("refuel detector evidence is incomplete or inconsistent")
+            if mode == "full_topup":
+                minimum_increase = FULL_TOPUP_MINIMUM_INCREASE
+                if sustained < FULL_TOPUP_MINIMUM_FRACTION-1e-12:
+                    raise CollectionError("full topup lacks a confirmed full gauge")
+        elif mode == "full_topup":
+            raise CollectionError("legacy refuel detector cannot pay a full topup")
+        if (not minimum_increase-1e-12 <= audit["refuel_minimum_increase"] <= 1
+                or audit["refuel_confirmation_samples"] < 3
+                or audit["refuel_confirmation_samples"] % 1
+                or not .15-1e-12 <= audit["refuel_confirmation_seconds"] <= 1
+                or audit["refuel_source_sequence_id"] < 0 or audit["refuel_source_sequence_id"] % 1
+                or audit["refuel_event_timestamp"] < 0):
+            raise CollectionError("refuel event evidence violates confirmation bounds")
+        if (info.get("observation_captured_at") is not None
+                and not 0 <= info["observation_captured_at"]-audit["refuel_event_timestamp"] <= 4):
+            raise CollectionError("refuel event evidence is stale or from the future")
+        if (info.get("source_sequence_id") is not None
+                and audit["refuel_source_sequence_id"] > info["source_sequence_id"]):
+            raise CollectionError("refuel event sequence is from the future")
+    suppressed = info.get("visual_reward_suppressed")
+    if suppressed not in (None, "ineligible_frame", "distance_deferred"):
+        raise CollectionError("unknown visual reward suppression reason")
+    audit["visual_reward_suppressed"] = suppressed
+    if suppressed == "ineligible_frame" and (components["reward_refuel"] or components["reward_stall"]):
+        raise CollectionError("ineligible frame cannot pay visual reward")
+    if components["reward_stall"] < 0:
+        if (audit.get("body_angle_deg") is None or info.get("distance_m") is None
+                or audit.get("near_vertical_stall_seconds") is None
+                or audit["near_vertical_stall_seconds"] <= 0
+                or audit.get("stall_penalty_episode_total") is None
+                or audit["stall_penalty_episode_total"]+1e-9 < -components["reward_stall"]):
+            raise CollectionError("stall penalty lacks measured posture/distance/time/cap evidence")
+        _finite(info["distance_m"], "stall measured distance")
+
+
 def _extend_terminal(row: dict, previous_info: dict, extension: TerminalBeforeDispatch) -> dict:
     """Finish the previous held action without inventing another execution."""
     info = extension.info
@@ -343,6 +470,28 @@ def _extend_terminal(row: dict, previous_info: dict, extension: TerminalBeforeDi
                  pre_terminal_reward_deferred_seconds=row["audit"]["reward_deferred_seconds"],
                  reward_deferred=False, reward_deferred_seconds=0.0,
                  late_terminal=True, terminal_extension_reward=reward)
+    if any(name in info or name in row["audit"] for name in _REWARD_COMPONENTS):
+        extension_audit = {}
+        _audit_visual_reward(extension_audit, info, reward)
+        if not all(name in row["audit"] and name in extension_audit for name in _REWARD_COMPONENTS):
+            raise CollectionError("late terminal changed reward accounting mode")
+        audit["pre_terminal_visual_reward_evidence"] = {
+            name: row["audit"].get(name) for name in (*_REWARD_COMPONENTS, *_VISUAL_MEASUREMENTS,
+                "distance_m", "refuel_detected", "visual_reward_suppressed", "outcome_observation_captured_at",
+                "refuel_detection_mode",
+                "outcome_source_sequence_id", "outcome_stream_epoch", "outcome_observation_generation",
+                "outcome_history_invalidations")}
+        audit["terminal_extension_components"] = {name: extension_audit[name] for name in _REWARD_COMPONENTS}
+        audit.update(extension_audit)
+        for name in _REWARD_COMPONENTS:
+            audit[name] = row["audit"][name] + extension_audit[name]
+        # Preserve an event measured in the preceding gameplay part as well.
+        audit["refuel_detected"] = row["audit"].get("refuel_detected", False) or extension_audit["refuel_detected"]
+        for name in ("refuel_event_timestamp", "refuel_minimum_increase", "refuel_confirmation_samples",
+                     "refuel_confirmation_seconds", "refuel_source_sequence_id", "refuel_detection_mode",
+                     "refuel_baseline_fraction", "refuel_minimum_sustained_fraction"):
+            if extension_audit.get(name) is None and row["audit"].get(name) is not None:
+                audit[name] = row["audit"][name]
     row.update(rewards=total, next_values=0.0, terminated=True, truncated=False, audit=audit)
     return info
 
@@ -351,6 +500,34 @@ def collect_rollout(
     trainer: PPOTrainer, env: RaceEnvironment, config: CollectorConfig | None = None,
     *, deadline: float | None = None, stop_event: threading.Event | None = None,
     clock: Callable[[], float] = time.monotonic,
+) -> CollectedRollout:
+    """Collect a complete stopped rollout, retaining every discarded attempt's count."""
+    attempt = {"phase": "pre_reset", "completed_partial_steps": 0,
+               "termination_reason": None, "halt_confirmed": False, "prior_error": None}
+    try:
+        return _collect_rollout(trainer, env, config, deadline=deadline, stop_event=stop_event,
+                                clock=clock, _attempt=attempt)
+    except BaseException as exc:
+        # The wrapper also covers post-halt validation, tensor construction,
+        # metrics and GC failures. No partially built batch escapes this boundary.
+        # An adapter may reuse an exception object. Only this invocation's
+        # context is authoritative; never inherit another attempt's annotation.
+        context = dict(attempt)
+        if context["prior_error"] is None:
+            context["prior_error"] = _collection_error_summary(exc)
+        try:
+            exc.collection_failure = sanitize_collection_failure(context)
+            exc.discarded_steps = context["completed_partial_steps"]
+            exc.halt_confirmed = context["halt_confirmed"]
+        except Exception:
+            pass  # Diagnostics cannot replace the actual failure.
+        raise
+
+
+def _collect_rollout(
+    trainer: PPOTrainer, env: RaceEnvironment, config: CollectorConfig | None = None,
+    *, deadline: float | None = None, stop_event: threading.Event | None = None,
+    clock: Callable[[], float] = time.monotonic, _attempt: dict,
 ) -> CollectedRollout:
     """Collect one episode/cutoff from one unchanged categorical policy.
 
@@ -379,7 +556,7 @@ def collect_rollout(
     halt_started = started
     timing_error: LiveTimingError | None = None
     collection_error: BaseException | None = None
-    collection_phase = "pre_reset"
+    _attempt["phase"] = "pre_reset"
 
     def check_policy():
         if _policy_stamp(trainer) != stamp or trainer.model.training:
@@ -406,23 +583,33 @@ def collect_rollout(
             raise CollectionError("live observation requires four genuine history frames")
 
     def sample(images, info):
-        nonlocal collection_phase
-        collection_phase = "inference"
+        _attempt["phase"] = "inference"
         check_observation(info)
         before = clock()
         result = _sample(trainer, images)
-        inference_times.append((clock() - before) * 1000)
-        return result
+        after = clock()
+        inference_times.append((after - before) * 1000)
+        return (*result, before, after)
 
+    # Cyclic GC can stall Python inference and native-frame perception together.
+    # Reference counting remains active; defer only automatic cyclic collection
+    # for this bounded episode and its final halt. Reclaim only after the
+    # physical stopped-state acknowledgement, never by relaxing live guards.
+    gc_was_enabled = gc.isenabled()
+    halt_confirmed = False
+    halt_processing_completed = False
+    if gc_was_enabled:
+        gc.disable()
     try:
         check_cancel()
         if deadline is not None and clock() >= deadline:
             raise CollectionCancelled("run deadline reached before reset")
-        collection_phase = "reset"
+        _attempt["phase"] = "reset"
         observation, reset_info = env.reset()
-        collection_phase = "observation"
+        _attempt["phase"] = "observation"
         if not isinstance(reset_info, dict):
             raise CollectionError("reset info must be a dictionary")
+        reward_baseline = _reward_baseline(reset_info)
         check_cancel()
         check_policy()
         episode_started = clock()
@@ -443,9 +630,9 @@ def collect_rollout(
                 rows[-1]["truncated"] = True
                 cutoff_reason = "time_limit"
                 break
-            action, log_prob, value, entropy = selected
+            action, log_prob, value, entropy, inference_started, inference_completed = selected
             try:
-                collection_phase = "action"
+                _attempt["phase"] = "action"
                 next_observation, reward, terminated, truncated, info = env.step(action)
             except TerminalBeforeDispatch as extension:
                 check_cancel()
@@ -455,7 +642,7 @@ def collect_rollout(
                 final_info = _extend_terminal(rows[-1], current_info, extension)
                 cutoff_reason = "terminal"
                 break
-            collection_phase = "outcome"
+            _attempt["phase"] = "outcome"
             check_cancel()
             check_policy()
             if not isinstance(info, dict):
@@ -488,7 +675,7 @@ def collect_rollout(
             if terminated:
                 next_value = 0.0
             elif truncated:
-                collection_phase = "bootstrap"
+                _attempt["phase"] = "bootstrap"
                 check_observation(info)
                 next_value = _value(trainer, following)
             else:
@@ -496,19 +683,34 @@ def collect_rollout(
                 # transition and the categorical sample for the next tick.
                 selected = sample(following, info)
                 next_value = selected[2]
-            collection_phase = "outcome"
+            _attempt["phase"] = "outcome"
             check_policy()
             audit = {"index": index, "action": int(action), "old_log_probability": log_prob,
                      "value": value, "reward": checked_reward, "next_value": next_value,
                      "terminated": terminated, "truncated": truncated,
-                     "policy_version": stamp[0], "action_accepted": True}
+                     "policy_version": stamp[0], "action_accepted": True,
+                     "inference_started_at": inference_started, "inference_completed_at": inference_completed}
+            if index == 0 and reward_baseline is not None:
+                audit["reward_baseline"] = reward_baseline
             for prefix, metadata in (("decision", current_info), ("outcome", info)):
                 _audit_observation(audit, prefix, metadata)
-            for name in ("scheduled_at", "effective_input_at", "source_age_at_schedule_ms",
+            for name in ("scheduled_at", "action_dispatched_at", "effective_input_at", "source_age_at_schedule_ms",
                          "action_interval_ms", "action_lease_expires_at", "distance_m",
                          "raw_distance_m", "distance_confidence", "control_wake_lateness_ms",
-                         "prior_lease_remaining_at_ack_ms"):
+                         "prior_lease_remaining_at_ack_ms", "clock_offset_drift_seconds",
+                         "outcome_age_at_selection_ms", "outcome_selection_to_reward_ms", "action_dispatch_to_ack_ms"):
                 audit[name] = None if info.get(name) is None else _finite(info[name], name)
+            if audit["scheduled_at"] is not None:
+                audit["inference_completed_to_schedule_ms"] = (audit["scheduled_at"]-inference_completed)*1000
+                audit["inference_completed_to_ack_ms"] = audit["inference_completed_to_schedule_ms"]
+            if audit["action_dispatched_at"] is not None:
+                audit["inference_completed_to_dispatch_ms"] = (audit["action_dispatched_at"]-inference_completed)*1000
+            truncation_reason = info.get("truncation_reason")
+            if truncation_reason is not None:
+                if truncation_reason not in ("time_limit", "episode_time_limit", "rollout_limit", "environment_truncation",
+                                             "distance_unreadable", "clock_renewal_margin"):
+                    raise CollectionError("unknown truncation reason")
+                audit["truncation_reason"] = truncation_reason
             expirations = info.get("lease_expirations")
             if expirations is not None and (type(expirations) is not int or expirations < 0):
                 raise CollectionError("invalid lease-expiration provenance")
@@ -522,19 +724,33 @@ def collect_rollout(
                                       or checked_reward != 0 or terminated))):
                 raise CollectionError("deferred progress reward has inconsistent measurement provenance")
             audit.update(reward_deferred=deferred, reward_deferred_seconds=deferred_seconds)
+            _audit_visual_reward(audit, info, checked_reward)
+            if rows and (("reward_progress" in rows[0]["audit"]) != ("reward_progress" in audit)):
+                raise CollectionError("reward accounting mode changed within a rollout")
             rows.append({"observations": current, "actions": int(action), "rewards": checked_reward,
                          "values": value, "old_log_probs": log_prob, "next_values": next_value,
                          "terminated": terminated, "truncated": truncated, "entropy": entropy,
                          "audit": audit})
+            _attempt["completed_partial_steps"] = len(rows)
             current, current_info, final_info = following, info, info
             if terminated or truncated:
                 break
-        collection_phase = "final_checks"
+        _attempt["phase"] = "final_checks"
         check_cancel()
         check_policy()
         ended = clock()
     except BaseException as exc:
         collection_error = exc
+        _attempt["prior_error"] = _collection_error_summary(exc)
+        # Collector guards can fail outside env.step(). Preserve the current
+        # observation before halt clears it or stopped frames replace history.
+        # Evidence capture is best-effort and must retain the original failure.
+        try:
+            latch_failure = getattr(env, "latch_collection_failure", None)
+            if callable(latch_failure):
+                latch_failure(_attempt["phase"], exc)
+        except BaseException:
+            pass
         # Exceptions may be reused by an adapter; old halt context is not
         # evidence about this collection attempt.
         try:
@@ -549,45 +765,69 @@ def collect_rollout(
             timing_error = exc
         raise
     finally:
-        # Failure here intentionally prevents any collected data being returned.
-        # PPO must not start if physical pause/release could not be established.
-        halt_started = clock()
         try:
-            env.halt()
-        except BaseException as exc:
-            if isinstance(exc, LiveTimingError):
-                # A reused timing exception from halt cannot carry a previous
-                # attempt's successful acknowledgement into this failed halt.
-                exc.halt_confirmed = False
-            # Halt remains the raised failure and blocks PPO/retry. Preserve the
-            # preceding failure (or normal terminal/cutoff) before finally masks
-            # it; no arbitrary message, exception name or traceback is exported.
+            # Failure here intentionally prevents any collected data being returned.
+            # PPO must not start if physical pause/release could not be established.
+            _attempt["termination_reason"] = cutoff_reason if collection_error is None else None
+            halt_started = clock()
             try:
-                exc.collection_failure = sanitize_collection_failure({
-                    "prior_error": _collection_error_summary(collection_error),
-                    "phase": collection_phase, "completed_partial_steps": len(rows),
-                    "termination_reason": cutoff_reason if collection_error is None else None,
-                })
-            except Exception:
-                pass  # Diagnostic attachment cannot replace the halt failure.
-            raise
-        halt_seconds = max(0.0, clock() - halt_started)
-        if timing_error is not None:
-            # A timing failure cannot mask concurrent parameter mutation.
-            # Failed halt or changed policy prevents the retry annotation.
-            check_policy()
-            timing_error.discarded_steps = len(rows)
-            timing_error.halt_confirmed = True
-            # Diagnostics describe only the completed partial rows. They do
-            # not turn the discarded attempt into learner data, and a metrics
-            # reporting failure must not mask the original timing exception.
-            diagnostics = {"completed_partial_steps": len(rows), "halt_seconds": halt_seconds}
+                env.halt()
+                halt_confirmed = True
+                _attempt["halt_confirmed"] = True
+            except BaseException as exc:
+                if isinstance(exc, LiveTimingError):
+                    # A reused timing exception from halt cannot carry a previous
+                    # attempt's successful acknowledgement into this failed halt.
+                    exc.halt_confirmed = False
+                # Halt remains the raised failure and blocks PPO/retry. Preserve the
+                # preceding failure (or normal terminal/cutoff) before finally masks
+                # it; no arbitrary message, exception name or traceback is exported.
+                try:
+                    exc.collection_failure = sanitize_collection_failure({
+                        "prior_error": _collection_error_summary(collection_error),
+                        "phase": _attempt["phase"], "completed_partial_steps": len(rows),
+                        "termination_reason": cutoff_reason if collection_error is None else None,
+                    })
+                except Exception:
+                    pass  # Diagnostic attachment cannot replace the halt failure.
+                raise
+            halt_seconds = max(0.0, clock() - halt_started)
+            if timing_error is not None:
+                # A timing failure cannot mask concurrent parameter mutation.
+                # Failed halt or changed policy prevents the retry annotation.
+                check_policy()
+                timing_error.discarded_steps = len(rows)
+                timing_error.halt_confirmed = True
+                # Diagnostics describe only the completed partial rows. They do
+                # not turn the discarded attempt into learner data, and a metrics
+                # reporting failure must not mask the original timing exception.
+                diagnostics = {"completed_partial_steps": len(rows), "halt_seconds": halt_seconds}
+                try:
+                    diagnostics.update(_collection_measurements(rows, inference_times, env))
+                except Exception as exc:
+                    diagnostics["measurement_error_type"] = type(exc).__name__
+                timing_error.collection_diagnostics = diagnostics
+            halt_processing_completed = True
+        finally:
+            # Restore the caller's process-wide setting even if reset, halt,
+            # policy validation, cancellation, or GC maintenance raises. A GC
+            # maintenance failure must not replace an existing collector error.
+            unwinding_error = collection_error is not None or not halt_processing_completed
             try:
-                diagnostics.update(_collection_measurements(rows, inference_times, env))
-            except Exception as exc:
-                diagnostics["measurement_error_type"] = type(exc).__name__
-            timing_error.collection_diagnostics = diagnostics
+                if gc_was_enabled and halt_confirmed:
+                    try:
+                        gc.collect()
+                    except BaseException:
+                        if not unwinding_error:
+                            raise
+            finally:
+                if gc_was_enabled:
+                    gc.enable()
+                else:
+                    gc.disable()
 
+    _attempt["phase"] = "post_halt"
+    check_cancel()
     check_policy()
     batch = RolloutBatch(
         observations={name: torch.stack([row["observations"][name] for row in rows])
@@ -608,6 +848,12 @@ def collect_rollout(
         "reward_deferred_steps": sum(row["audit"]["reward_deferred"] for row in rows),
         **_collection_measurements(rows, inference_times, env),
     }
+    if rows and "reward_progress" in rows[0]["audit"]:
+        metrics.update({name: sum(row["audit"][name] for row in rows) for name in _REWARD_COMPONENTS})
+        metrics["refuel_events_detected"] = sum(row["audit"]["refuel_detected"] for row in rows)
+        visual_times = [row["audit"]["visual_measurement_ms"] for row in rows
+                        if row["audit"].get("visual_measurement_ms") is not None]
+        metrics["visual_measurement_p95_ms"] = float(np.percentile(visual_times, 95)) if visual_times else None
     for name in ("distance_m", "max_distance_m", "capture_hz", "control_hz",
                  "frame_age_p95_ms", "frame_age_p99_ms", "tick_interval_p95_ms",
                  "inference_p95_ms", "missed_ticks"):
@@ -618,6 +864,17 @@ def collect_rollout(
     # Keep audit flags aligned with the final, actual rollout boundary.
     for row in rows:
         row["audit"]["truncated"] = row["truncated"]
+    prepare_optimization = getattr(env, "prepare_optimization", None)
+    if callable(prepare_optimization):
+        # Metrics above describe the completed transport epoch. An environment
+        # may now retire that confirmed-stopped epoch before the optimizer's
+        # longer pause. A failed retirement discards the complete pending batch.
+        _attempt["phase"] = "prepare_optimization"
+        before = clock()
+        prepare_optimization()
+        metrics["prepare_optimization_seconds"] = max(0.0, clock()-before)
+        check_cancel()
+        check_policy()
     return CollectedRollout(batch, metrics, tuple(row["audit"] for row in rows))
 
 
@@ -674,6 +931,8 @@ def run_training(
         "limits": asdict(bound), "collector": asdict(cfg), "initial_counters": initial_counters,
         "updates_completed": 0, "transitions_collected": 0, "last_checkpoint": None,
         "discarded_rollouts": 0, "collection_retries": 0,
+        "failed_collection_attempts": 0, "discarded_completed_steps": 0,
+        "durable_checkpoint": None,
         "device": trainer.device, "environment_class": type(env).__name__,
         "source_validation": "Environment adapter is responsible for live provenance and readiness",
     }
@@ -707,12 +966,58 @@ def run_training(
             stream.write(json.dumps(payload, allow_nan=False) + "\n")
             stream.flush()
 
+    def save_checkpoint(name: str) -> Path:
+        checkpoint = trainer.save_checkpoint(directory / name)
+        # Update only after successful atomic publication. If identity readback
+        # fails, retain the new counters with an explicitly absent hash.
+        # A later write failure must not label the old file with new counters.
+        state["durable_checkpoint"] = {
+            "path": str(checkpoint.resolve()), "sha256": None,
+            "learner_counters": {key: getattr(trainer, key) for key in initial_counters},
+            "saved_at_utc": datetime.now(timezone.utc).isoformat(),
+        }
+        state["last_checkpoint"] = str(checkpoint.resolve())
+        with checkpoint.open("rb") as stream:
+            state["durable_checkpoint"]["sha256"] = hashlib.file_digest(stream, "sha256").hexdigest()
+        return checkpoint
+
+    def record_failed_collection(exc: BaseException, *, retry: bool = False,
+                                 context: dict | None = None) -> dict:
+        failure = sanitize_collection_failure(
+            context if context is not None else getattr(exc, "collection_failure", None))
+        # Every attempted collection goes through the collector wrapper. Missing
+        # context from a third-party replacement remains explicitly unknown.
+        failure = failure or {"prior_error": _collection_error_summary(exc), "phase": "unknown",
+                              "completed_partial_steps": None, "termination_reason": None,
+                              "halt_confirmed": False}
+        state["failed_collection_attempts"] += 1
+        state["discarded_rollouts"] += 1  # Compatibility: now includes all failure kinds.
+        count = failure["completed_partial_steps"]
+        if count is not None:
+            state["discarded_completed_steps"] += count
+        else:
+            state["discarded_attempts_unknown_steps"] = state.get("discarded_attempts_unknown_steps", 0) + 1
+        summary = _collection_error_summary(exc)
+        discarded = {
+            "rollout_index": state["updates_completed"], "policy_version": attempt_stamp[0],
+            **summary, **failure, "discarded_steps": count,
+            "failed_collection_attempts": state["failed_collection_attempts"],
+            "discarded_rollouts": state["discarded_rollouts"],
+            "collection_retries": state["collection_retries"], "retry_scheduled": retry,
+            "diagnostics": getattr(exc, "collection_diagnostics", None),
+        }
+        state["last_failed_collection"] = discarded
+        event("failed_collection", **discarded)
+        event("collection_discarded", **discarded)  # Existing consumers keep working.
+        publish("collection_discarded", last_discard=discarded)
+        return discarded
+
     trainer.observer = observer
     error: BaseException | None = None
     final_status = "completed"
     try:
         publish("starting")
-        trainer.save_checkpoint(directory / "checkpoint-initial.pt")
+        save_checkpoint("checkpoint-initial.pt")
         event("run_started", initial_counters=initial_counters)
         while state["updates_completed"] < bound.max_updates:
             update_index = state["updates_completed"]
@@ -731,29 +1036,19 @@ def run_training(
                     trainer, env, CollectorConfig(min(cfg.max_steps, remaining), cfg.max_episode_seconds),
                     deadline=started + bound.max_seconds, stop_event=stop_event, clock=clock,
                 )
-            except LiveTimingError as exc:
-                if getattr(exc, "halt_confirmed", False) is not True:
-                    raise
-                if _policy_stamp(trainer) != attempt_stamp:
-                    raise CollectionError("policy changed during a failed collection attempt") from exc
-                state["discarded_rollouts"] += 1
+            except BaseException as exc:
                 cancelled = stop_event is not None and stop_event.is_set()
                 expired = clock() >= started + bound.max_seconds
-                retry = (state["collection_retries"] < bound.max_collection_retries
+                timing_retry_eligible = (isinstance(exc, LiveTimingError)
+                                         and getattr(exc, "halt_confirmed", False) is True
+                                         and _policy_stamp(trainer) == attempt_stamp)
+                retry = (timing_retry_eligible and state["collection_retries"] < bound.max_collection_retries
                          and not cancelled and not expired)
                 if retry:
                     state["collection_retries"] += 1
-                discarded = {
-                    "rollout_index": update_index, "policy_version": trainer.policy_version,
-                    "reason": str(exc), "error_type": type(exc).__name__,
-                    "discarded_steps": getattr(exc, "discarded_steps", 0),
-                    "discarded_rollouts": state["discarded_rollouts"],
-                    "collection_retries": state["collection_retries"],
-                    "retry_scheduled": retry, "halt_confirmed": True,
-                    "diagnostics": getattr(exc, "collection_diagnostics", None),
-                }
-                event("collection_discarded", **discarded)
-                publish("collection_discarded", last_discard=discarded)
+                record_failed_collection(exc, retry=retry)
+                if not timing_retry_eligible:
+                    raise
                 if cancelled:
                     final_status = "stopped"
                     state["stop_reason"] = "cancelled"
@@ -766,22 +1061,26 @@ def run_training(
                     raise
                 continue  # Reset afresh using the SAME policy and update index.
             collection_metrics = rollout.metrics
+            if stop_event is not None and stop_event.is_set():
+                record_failed_collection(CollectionCancelled("cancelled before update"), context={
+                    "phase": "post_halt", "completed_partial_steps": rollout.batch.size,
+                    "termination_reason": rollout.metrics.get("termination_reason"),
+                    "halt_confirmed": True, "prior_error": {"error_type": "CollectionCancelled", "reason": "cancelled"},
+                })
+                final_status = "stopped"
+                state["stop_reason"] = "cancelled_before_update"
+                break
             state["transitions_collected"] += rollout.batch.size
             for transition in rollout.transitions:
                 event("transition", rollout_index=update_index, **transition)
             event("rollout_collected", **collection_metrics)
-            if stop_event is not None and stop_event.is_set():
-                final_status = "stopped"
-                state["stop_reason"] = "cancelled_before_update"
-                break
             publish("updating", last_rollout=collection_metrics)
             result = trainer.update(rollout.batch)
             state["updates_completed"] += 1
             state["training_started"] = state["training_started"] or result["updated"]
             state["last_update"] = result
             # Atomic checkpoint publication is already guaranteed by PPOTrainer.
-            checkpoint = trainer.save_checkpoint(directory / "checkpoint-latest.pt")
-            state["last_checkpoint"] = str(checkpoint.resolve())
+            save_checkpoint("checkpoint-latest.pt")
             event("update_completed", **result, **collection_metrics)
             publish("checkpointed")
         else:
@@ -808,7 +1107,10 @@ def run_training(
         publish(final_status)
         event("run_finished", status=final_status, updates_completed=state["updates_completed"],
               transitions_collected=state["transitions_collected"], environment_closed=state["environment_closed"],
-              discarded_rollouts=state["discarded_rollouts"], collection_retries=state["collection_retries"])
+              discarded_rollouts=state["discarded_rollouts"], collection_retries=state["collection_retries"],
+              failed_collection_attempts=state["failed_collection_attempts"],
+              discarded_completed_steps=state["discarded_completed_steps"],
+              durable_checkpoint=state["durable_checkpoint"])
     if error is not None:
         raise error
     return state

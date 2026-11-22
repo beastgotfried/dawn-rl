@@ -988,8 +988,9 @@ def scripted_stopped_boundary(clocked_env, monkeypatch, states, *, stale=False, 
         state = states[min(len(reads), len(states) - 1)]
         reads.append(state)
         sample = snapshot(len(reads), now[0] - (.5 if stale else .001))
-        sample.reading.state = "terminal" if state == "revive" else state
-        sample.reading.terminal_reason = "revive_prompt" if state == "revive" else None
+        reasons = {"revive": "revive_prompt", "obscured": "revive_prompt_obscured"}
+        sample.reading.state = "terminal" if state in reasons else state
+        sample.reading.terminal_reason = reasons.get(state)
         return sample
 
     def factory():
@@ -1026,12 +1027,89 @@ def test_permanent_unknown_boundary_uses_original_deadline_without_replacement(c
     assert env.diagnostics()["current"]["state"] == "unknown"
 
 
-@pytest.mark.parametrize("state", ["gameplay", "revive"])
+@pytest.mark.parametrize("state", ["gameplay", "revive", "obscured"])
 def test_active_or_revive_boundary_is_rejected_without_settling_wait(clocked_env, monkeypatch, state):
     env, now, reads, events, old, _ = scripted_stopped_boundary(clocked_env, monkeypatch, [state, "paused"])
     with pytest.raises(LiveEnvironmentError, match="currently verified stopped gameplay"):
         env._renew_episode_stream(now[0] + 1)
     assert reads == [state] and events == [] and old.applied == []
+
+
+def scripted_revive_readiness(clocked_env, states):
+    """Fresh source frames and real menu post-frame checks on a bounded fake clock."""
+    env, now, snapshot = clocked_env
+    reads, taps = [], []
+    env.controls = RaceControls(revive_dismiss=(1670, 140), terminal_restart=(1640, 690))
+    env.capture.invalidate = lambda: None
+    env.capture.reset_metrics = lambda: None
+
+    def latest(*, after_sequence=-1, timeout=.25):
+        now[0] += min(.1, timeout)
+        state = states[min(len(reads), len(states) - 1)]
+        reads.append(state)
+        sample = snapshot(len(reads), now[0] - .001)
+        reasons = {"revive": "revive_prompt", "obscured": "revive_prompt_obscured"}
+        sample.reading.state = "terminal" if state in reasons else state
+        sample.reading.terminal_reason = reasons.get(state)
+        sample.reading.distance_m = 0.0 if state == "gameplay" else None
+        return sample
+
+    def tap(x, y):
+        # Positively recognized body alone never permits a menu click.
+        assert reads[-1] not in {"obscured", "unknown"}
+        taps.append(((x, y), reads[-1]))
+
+    env.capture.latest = latest
+    env.transport.tap = tap
+    return env, now, reads, taps
+
+
+def test_halt_waits_for_ready_revive_then_verifies_stopped_after_one_x(clocked_env):
+    env, now, reads, taps = scripted_revive_readiness(
+        clocked_env, ["obscured", "obscured", "revive", "obscured", "terminal"])
+    started = now[0]
+    env.halt()
+    assert reads == ["obscured", "obscured", "revive", "obscured", "terminal"]
+    assert taps == [(env.controls.revive_dismiss, "revive")]
+    assert env._halted and now[0] - started < env.config.pause_timeout_seconds
+
+
+@pytest.mark.parametrize("operation", ["halt", "reset"])
+def test_persistent_obscured_revive_expires_original_deadline_without_tap(clocked_env, operation):
+    env, now, reads, taps = scripted_revive_readiness(clocked_env, ["obscured"])
+    started = now[0]
+    bound = env.config.pause_timeout_seconds if operation == "halt" else env.config.reset_timeout_seconds
+    with pytest.raises(LiveEnvironmentError, match="could not verify stopped|reset did not reach"):
+        getattr(env, operation)()
+    assert bound <= now[0] - started <= bound + .2
+    assert taps == [] and env.transport.applied == [] and not env._halted
+    if operation == "halt":
+        diagnostic = env.diagnostics()
+        assert diagnostic["halt_stage"] == "timeout"
+        assert diagnostic["current"]["terminal_reason"] == "revive_prompt_obscured"
+
+
+@pytest.mark.parametrize("operation", ["halt", "reset"])
+def test_ignored_revive_x_never_retried_after_unknown_or_obscured_interlude(clocked_env, operation):
+    env, now, reads, taps = scripted_revive_readiness(
+        clocked_env, ["obscured", "revive", "unknown", "obscured", "revive"])
+    started = now[0]
+    bound = env.config.pause_timeout_seconds if operation == "halt" else env.config.reset_timeout_seconds
+    with pytest.raises(LiveEnvironmentError, match="could not verify stopped|reset did not reach"):
+        getattr(env, operation)()
+    assert bound <= now[0] - started <= bound + .2
+    assert taps == [(env.controls.revive_dismiss, "revive")]
+    assert not env._halted and env.transport.applied == []
+
+
+def test_reset_waits_for_ready_revive_before_normal_new_race_path(clocked_env):
+    env, now, reads, taps = scripted_revive_readiness(
+        clocked_env, ["obscured", "obscured", "revive", "terminal", "menu", "gameplay"])
+    _, info = env.reset()
+    assert taps == [(env.controls.revive_dismiss, "revive"),
+                    (env.controls.terminal_restart, "terminal"), (env.controls.start, "menu")]
+    assert info["distance_m"] == 0 and info["history_valid_frames"] == 4
+    assert info["game_state"] == "gameplay"
 
 
 def test_stale_unknown_boundary_fails_instead_of_waiting_for_a_later_good_frame(clocked_env, monkeypatch):

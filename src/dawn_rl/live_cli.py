@@ -20,6 +20,7 @@ import hashlib
 import importlib.util
 import json
 import math
+import os
 from pathlib import Path
 import signal
 import threading
@@ -35,7 +36,8 @@ def read_configuration(path: Path) -> dict:
     payload = json.loads(path.read_text())
     keys = {"schema_version", "transport", "timing", "hud_calibration", "race_calibration",
             "controls", "environment", "reward", "ppo"}
-    if not isinstance(payload, dict) or set(payload) != keys or payload["schema_version"] != 1:
+    if (not isinstance(payload, dict) or not keys <= set(payload)
+            or set(payload)-keys-{"visual_reward"} or payload["schema_version"] != 1):
         raise ValueError("live configuration requires schema 1 and all documented fields")
     forbidden = {"authorization", "tls_root_certificates"} & set(payload["transport"])
     if forbidden:
@@ -60,6 +62,9 @@ def read_configuration(path: Path) -> dict:
     LiveEnvConfig(**payload["environment"])
     from .race_vision import ProgressReward
     ProgressReward(**payload["reward"])
+    if "visual_reward" in payload:
+        from .visual_reward import VisualRewardConfig
+        VisualRewardConfig(**payload["visual_reward"])
     return payload
 
 
@@ -200,6 +205,8 @@ def parser():
     p.add_argument("--validation-steps", type=int, default=200)
     p.add_argument("--dashboard-dir", type=Path, default=Path("artifacts/network-dashboard"))
     p.add_argument("--seed", type=int, default=7)
+    p.add_argument("--torch-threads", type=int, default=4,
+                   help="CPU intra-op threads; choose from measured native performance (default 4).")
     p.add_argument("--authorization-file", type=Path,
                    help="Explicit owning-integration authorization metadata file; never persisted in run config.")
     p.add_argument("--tls-ca-file", type=Path, help="Explicit owning-integration TLS CA PEM file.")
@@ -249,7 +256,14 @@ def main(argv=None) -> int:
             raise ValueError("seed must be nonnegative")
     except (ValueError, TypeError) as exc:
         p.error(str(exc))
-    torch.set_num_threads(4)
+    if not 1 <= args.torch_threads <= 64:
+        p.error("torch-threads must be between 1 and 64")
+    torch.set_num_threads(args.torch_threads)
+    report["cpu_runtime"] = {
+        "torch_threads": args.torch_threads,
+        "torch_interop_threads": torch.get_num_interop_threads(),
+        "environment": {key: os.environ.get(key) for key in ("OMP_WAIT_POLICY", "KMP_BLOCKTIME")},
+    }
     torch.manual_seed(args.seed)
     trainer = (PPOTrainer.load_checkpoint(args.resume, device=args.device) if args.resume else
                PPOTrainer(HudImpalaActorCritic.load_checkpoint(args.checkpoint), config,
@@ -299,10 +313,15 @@ def main(argv=None) -> int:
                 raise
 
         transport = create_transport()
+        visual_reward = None
+        if "visual_reward" in payload:
+            from .visual_reward import VisualRewardConfig, VisualRewardShaper
+            visual_reward = VisualRewardShaper(VisualRewardConfig(**payload["visual_reward"]))
         env = LiveRaceEnv(transport, RaceVision(RaceCalibration.load(payload["race_calibration"])),
                           ProgressReward(**payload["reward"]), HudCalibration(**payload["hud_calibration"]),
                           timing=TimingConfig(**payload["timing"]), config=LiveEnvConfig(**payload["environment"]),
-                          controls=RaceControls(**payload["controls"]), transport_factory=create_transport)
+                          controls=RaceControls(**payload["controls"]), transport_factory=create_transport,
+                          visual_reward=visual_reward)
         rollout = collect_rollout(trainer, env, CollectorConfig(args.validation_steps, 120), stop_event=stop)
         measurements = {**env.metrics(), "transitions": rollout.batch.size}
         failures = validate_measurements(measurements, timing=TimingConfig(**payload["timing"]))

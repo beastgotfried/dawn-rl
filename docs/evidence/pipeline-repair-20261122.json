@@ -1,0 +1,556 @@
+{
+  "schema_version": 1,
+  "snapshot_date": "2026-11-22",
+  "status": "offline_evidence_complete_native_validation_pending",
+  "scope": "Archived real-frame and retained-measurement replay, plus explicitly isolated boundary probes; not native20Hz validation or causal policy evaluation.",
+  "planned_resume": {
+    "policy": 165,
+    "checkpoint_sha256": "40a8a2928a37374c492ad7369ef0a6d9a3064d0e9892d32b00afb5e9560344e6",
+    "control_hz": 20,
+    "source_hz": 60,
+    "history_hz": 30,
+    "physical_discount_conversion": {
+      "old_hz": 10,
+      "new_hz": 20,
+      "old_gamma": 0.9801,
+      "new_gamma": 0.99,
+      "old_lambda": 0.9025,
+      "new_lambda": 0.95,
+      "gamma_per_second_old": 0.8179069375972307,
+      "gamma_per_second_new": 0.8179069375972308,
+      "gae_decay_per_second_old": 0.29320812296888904,
+      "gae_decay_per_second_new": 0.2932081229688893
+    },
+    "reward": {
+      "distance_scale": 0.1,
+      "terminal_penalty": -5,
+      "confirmed_refuel_bonus": 1,
+      "stall_cost_per_second": 0.05,
+      "stall_grace_seconds": 3,
+      "stall_episode_cap": 2,
+      "near_vertical_degrees": 80
+    }
+  },
+  "pre_repair_visual_v2_baseline": {
+    "runs": [
+      17,
+      18,
+      19
+    ],
+    "updates": 41,
+    "collected_training_transitions": 15539,
+    "mean_last_accepted_distance_m": 279.7073170731707,
+    "best_measured_distance_m": 513,
+    "best_was_time_capped": true,
+    "last10_mean_distance_m": 202.8,
+    "terminal_rows": 35,
+    "terminal_rows_without_trusted_distance": 35,
+    "known_failed_partial_steps": 1084,
+    "failed_partials_with_unknown_count": 1,
+    "causal_claim": false
+  },
+  "perception": {
+    "frames_compared": 1410,
+    "component_comparisons": 1410,
+    "hud_comparisons": 2820,
+    "mismatches": 0,
+    "states": {
+      "terminal": 323,
+      "menu": 33,
+      "gameplay": 931,
+      "paused": 6,
+      "unknown": 81,
+      "promotion": 32,
+      "bonus": 4
+    },
+    "ownership_checks": 12,
+    "ownership_passed": true,
+    "timing_representative_frames": 26,
+    "samples_per_frame_per_version": 100,
+    "timing_ms": {
+      "baseline": {
+        "race_total": {
+          "p50_ms": 1.242146,
+          "p95_ms": 3.8475756499999947,
+          "p99_ms": 4.470388419999996,
+          "max_ms": 8.441292
+        },
+        "hud_total": {
+          "p50_ms": 1.979021,
+          "p95_ms": 2.958360399999999,
+          "p99_ms": 4.0458654199999975,
+          "max_ms": 17.949875
+        },
+        "combined": {
+          "p50_ms": 3.6384790000000002,
+          "p95_ms": 6.207479149999997,
+          "p99_ms": 7.39353291999999,
+          "max_ms": 18.891792
+        }
+      },
+      "candidate": {
+        "race_total": {
+          "p50_ms": 0.8101875000000001,
+          "p95_ms": 1.4998764499999988,
+          "p99_ms": 2.2641912499999894,
+          "max_ms": 5.872708
+        },
+        "hud_total": {
+          "p50_ms": 1.5160209999999998,
+          "p95_ms": 2.2174441000000003,
+          "p99_ms": 3.235821579999996,
+          "max_ms": 6.440458
+        },
+        "combined": {
+          "p50_ms": 2.4699584999999997,
+          "p95_ms": 3.560327099999999,
+          "p99_ms": 4.612279259999992,
+          "max_ms": 8.165791
+        }
+      }
+    },
+    "limitations": [
+      "Offline host benchmark is not native receipt/publication latency.",
+      "Run019 retained no perception-stage spans; this does not establish the host delay cause.",
+      "Savings cannot guarantee protection from host scheduling or transport stalls."
+    ]
+  },
+  "transport": {
+    "decode_equivalence": {
+      "frames": 26,
+      "orientations": 8,
+      "comparisons": 208,
+      "mismatches": []
+    },
+    "decode_timing_ms": {
+      "baseline": {
+        "p50_ms": 2.081021,
+        "p95_ms": 3.2680110499999997,
+        "p99_ms": 3.490328509999999,
+        "max_ms": 5.331208
+      },
+      "candidate": {
+        "p50_ms": 0.912729,
+        "p95_ms": 1.3012318999999999,
+        "p99_ms": 1.524246339999999,
+        "max_ms": 3.13025
+      }
+    },
+    "host_replay_ipc": {
+      "baseline": {
+        "source_publications": 240,
+        "delivered": 240,
+        "sequence_gaps": 0,
+        "publish_begin_to_consumer_complete": {
+          "p50_ms": 1.7871669988380745,
+          "p95_ms": 2.7612520971160848,
+          "p99_ms": 2.805106124287704,
+          "max_ms": 2.9388749971985817
+        }
+      },
+      "candidate": {
+        "source_publications": 240,
+        "delivered": 240,
+        "sequence_gaps": 0,
+        "publish_begin_to_consumer_complete": {
+          "p50_ms": 0.3162914945278317,
+          "p95_ms": 0.427133356424747,
+          "p99_ms": 0.48277686975779915,
+          "max_ms": 0.6735000060871243
+        },
+        "decode_complete_to_publication": {
+          "p50_ms": 0.0894170007086359,
+          "p95_ms": 0.183633348206058,
+          "p99_ms": 0.21185251462156876,
+          "max_ms": 0.27129199588671327
+        },
+        "publication_to_take_complete": {
+          "p50_ms": 0.18710450240178034,
+          "p95_ms": 0.213102699490264,
+          "p99_ms": 0.24008499094634297,
+          "max_ms": 0.3542500053299591
+        }
+      }
+    },
+    "clock_mapping_unchanged": true,
+    "shutdown_survivor_detected": true,
+    "shutdown_retry_after_exit_confirmed": true,
+    "limitations": [
+      "RGB payloads reconstructed from archived real images; not live emulator capture.",
+      "IPC source timing is a deliberate60Hz host replay and does not establish device cadence.",
+      "Native capture-to-action20Hz validation remains required; no guarantee against scheduling/transport stalls.",
+      "Clock drift warning includes sample-bound uncertainty; original2ms directional guard remains unchanged."
+    ]
+  },
+  "reward": {
+    "runs": {
+      "17": {
+        "transitions": 9906,
+        "original_audit_passed": true,
+        "baseline_coverage_complete": false,
+        "coverage": {
+          "reset_baseline_missing": 24,
+          "first_progress_without_baseline": 24,
+          "terminal_distance_unavailable": 21,
+          "terminal_progress_checked": 21
+        },
+        "legacy_detections": 14,
+        "revised_detections": 64,
+        "revised_payments": 64,
+        "newly_detected": 50,
+        "replayed_audit_passed": true,
+        "stall_charge_unchanged": true,
+        "events_sha256": "076e50d741d79cac5766f8c773847eba2eeded46b9a6e0640e27e145dd500968"
+      },
+      "18": {
+        "transitions": 4809,
+        "original_audit_passed": true,
+        "baseline_coverage_complete": false,
+        "coverage": {
+          "reset_baseline_missing": 13,
+          "first_progress_without_baseline": 13,
+          "terminal_distance_unavailable": 10,
+          "terminal_progress_checked": 10
+        },
+        "legacy_detections": 9,
+        "revised_detections": 31,
+        "revised_payments": 31,
+        "newly_detected": 22,
+        "replayed_audit_passed": true,
+        "stall_charge_unchanged": true,
+        "events_sha256": "fc2c85bb05ace687d03ea32f6b7cb9caabfbf00f5a2128346d4175027b7822e3"
+      },
+      "19": {
+        "transitions": 824,
+        "original_audit_passed": true,
+        "baseline_coverage_complete": false,
+        "coverage": {
+          "reset_baseline_missing": 4,
+          "first_progress_without_baseline": 4,
+          "terminal_distance_unavailable": 4,
+          "terminal_progress_checked": 4
+        },
+        "legacy_detections": 0,
+        "revised_detections": 6,
+        "revised_payments": 6,
+        "newly_detected": 6,
+        "replayed_audit_passed": true,
+        "stall_charge_unchanged": true,
+        "events_sha256": "eac39095c37be01459f7499d4ed25029f4e9fab867e893f10b77829dfa0e882f"
+      }
+    },
+    "noise": {
+      "video_accepted_frames": 3374,
+      "max_nonpickup_video_adjacent_rise": 0.0,
+      "max_retained_nonfull_adjacent_rise": 0.0036719003753101775,
+      "minimum_full_topup_rise": 0.058823529411764705,
+      "minimum_full_fraction": 0.9852941176470589
+    },
+    "archived_small_pickups_independently_inspected": 1,
+    "additional_retained_measurement_candidates": 78,
+    "unchanged_stall_rows": 15539,
+    "legacy_missing_reset_baselines": 41,
+    "terminal_coverage": {
+      "archived_terminal_frames": 323,
+      "trusted_current_hud_distances": 0,
+      "run_terminal_distance_unavailable": {
+        "017": 21,
+        "018": 10,
+        "019": 4
+      }
+    },
+    "video_selection_hz": {
+      "20Hz_revised": 19.501947002122602,
+      "10Hz_revised": 9.998460138144075
+    },
+    "negative_video_replay_frames": 2103,
+    "negative_video_events": 0,
+    "mutation_guards": {
+      "missing": {
+        "events": 0,
+        "scope": "Mutation of real small-pickup sequence to exercise evidence boundary."
+      },
+      "duplicate_time": {
+        "events": 0,
+        "scope": "Mutation of real small-pickup sequence to exercise evidence boundary."
+      },
+      "episode_change": {
+        "events": 0,
+        "scope": "Mutation of real small-pickup sequence to exercise evidence boundary."
+      }
+    },
+    "limitations": [
+      "Recorded fractions validate temporal accounting, not all pickup ground truth. One small pickup and one large pickup are independently visible in archived video. No live provenance is invented from media PTS."
+    ]
+  },
+  "learning": {
+    "cohorts": {
+      "old_012_016": {
+        "updates": 66,
+        "kl_stopped_updates": 26,
+        "submitted_rows": 24788,
+        "optimizer_exposures": 74701,
+        "unique_rows_optimized": 24139,
+        "unoptimized_rows": 649,
+        "epochs_completed": 200,
+        "epochs_started": 226,
+        "entropy_mean": 0.5729590543952809,
+        "gradient_norm_mean": 2.19930487344582,
+        "value_loss_mean": 0.06251259687175297,
+        "max_advantage_mean_replay_error": 5.960464477539063e-08
+      },
+      "new_017_019": {
+        "updates": 41,
+        "kl_stopped_updates": 30,
+        "submitted_rows": 15539,
+        "optimizer_exposures": 31196,
+        "unique_rows_optimized": 13056,
+        "unoptimized_rows": 2483,
+        "epochs_completed": 73,
+        "epochs_started": 103,
+        "entropy_mean": 0.5167860971997326,
+        "gradient_norm_mean": 2.237136194331742,
+        "value_loss_mean": 0.0879606833666754,
+        "max_advantage_mean_replay_error": 2.9802322387695312e-08
+      }
+    },
+    "failure_boundary_probes": [
+      {
+        "injected_boundary": "reset",
+        "completed_partial_steps": 0,
+        "halt_confirmed": true,
+        "status": "failed",
+        "optimizer_steps": 0,
+        "single_failure_record": true
+      },
+      {
+        "injected_boundary": "environment",
+        "completed_partial_steps": 1,
+        "halt_confirmed": true,
+        "status": "failed",
+        "optimizer_steps": 0,
+        "single_failure_record": true
+      },
+      {
+        "injected_boundary": "timing",
+        "completed_partial_steps": 1,
+        "halt_confirmed": true,
+        "status": "failed",
+        "optimizer_steps": 0,
+        "single_failure_record": true
+      },
+      {
+        "injected_boundary": "cancel",
+        "completed_partial_steps": 1,
+        "halt_confirmed": true,
+        "status": "stopped",
+        "optimizer_steps": 0,
+        "single_failure_record": true
+      },
+      {
+        "injected_boundary": "halt",
+        "completed_partial_steps": 2,
+        "halt_confirmed": false,
+        "status": "failed",
+        "optimizer_steps": 0,
+        "single_failure_record": true
+      },
+      {
+        "injected_boundary": "post_halt",
+        "completed_partial_steps": 2,
+        "halt_confirmed": true,
+        "status": "failed",
+        "optimizer_steps": 0,
+        "single_failure_record": true
+      }
+    ],
+    "checkpoint_write_failure_probe": {
+      "current_policy": 165,
+      "durable_policy": 164,
+      "durable_sha256_verified": true,
+      "status": "failed"
+    },
+    "inference_trials": [
+      {
+        "threads": 4,
+        "samples": 200,
+        "p50_ms": 2.729604,
+        "p95_ms": 3.7454336499999976,
+        "p99_ms": 4.217934339999998,
+        "max_ms": 6.293791,
+        "outputs_bitwise_equal_to_4_threads": true,
+        "output_max_abs_difference": 0.0
+      },
+      {
+        "threads": 1,
+        "samples": 200,
+        "p50_ms": 3.3456255,
+        "p95_ms": 3.65870595,
+        "p99_ms": 3.9375824199999996,
+        "max_ms": 4.542542,
+        "outputs_bitwise_equal_to_4_threads": true,
+        "output_max_abs_difference": 0.0
+      },
+      {
+        "threads": 2,
+        "samples": 200,
+        "p50_ms": 2.9062085,
+        "p95_ms": 3.591162499999999,
+        "p99_ms": 3.911373919999999,
+        "max_ms": 4.018042,
+        "outputs_bitwise_equal_to_4_threads": true,
+        "output_max_abs_difference": 0.0
+      },
+      {
+        "threads": 2,
+        "samples": 200,
+        "p50_ms": 3.0030205,
+        "p95_ms": 3.9526978999999995,
+        "p99_ms": 4.310402749999998,
+        "max_ms": 4.606292,
+        "outputs_bitwise_equal_to_4_threads": true,
+        "output_max_abs_difference": 0.0
+      },
+      {
+        "threads": 1,
+        "samples": 200,
+        "p50_ms": 3.2877295,
+        "p95_ms": 3.610310749999999,
+        "p99_ms": 3.881151169999998,
+        "max_ms": 4.120583,
+        "outputs_bitwise_equal_to_4_threads": true,
+        "output_max_abs_difference": 0.0
+      },
+      {
+        "threads": 4,
+        "samples": 200,
+        "p50_ms": 2.6934375,
+        "p95_ms": 3.5324378000000003,
+        "p99_ms": 3.9635529199999997,
+        "max_ms": 4.170167,
+        "outputs_bitwise_equal_to_4_threads": true,
+        "output_max_abs_difference": 0.0
+      }
+    ],
+    "inference_limitations": [
+      "CPU-only stopped offline benchmark; no native producer, emulator contention or20Hz live validation.",
+      "A single real retained observation establishes local throughput, not the full observation distribution.",
+      "Thread count is a runtime performance setting; production configuration was not changed by this script."
+    ],
+    "limitations": [
+      "Whole rollout image tensors and per-update intermediate optimizer states were not retained; full original optimizer replay and retrospective final full-batch KL are unavailable.",
+      "The two exact snapshot KL values concern one real retained observation each, not the whole batch or driving evaluation.",
+      "Comparing evolving sequential policies cannot isolate the causal effect of reward shaping or hyperparameters."
+    ]
+  },
+  "native_validation": {
+    "status": "pending",
+    "optimizer_updates_claimed": 0,
+    "effective_game_input_latency_measured": false
+  },
+  "sources": [
+    {
+      "path": "artifacts/pipeline-repair-20261122/perception/comparison-report.json",
+      "sha256": "da7adc7460bfa1c4c54d807b18f284d50efcc8583371cc2780d516714d2c97c8"
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/transport/comparison-report.json",
+      "sha256": "592b6d874b533eefeb64da0877102ca75ab049c8f6559b7d8509fba965efe250"
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/rewards/replay-report.json",
+      "sha256": "e63b123b66af011352a60be5357512266a82b8d80453c151a6f86dead90c0b75"
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/rewards/terminal-coverage.json",
+      "sha256": "60d53f5062c18e19b548b0d770e62f8b56fd2e864977429c8e15cc140dbf65fb"
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/learning/retained-learning-evidence.json",
+      "sha256": "df30a3cf991f29e6d30cf52fa4da1158c36020713cec656b51cd1c90e79e84cf"
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/learning/offline-boundary-probe.json",
+      "sha256": "3335ad911c75a0a3ae11d4283b1905e8619607ce72e9b5b5f1d0f0ec2b2bb8a8"
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/learning/retained-inference-benchmark.json",
+      "sha256": "73cb01902dd3957305ba241271545e2df0d263e9d8189995c6fb7a0f981f1eab"
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/learning/admission-probe.json",
+      "sha256": "9534675e5fc1177cd40163615adb91e1ce5ffd5ee91a3174a5c10ab5d3d25414"
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/pose/comparison-report.json",
+      "sha256": "a7983657b6eafe2a70e150512ff5e8472b8ca6712147204c84894b47446b9513"
+    }
+  ],
+  "pose_optimization": {
+    "scope": "Exact full pose-output JSON and component-coordinate comparison on frozen real frames; paired stopped-host timings.",
+    "frozen_archive_sha256": "65f859742d6e79a89462459ff0d8977fe9864211ca3fa870c52eb7c3d4a5beff",
+    "source_sha256": {
+      "baseline": "3198df73da559da564a6fa19fb099dd89648880a549c262a9757e408655fbb92",
+      "candidate": "d5bcd8374e0a8e1208bf073d806a5a5e4858c0eefc65a0347e304c9d968487f2"
+    },
+    "frames": 1414,
+    "component_comparisons": 1414,
+    "mismatches": [],
+    "pose_reasons": {
+      "Accepted image geometry; no contact or reward inference": 1249,
+      "Insufficient unambiguous wheel-side evidence": 70,
+      "Body component clipped by supported scene region": 5,
+      "No red body component": 14,
+      "Body shape outside supported fixed-sprite range": 76
+    },
+    "native_readiness": false,
+    "limitations": [
+      "Output equivalence is measured on retained real frames, not proof over every possible image.",
+      "Timing is offline paired host work; no claim of native20Hz success, capture scheduling or full source-to-action latency.",
+      "The estimator retains heuristic pose uncertainty, fixed sprite/geometry assumptions and every original acceptance gate."
+    ],
+    "timing_aggregate": {
+      "old": {
+        "p50_ms": 2.753271,
+        "p95_ms": 3.5385297999999996,
+        "p99_ms": 3.9015745899999983,
+        "max_ms": 47.081709
+      },
+      "new": {
+        "p50_ms": 1.779354,
+        "p95_ms": 2.3650083,
+        "p99_ms": 2.6270892499999996,
+        "max_ms": 12.8095
+      }
+    },
+    "timing_accepted": {
+      "old": {
+        "p50_ms": 2.9865,
+        "p95_ms": 3.63168685,
+        "p99_ms": 4.1298935,
+        "max_ms": 47.081709
+      },
+      "new": {
+        "p50_ms": 1.9687290000000002,
+        "p95_ms": 2.4431350999999997,
+        "p99_ms": 2.7393563299999997,
+        "max_ms": 12.8095
+      }
+    },
+    "median_paired_saving_ms": 0.8137285000000001,
+    "timing_repetitions_per_frame_version": 100,
+    "profile_calls": {
+      "baseline": {
+        "primitive_calls": 674593,
+        "total_calls": 674593,
+        "total_seconds": 0.5945572430000002
+      },
+      "candidate": {
+        "primitive_calls": 212337,
+        "total_calls": 212337,
+        "total_seconds": 0.3779269140000001
+      }
+    },
+    "passed": true
+  }
+}

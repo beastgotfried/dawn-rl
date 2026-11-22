@@ -1,5 +1,6 @@
 """Disposable synthetic environments test collection, never game performance."""
 from dataclasses import replace
+import gc
 import json
 import threading
 import time
@@ -127,6 +128,217 @@ class FakeRace:
         if self.fail_close:
             raise RuntimeError("cleanup failed")
         self.halted = True
+
+
+def test_collection_defers_cyclic_finalizers_until_confirmed_halt(trainer, monkeypatch):
+    from dawn_rl import live_training
+
+    prior_enabled = gc.isenabled()
+    prior_thresholds = gc.get_threshold()
+    finalizations = []
+    gc_phases = []
+
+    class CyclicObject:
+        def __init__(self):
+            self.cycle = self
+
+        def __del__(self):
+            finalizations.append(env.halted)
+
+    class GCRace(FakeRace):
+        def reset(self):
+            assert not gc.isenabled()
+            return super().reset()
+
+        def step(self, action):
+            assert not gc.isenabled()
+            for _ in range(20):
+                CyclicObject()
+            assert not finalizations
+            return super().step(action)
+
+        def halt(self):
+            assert not gc.isenabled() and not finalizations
+            super().halt()
+
+    env = GCRace(trainer, length=3)
+    original_sample = live_training._sample
+
+    def sample(*args, **kwargs):
+        assert not gc.isenabled()
+        return original_sample(*args, **kwargs)
+
+    def record_gc(phase, info):
+        if phase == "start" and env.resets:
+            gc_phases.append(env.halted)
+
+    monkeypatch.setattr(live_training, "_sample", sample)
+    try:
+        gc.enable()
+        gc.callbacks.append(record_gc)
+        result = collect_rollout(trainer, env)
+        assert gc.isenabled() and env.halted
+        assert gc.get_threshold() == prior_thresholds
+        assert result.metrics["collected_steps"] == 3
+        assert finalizations == [True] * 60
+        assert gc_phases and all(gc_phases)
+    finally:
+        if record_gc in gc.callbacks:
+            gc.callbacks.remove(record_gc)
+        (gc.enable if prior_enabled else gc.disable)()
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+@pytest.mark.parametrize("failure_stage", ["reset", "step", "halt", "cancel", "deadline"])
+def test_collection_restores_gc_and_reclaims_only_after_halt(
+        trainer, monkeypatch, enabled, failure_stage):
+    prior_enabled = gc.isenabled()
+    env = FakeRace(trainer, length=1)
+    collection_calls = []
+    stop = threading.Event()
+    kwargs = {}
+    if failure_stage in {"reset", "step", "halt"}:
+        setattr(env, "fail_" + failure_stage, True)
+    elif failure_stage == "cancel":
+        stop.set()
+        kwargs["stop_event"] = stop
+    else:
+        kwargs.update(deadline=0.0, clock=lambda: 1.0)
+
+    def reclaim():
+        assert env.halted and not gc.isenabled()
+        collection_calls.append("after_confirmed_halt")
+        return 0
+
+    monkeypatch.setattr(gc, "collect", reclaim)
+    try:
+        (gc.enable if enabled else gc.disable)()
+        with pytest.raises(RuntimeError):
+            collect_rollout(trainer, env, **kwargs)
+        assert gc.isenabled() is enabled
+        assert env.halt_count == 1
+        assert len(collection_calls) == int(enabled and failure_stage != "halt")
+        assert trainer.optimizer_steps == 0
+    finally:
+        (gc.enable if prior_enabled else gc.disable)()
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+@pytest.mark.parametrize("error_type", [KeyboardInterrupt, SystemExit])
+@pytest.mark.parametrize("failure_stage", ["step", "halt"])
+def test_collection_restores_gc_after_base_exception(
+        trainer, monkeypatch, enabled, error_type, failure_stage):
+    prior_enabled = gc.isenabled()
+    prior_thresholds = gc.get_threshold()
+    env = FakeRace(trainer, length=1)
+    failure = error_type("interrupted")
+    collection_calls = []
+
+    def interrupt(*args):
+        assert not gc.isenabled()
+        raise failure
+
+    def reclaim():
+        assert env.halted and not gc.isenabled()
+        collection_calls.append("after_confirmed_halt")
+        return 0
+
+    monkeypatch.setattr(env, failure_stage, interrupt)
+    monkeypatch.setattr(gc, "collect", reclaim)
+    try:
+        (gc.enable if enabled else gc.disable)()
+        with pytest.raises(error_type) as failed:
+            collect_rollout(trainer, env)
+        assert failed.value is failure
+        assert gc.isenabled() is enabled
+        assert gc.get_threshold() == prior_thresholds
+        assert len(collection_calls) == int(enabled and failure_stage == "step")
+        assert trainer.optimizer_steps == 0
+    finally:
+        (gc.enable if prior_enabled else gc.disable)()
+
+
+@pytest.mark.parametrize("prior_collection_error", [False, True])
+def test_post_halt_gc_failure_restores_setting_without_masking_collection_error(
+        trainer, monkeypatch, prior_collection_error):
+    prior_enabled = gc.isenabled()
+    env = FakeRace(trainer, length=1)
+    original_error = LiveEnvironmentError("control rejected")
+    maintenance_error = RuntimeError("post-halt maintenance failed")
+
+    def failed_step(action):
+        assert not gc.isenabled()
+        raise original_error
+
+    def failed_collect():
+        assert env.halted and not gc.isenabled()
+        raise maintenance_error
+
+    if prior_collection_error:
+        env.step = failed_step
+    monkeypatch.setattr(gc, "collect", failed_collect)
+    try:
+        gc.enable()
+        with pytest.raises(RuntimeError) as failed:
+            collect_rollout(trainer, env)
+        assert failed.value is (original_error if prior_collection_error else maintenance_error)
+        assert gc.isenabled() and env.halted and trainer.optimizer_steps == 0
+    finally:
+        (gc.enable if prior_enabled else gc.disable)()
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_successful_collection_restores_prior_gc_setting_before_ppo(
+        trainer, monkeypatch, tmp_path, enabled):
+    prior_enabled = gc.isenabled()
+    env = FakeRace(trainer, length=1)
+    events = []
+    original_update = trainer.update
+
+    def reclaim():
+        assert env.halted and not gc.isenabled()
+        events.append("reclaim")
+        return 0
+
+    def update(batch):
+        assert env.halted and gc.isenabled() is enabled
+        assert events == (["reclaim"] if enabled else [])
+        events.append("ppo")
+        return original_update(batch)
+
+    monkeypatch.setattr(gc, "collect", reclaim)
+    monkeypatch.setattr(trainer, "update", update)
+    try:
+        (gc.enable if enabled else gc.disable)()
+        result = run_training(trainer, env, tmp_path, limits=TrainingLimits(max_updates=1))
+        assert result["updates_completed"] == 1
+        assert events == (["reclaim", "ppo"] if enabled else ["ppo"])
+        assert gc.isenabled() is enabled
+    finally:
+        (gc.enable if prior_enabled else gc.disable)()
+
+
+def test_post_halt_gc_failure_is_not_hidden_by_callers_handled_exception(trainer, monkeypatch):
+    prior_enabled = gc.isenabled()
+    env = FakeRace(trainer, length=1)
+    maintenance_error = RuntimeError("post-halt maintenance failed")
+
+    def failed_collect():
+        assert env.halted and not gc.isenabled()
+        raise maintenance_error
+
+    monkeypatch.setattr(gc, "collect", failed_collect)
+    try:
+        gc.enable()
+        try:
+            raise ValueError("unrelated caller exception")
+        except ValueError:
+            with pytest.raises(RuntimeError) as failed:
+                collect_rollout(trainer, env)
+            assert failed.value is maintenance_error
+        assert gc.isenabled() and env.halted and trainer.optimizer_steps == 0
+    finally:
+        (gc.enable if prior_enabled else gc.disable)()
 
 
 @pytest.mark.parametrize("cross_boundary", [False, True])

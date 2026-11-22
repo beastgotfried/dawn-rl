@@ -105,6 +105,19 @@ class SameHostClockMapper:
             raise ClockMappingError("clock sample has excessive uncertainty",
                                     anchor=self.anchor, receipt=sample)
 
+    def offset_drift_seconds(self, receipt: ClockSample) -> float:
+        """Report absolute anchor-bound movement without changing the mapping.
+
+        This is a diagnostic early-warning signal, including clock-sample
+        uncertainty. It neither accepts a rejected sample nor renews an epoch.
+        ``map_timestamp`` still applies the original directional drift guard.
+        """
+        if not isinstance(receipt, ClockSample):
+            raise TypeError("receipt must be a ClockSample")
+        anchor_low, anchor_high = self.anchor.offset_bounds
+        current_low, current_high = receipt.offset_bounds
+        return max(abs(current_low - anchor_low), abs(current_high - anchor_high))
+
     def map_timestamp(self, source_timestamp_us: int, *, receipt: ClockSample) -> float:
         _integer(source_timestamp_us, "source timestamp", minimum=1)
         if not isinstance(receipt, ClockSample):

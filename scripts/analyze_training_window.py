@@ -1,0 +1,496 @@
+#!/usr/bin/env python3
+"""Export descriptive retained-run comparisons without Torch or device access.
+
+Example:
+  python scripts/analyze_training_window.py --runs artifacts/<canary> artifacts/<continuation> --output artifacts/window-analysis
+
+Exports remain INTERIM unless --final is supplied after every selected run has
+a matching terminal status and run_finished event. Failed partial trajectories
+are counted, never invented or included as completed distance observations.
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+from datetime import datetime, timezone
+import hashlib
+import html
+import json
+import math
+from pathlib import Path
+import statistics
+import sys
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[1]
+BASELINE = [ROOT / f"artifacts/hcr-long-10hz-{number:03}" for number in (17, 18, 19)]
+TERMINAL_STATUSES = {"completed", "failed", "stopped"}
+COMPONENTS = ("reward_progress", "reward_terminal", "reward_refuel", "reward_stall")
+TIMINGS = (
+    "source_age_at_schedule_ms", "inference_duration_ms", "inference_completed_to_dispatch_ms",
+    "inference_completed_to_ack_ms", "action_dispatch_to_ack_ms", "outcome_age_at_selection_ms",
+    "outcome_selection_to_reward_ms", "action_interval_ms",
+)
+
+
+def finite(value: Any) -> bool:
+    return type(value) in (int, float) and math.isfinite(value)
+
+
+def percentile(values: list[float], fraction: float) -> float | None:
+    if not values:
+        return None
+    values = sorted(values)
+    index = fraction * (len(values)-1)
+    low, high = math.floor(index), math.ceil(index)
+    return values[low] + (values[high]-values[low]) * (index-low)
+
+
+def distribution(values: list[float]) -> dict:
+    return {"samples": len(values), "p50": percentile(values, .5), "p95": percentile(values, .95),
+            "p99": percentile(values, .99), "max": max(values) if values else None}
+
+
+def mean(values: list[float]) -> float | None:
+    return statistics.fmean(values) if values else None
+
+
+def timestamp(value: Any) -> float | None:
+    try:
+        parsed = datetime.fromisoformat(value)
+        return parsed.timestamp() if parsed.tzinfo is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+def load_json(path: Path, *, required: bool = False) -> tuple[dict, str | None]:
+    if not path.is_file():
+        if required:
+            raise ValueError(f"Required retained file is missing: {path}")
+        return {}, None
+    raw = path.read_bytes()
+    value = json.loads(raw)
+    if not isinstance(value, dict):
+        raise ValueError(f"Expected JSON object: {path}")
+    return value, hashlib.sha256(raw).hexdigest()
+
+
+def label(path: Path) -> str:
+    try:
+        return str(path.relative_to(ROOT))
+    except ValueError:
+        return str(path)
+
+
+def empty_rollout(run: Path, index: int) -> dict:
+    return {"run": label(run), "rollout_index": index, "accepted_rows": 0,
+            "behavior_policy": None, "max_trusted_distance_m": None, "last_trusted_distance_m": None,
+            "trusted_distance_samples": 0, "last_trusted_distance_captured_at": None,
+            "terminal_distance_m": None, "terminal_blind_seconds": None,
+            "episode_return": 0., "reward_components": {name: 0. for name in COMPONENTS},
+            "component_rows": 0, "terminal": False, "truncated": False,
+            "collection_completed": False, "submitted_to_ppo": False, "checkpointed_update": False,
+            "optimizer_exposures": None, "unique_rows_optimized": None, "epochs_completed": None,
+            "result_policy": None, "update_metrics_source": None}
+
+
+def record_transition(rollout: dict, row: dict, confidence_minimum: float, samples: dict) -> None:
+    rollout["accepted_rows"] += 1
+    if rollout["behavior_policy"] is None:
+        rollout["behavior_policy"] = row.get("policy_version")
+    if finite(row.get("reward")):
+        rollout["episode_return"] += row["reward"]
+    if all(finite(row.get(name)) for name in COMPONENTS):
+        rollout["component_rows"] += 1
+        for name in COMPONENTS:
+            rollout["reward_components"][name] += row[name]
+    distance, confidence = row.get("distance_m"), row.get("distance_confidence")
+    if finite(distance) and distance >= 0 and finite(confidence) and confidence >= confidence_minimum:
+        prior = rollout["max_trusted_distance_m"]
+        rollout["max_trusted_distance_m"] = distance if prior is None else max(prior, distance)
+        rollout["last_trusted_distance_m"] = distance
+        rollout["last_trusted_distance_captured_at"] = row.get("outcome_observation_captured_at")
+        rollout["trusted_distance_samples"] += 1
+        if row.get("terminated") is True:
+            rollout["terminal_distance_m"] = distance
+    rollout["terminal"] = row.get("terminated") is True
+    rollout["truncated"] = row.get("truncated") is True
+    if rollout["terminal"]:
+        last_time = rollout["last_trusted_distance_captured_at"]
+        terminal_time = row.get("outcome_observation_captured_at")
+        if finite(last_time) and finite(terminal_time) and terminal_time >= last_time:
+            rollout["terminal_blind_seconds"] = terminal_time-last_time
+    inferred = {}
+    start, end = row.get("inference_started_at"), row.get("inference_completed_at")
+    if finite(start) and finite(end):
+        inferred["inference_duration_ms"] = (end-start)*1000
+    for name, point in (("inference_completed_to_dispatch_ms", "action_dispatched_at"),
+                        ("inference_completed_to_ack_ms", "scheduled_at")):
+        if finite(end) and finite(row.get(point)):
+            inferred[name] = (row[point]-end)*1000
+    for name in TIMINGS:
+        value = row.get(name, inferred.get(name))
+        if value is None:
+            value = inferred.get(name)
+        if finite(value):
+            samples[name].append(float(value))
+
+
+def attach_update(rollout: dict, event: dict, minibatch_size: int, *, checkpointed: bool, source: str) -> None:
+    n, steps = event.get("rollout_steps"), event.get("optimizer_steps")
+    if type(n) is not int or n <= 0 or type(steps) is not int or steps < 0:
+        raise ValueError("Update lacks a valid rollout size or optimizer step count")
+    full, partial = divmod(steps, math.ceil(n/minibatch_size))
+    exposures = full*n + partial*minibatch_size
+    unique = n if full else partial*minibatch_size
+    rollout.update(submitted_to_ppo=True, checkpointed_update=checkpointed,
+                   submitted_rows=n, optimizer_exposures=event.get("optimizer_exposures", exposures),
+                   unique_rows_optimized=event.get("unique_rows_optimized", unique),
+                   epochs_completed=event.get("epochs_completed", full), epochs_started=event.get("epochs_started"),
+                   result_policy=event.get("policy_version"), optimizer_steps=steps,
+                   early_stop_kl=event.get("early_stop_kl"), final_full_batch_approx_kl=event.get("final_full_batch_approx_kl"),
+                   update_metrics_source=source,
+                   exposure_source="explicit" if "optimizer_exposures" in event else "reconstructed_from_legacy_minibatch_counts")
+    if rollout["accepted_rows"] != n:
+        rollout["row_count_mismatch"] = True
+
+
+def read_run(run: Path) -> dict:
+    status, status_hash = load_json(run/"status.json")
+    config, config_hash = load_json(run/"configuration.json", required=True)
+    launch_error, error_hash = load_json(run/"launch-error.json")
+    minimum = config.get("reward", {}).get("min_confidence", .9)
+    minibatch = config.get("ppo", {}).get("minibatch_size", 32)
+    if not finite(minimum) or type(minibatch) is not int or minibatch <= 0:
+        raise ValueError(f"Invalid retained reward/PPO configuration: {run}")
+    rollouts, failures, compatibility = {}, [], []
+    timings = {name: [] for name in TIMINGS}
+    active_index = None
+    finished = None
+    warnings = []
+    digest = hashlib.sha256()
+    events_path = run/"events.jsonl"
+    if events_path.is_file():
+        with events_path.open("rb") as stream:
+            for line_number, raw in enumerate(stream, 1):
+                digest.update(raw)
+                if not raw.strip():
+                    continue
+                if not raw.endswith(b"\n"):
+                    warnings.append(f"Ignored unfinished event line {line_number}; snapshot is interim.")
+                    break
+                try:
+                    event = json.loads(raw)
+                except json.JSONDecodeError as error:
+                    raise ValueError(f"Invalid complete event line {run}:{line_number}") from error
+                kind = event.get("event")
+                if kind == "transition":
+                    active_index = event.get("rollout_index")
+                    if type(active_index) is not int:
+                        raise ValueError(f"Transition lacks rollout index: {run}:{line_number}")
+                    rollout = rollouts.setdefault(active_index, empty_rollout(run, active_index))
+                    record_transition(rollout, event, minimum, timings)
+                elif kind == "rollout_collected":
+                    index = event.get("rollout_index", active_index)
+                    if index is None:
+                        warnings.append("Collection summary has no retained transition group.")
+                        continue
+                    rollout = rollouts.setdefault(index, empty_rollout(run, index))
+                    rollout.update(collection_completed=True, collection_metrics={key: event.get(key) for key in (
+                        "collected_steps", "collection_seconds", "episode_seconds", "halt_seconds", "termination_reason",
+                        "observations_processed", "observed_source_hz", "scheduled_action_hz", "action_schedule_span_seconds",
+                        "inference_p95_ms", "inference_p99_ms", "publication_age_p50_ms", "publication_age_p95_ms",
+                        "publication_age_p99_ms")})
+                elif kind == "update_completed":
+                    index = event.get("rollout_index", active_index)
+                    if index is None:
+                        warnings.append("Update summary has no retained transition group.")
+                        continue
+                    rollout = rollouts.setdefault(index, empty_rollout(run, index))
+                    attach_update(rollout, event, minibatch, checkpointed=True, source="update_completed event")
+                elif kind == "failed_collection":
+                    failures.append(event)
+                elif kind == "collection_discarded":
+                    compatibility.append(event)
+                elif kind == "run_finished":
+                    finished = event
+    # Status can retain a committed in-memory update whose subsequent checkpoint
+    # write failed. Preserve this distinction rather than losing its exposure.
+    committed = sum(row["submitted_to_ppo"] for row in rollouts.values())
+    if status.get("updates_completed", 0) > committed and isinstance(status.get("last_update"), dict):
+        pending = [row for row in rollouts.values() if row["collection_completed"] and not row["submitted_to_ppo"]]
+        if len(pending) == 1 and status["updates_completed"] == committed+1:
+            attach_update(pending[0], status["last_update"], minibatch, checkpointed=False,
+                          source="status.last_update; checkpoint publication not confirmed")
+        else:
+            warnings.append("Status reports additional updates that cannot be paired to retained transition groups.")
+    records = failures or compatibility  # Do not add the compatibility duplicate.
+    failure_records = []
+    for record in records:
+        count = record.get("completed_partial_steps", record.get("discarded_steps"))
+        failure_records.append({"completed_partial_steps": count if type(count) is int and count >= 0 else None,
+                                "reason": record.get("reason"), "phase": record.get("phase"),
+                                "evidence": "failed_collection" if failures else "collection_discarded"})
+    if status.get("error", {}).get("phase") == "collecting" and launch_error:
+        context = launch_error.get("collection_failure") or {}
+        count = context.get("completed_partial_steps")
+        failure_records.append({"completed_partial_steps": count if type(count) is int and count >= 0 else None,
+                                "reason": "historical_unlogged_collection_failure", "phase": context.get("phase"),
+                                "evidence": "status.error.phase + launch-error; count unknown unless explicitly retained"})
+    failure_count = max(len(failure_records), status.get("failed_collection_attempts", status.get("discarded_rollouts", 0)))
+    known = sum(row["completed_partial_steps"] for row in failure_records if row["completed_partial_steps"] is not None)
+    if type(status.get("discarded_completed_steps")) is int:
+        known = status["discarded_completed_steps"]
+    unknown = max(0, failure_count-sum(row["completed_partial_steps"] is not None for row in failure_records))
+    if type(status.get("discarded_attempts_unknown_steps")) is int:
+        unknown = status["discarded_attempts_unknown_steps"]
+    current_status, current_hash = load_json(run/"status.json")
+    if any(row.get("row_count_mismatch") for row in rollouts.values()):
+        warnings.append("At least one update's submitted size differs from its retained transition rows.")
+    if any(row["submitted_to_ppo"] and row["component_rows"] != row["accepted_rows"] for row in rollouts.values()):
+        warnings.append("Reward component totals cover only rows with all four explicit component values; missing components were not inferred.")
+    changed = current_hash != status_hash
+    if changed:
+        warnings.append("Status changed during export; snapshot is interim and should be refreshed.")
+    recorded_finished = (finished is not None and status.get("status") in TERMINAL_STATUSES
+                         and finished.get("status") == status.get("status") and not changed
+                         and not any("unfinished event" in value for value in warnings))
+    started = timestamp(status.get("started_at_utc"))
+    elapsed = finished.get("elapsed_seconds") if finished else status.get("elapsed_seconds")
+    elapsed = float(elapsed) if finite(elapsed) and elapsed >= 0 else None
+    result = {"run": label(run), "status": current_status.get("status", "not_yet_recorded"),
+              "recorded_finished": recorded_finished, "started_timestamp": started, "elapsed_seconds": elapsed,
+              "finished_timestamp": started+elapsed if recorded_finished and started is not None and elapsed is not None else None,
+              "environment_closed": status.get("environment_closed"), "failed_collection_attempts": failure_count,
+              "discarded_completed_steps_known": known, "failed_attempts_with_unknown_step_count": unknown,
+              "failure_records": failure_records, "collection_retries": status.get("collection_retries", 0),
+              "rollouts": sorted(rollouts.values(), key=lambda row: row["rollout_index"]),
+              "timing_samples": timings, "warnings": warnings,
+              "configuration": {key: config.get(key) for key in ("timing", "ppo", "reward", "visual_reward")},
+              "source_sha256": {"status.json": status_hash, "configuration.json": config_hash,
+                                "events.jsonl": digest.hexdigest() if events_path.is_file() else None,
+                                "launch-error.json": error_hash}}
+    return result
+
+
+def summarize(runs: list[dict]) -> dict:
+    rollouts = [row for run in runs for row in run["rollouts"]]
+    submitted = [row for row in rollouts if row["submitted_to_ppo"]]
+    distances = [row["max_trusted_distance_m"] for row in submitted if row["max_trusted_distance_m"] is not None]
+    wall = sum(run["elapsed_seconds"] or 0 for run in runs)
+    starts = [run["started_timestamp"] for run in runs if run["started_timestamp"] is not None]
+    ends = [run["started_timestamp"]+run["elapsed_seconds"] for run in runs
+            if run["started_timestamp"] is not None and run["elapsed_seconds"] is not None]
+    span = max(ends)-min(starts) if starts and ends else None
+    total_rows = sum(row["submitted_rows"] for row in submitted)
+    exposures = sum(row["optimizer_exposures"] for row in submitted)
+    unique = sum(row["unique_rows_optimized"] for row in submitted)
+    components = {name: sum(row["reward_components"][name] for row in submitted) for name in COMPONENTS}
+    collections = [row["collection_metrics"] for row in rollouts if row["collection_completed"]]
+    rates = {}
+    for name in ("observed_source_hz", "scheduled_action_hz"):
+        values = [row[name] for row in collections if finite(row.get(name))]
+        rates[name] = {"completed_rollout_samples": len(values), "mean_over_rollouts": mean(values),
+                       "min": min(values) if values else None, "max": max(values) if values else None}
+    timing = {name: distribution([value for run in runs for value in run["timing_samples"][name]]) for name in TIMINGS}
+    summary = {
+        "runs": len(runs), "all_records_finished": all(run["recorded_finished"] for run in runs),
+        "completed_collections": len(collections), "submitted_rollouts": len(submitted),
+        "checkpointed_updates": sum(row["checkpointed_update"] for row in submitted),
+        "accepted_transition_rows": sum(row["accepted_rows"] for row in rollouts),
+        "submitted_rows": total_rows, "optimizer_exposures": exposures, "unique_rows_optimized": unique,
+        "unoptimized_submitted_rows": total_rows-unique,
+        "unique_row_coverage": unique/total_rows if total_rows else None,
+        "mean_exposures_per_submitted_row": exposures/total_rows if total_rows else None,
+        "epochs_completed": sum(row["epochs_completed"] for row in submitted),
+        "kl_stopped_updates": sum(row.get("early_stop_kl") is not None for row in submitted),
+        "distance": {"samples": len(distances), "mean_m": mean(distances),
+                     "median_m": statistics.median(distances) if distances else None,
+                     "best_m": max(distances) if distances else None,
+                     "first10_samples": min(10, len(distances)), "first10_mean_m": mean(distances[:10]),
+                     "last10_samples": min(10, len(distances)), "last10_mean_m": mean(distances[-10:]),
+                     "terminal_rollouts": sum(row["terminal"] for row in submitted),
+                     "truncated_rollouts": sum(row["truncated"] for row in submitted),
+                     "measured_terminal_distances": sum(row["terminal_distance_m"] is not None for row in submitted),
+                     "terminal_blind_seconds": distribution([row["terminal_blind_seconds"] for row in submitted
+                                                             if row["terminal_blind_seconds"] is not None])},
+        "failed_collection_attempts": sum(run["failed_collection_attempts"] for run in runs),
+        "discarded_completed_steps_known": sum(run["discarded_completed_steps_known"] for run in runs),
+        "failed_attempts_with_unknown_step_count": sum(run["failed_attempts_with_unknown_step_count"] for run in runs),
+        "collection_retries": sum(run["collection_retries"] for run in runs),
+        "reward_components": components, "reward_component_rows": sum(row["component_rows"] for row in submitted),
+        "total_return": sum(row["episode_return"] for row in submitted),
+        "wall": {"summed_run_elapsed_seconds": wall, "observed_span_seconds": span,
+                 "submitted_rows_per_run_wall_second": total_rows/wall if wall else None,
+                 "optimizer_exposures_per_run_wall_second": exposures/wall if wall else None,
+                 "submitted_rows_per_observed_span_second": total_rows/span if span else None,
+                 "definition": "Run elapsed includes collection, optimization and run overhead; observed span additionally includes gaps between supplied runs. It excludes time before first run status and after the final recorded sample, and is not the authorized window duration."},
+        "rates": rates, "timing_ms": timing,
+        "legacy_rollout_inference_percentiles_ms": {
+            key: {"samples": len(values := [row[key] for row in collections if finite(row.get(key))]),
+                  "mean_of_rollout_percentiles": mean(values)} for key in ("inference_p95_ms", "inference_p99_ms")},
+    }
+    return summary
+
+
+def number(value: Any, places: int = 1) -> str:
+    return f"{value:,.{places}f}" if finite(value) else "—"
+
+
+def markdown(report: dict) -> str:
+    baseline, selected = report["baseline"]["summary"], report["selected"]["summary"]
+    rows = [
+        ("Submitted rollouts", baseline["submitted_rollouts"], selected["submitted_rollouts"], 0),
+        ("Mean maximum trusted distance (m)", baseline["distance"]["mean_m"], selected["distance"]["mean_m"], 1),
+        ("Best maximum trusted distance (m)", baseline["distance"]["best_m"], selected["distance"]["best_m"], 1),
+        ("First ≤10 mean (m)", baseline["distance"]["first10_mean_m"], selected["distance"]["first10_mean_m"], 1),
+        ("Last ≤10 mean (m)", baseline["distance"]["last10_mean_m"], selected["distance"]["last10_mean_m"], 1),
+        ("Rows submitted to PPO", baseline["submitted_rows"], selected["submitted_rows"], 0),
+        ("Optimizer sample exposures", baseline["optimizer_exposures"], selected["optimizer_exposures"], 0),
+        ("Unique directly optimized rows", baseline["unique_rows_optimized"], selected["unique_rows_optimized"], 0),
+        ("Failed collection attempts", baseline["failed_collection_attempts"], selected["failed_collection_attempts"], 0),
+        ("Known discarded completed rows", baseline["discarded_completed_steps_known"], selected["discarded_completed_steps_known"], 0),
+        ("Failed attempts with unknown row count", baseline["failed_attempts_with_unknown_step_count"], selected["failed_attempts_with_unknown_step_count"], 0),
+    ]
+    text = [f"# {report['export_stage']} — descriptive training records", "",
+            "The distance chart uses maximum accepted trusted measured metres per submitted rollout. It does not plot shaped reward or invent the distance at death.", "",
+            "| Measure | Baseline017–019 | Selected runs |", "|---|---:|---:|"]
+    text.extend(f"| {name} | {number(old, places)} | {number(new, places)} |" for name, old, new, places in rows)
+    text += ["", "These are evolving sequential training policies, not matched fixed-policy evaluations. Differences cannot establish causal policy improvement or isolate reward, action-rate, pipeline, or training-age effects.", "",
+             "First/last groups use at most10 submitted rollouts with a trusted measurement; when fewer than20 are available they can overlap. Terminal and time/clock-limited truncations remain separate in the data.", "",
+             "Reward components, wall throughput, timing percentiles, source/action rates, exact run status, limitations and evidence identities are in comparison.json and index.html.", ""]
+    text.extend("- "+warning for warning in report["warnings"])
+    return "\n".join(text)+"\n"
+
+
+def html_document(report: dict) -> str:
+    encoded = json.dumps(report, separators=(",", ":"), allow_nan=False).replace("<", "\\u003c")
+    return HTML.replace("__DATA__", encoded).replace("__STAGE__", html.escape(report["export_stage"]))
+
+
+HTML = r'''<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Training window — measured distance</title><style>
+:root{color-scheme:light;--ink:#172337;--muted:#536178;--line:#dce2ec;--old:#5865c6;--new:#b76123}
+*{box-sizing:border-box}html,body{margin:0;background:transparent;color:var(--ink);font:15px/1.55 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+main{max-width:1250px;margin:0 auto;padding:24px}.panel{background:#fff;border:1px solid var(--line);border-radius:14px;padding:24px;margin:16px 0}
+h1{font-size:clamp(25px,4vw,38px);line-height:1.12;letter-spacing:-.035em;margin:9px 0 14px}h2{font-size:21px;letter-spacing:-.02em;margin:0 0 8px}p{margin:8px 0;color:var(--muted)}
+.eyebrow{font-size:12px;font-weight:750;letter-spacing:.09em;text-transform:uppercase;color:var(--muted)}.stage{display:inline-block;background:#fff0d9;color:#7d4812;border:1px solid #ebceaa;border-radius:5px;padding:3px 9px;font-weight:700;font-size:12px}.stage.final{background:#eaf3ed;color:#27553c;border-color:#c4dccd}
+.metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;margin-top:22px}.metric{padding-top:14px;border-top:1px solid var(--line)}.metric strong{display:block;font-size:27px;letter-spacing:-.04em}.metric span{color:var(--muted);font-size:13px}.metric small{display:block;color:var(--muted)}
+.legend{display:flex;flex-wrap:wrap;gap:18px;font-size:13px;align-items:center;margin:14px 0}.swatch{display:inline-block;width:18px;height:3px;vertical-align:middle;margin-right:7px}.old{background:var(--old)}.new{background:var(--new)}
+.chart{width:100%;height:auto;display:block;overflow:visible}.chart text{font-family:inherit;font-size:12px;fill:var(--muted)}.chart circle{cursor:pointer;outline:none}.chart circle:focus{stroke-width:4}.selection{background:#f4f6fa;border-radius:6px;padding:9px 12px;min-height:42px;font-size:13px}
+.scroll{overflow:auto}table{border-collapse:collapse;width:100%;font-size:13px;margin-top:12px}th,td{padding:10px 11px;text-align:right;border-bottom:1px solid var(--line);white-space:nowrap}th:first-child,td:first-child{text-align:left}thead th{font-weight:650;color:var(--muted);background:#f6f8fb}td:first-child{white-space:normal;min-width:170px}.subtle{font-size:12px;color:var(--muted)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:16px}.two>.panel{margin:0}details{margin-top:12px}summary{cursor:pointer;font-weight:650}button{font:inherit;border:1px solid var(--line);background:#f6f8fb;color:var(--ink);border-radius:6px;padding:7px 12px;cursor:pointer}button:hover{background:#e9eef6}a{color:var(--old)}ul{padding-left:21px;color:var(--muted)}li+li{margin-top:7px}
+@media(max-width:760px){main{padding:10px}.panel{padding:17px}.metrics{grid-template-columns:1fr 1fr}.two{grid-template-columns:1fr}.chart text{font-size:13px}th,td{padding:9px 8px}.metric strong{font-size:25px}}
+@media print{main{max-width:none;padding:0}.panel{break-inside:avoid}button{display:none}}
+</style></head><body><main>
+<section class="panel"><div class="eyebrow">Retained training observations</div><h1>Measured distance, with learning<br>and pipeline accounting</h1><span id="stage" class="stage">__STAGE__</span><p id="description"></p><div id="metrics" class="metrics"></div></section>
+<section class="panel"><h2>Maximum trusted measured distance per submitted rollout</h2><p>Each point is one chronological rollout in its own cohort. This is not a matched-policy comparison. Hollow points are truncated rollouts; filled points end at a verified terminal.</p>
+<div class="legend"><span><i class="swatch old"></i>Baseline · runs017–019</span><span><i class="swatch new"></i>Selected runs</span><label><input type="checkbox" id="rolling"> Show trailing10-rollout mean</label></div>
+<svg id="distance-chart" class="chart" viewBox="0 0 1100 360" role="img" aria-label="Maximum trusted measured distance per submitted rollout in metres"></svg><div id="selection" class="selection">Select or focus a point to inspect its measured distance and policy.</div><p class="subtle">Vertical axis: measured metres, never shaped reward. The maximum/last readable distance can precede death; unreadable terminal distance remains unknown.</p></section>
+<section class="panel"><h2>Observed driving and optimizer exposure</h2><div class="scroll" id="summary-table"></div><p class="subtle">Submitted rows can influence GAE without entering a direct optimizer minibatch. Exposure counts include repeated epoch visits. First/last groups contain at most10 available measurements and may overlap.</p></section>
+<div class="two"><section class="panel"><h2>Reward components</h2><p>These totals describe submitted rollout rewards. They are separate from the metre chart.</p><div class="scroll" id="reward-table"></div></section><section class="panel"><h2>Wall throughput and rates</h2><div class="scroll" id="throughput-table"></div><p class="subtle">Recorded run elapsed includes optimization and run overhead. Observed span adds gaps between supplied runs; neither automatically equals the authorized two-hour window. Rates describe completed rollouts, not all failed attempts.</p></section></div>
+<section class="panel"><h2>Retained transition timing</h2><p>Interpolated p50/p95/p99 in milliseconds. Missing historical timestamp fields remain missing; rollout-level percentile averages are not substituted for pooled transition percentiles.</p><div class="scroll" id="timing-table"></div><p class="subtle">ACK means accepted native scheduling, not measured game-effective input time.</p></section>
+<section class="panel"><h2>Run records and interpretation</h2><div class="scroll" id="run-table"></div><ul id="limitations"></ul><details><summary>Per-rollout data</summary><div class="scroll" id="rollout-table"></div></details><p><button id="download">Download complete comparison JSON</button></p></section>
+</main><script type="application/json" id="comparison-data">__DATA__</script><script>
+const D=JSON.parse(document.getElementById('comparison-data').textContent),B=D.baseline.summary,N=D.selected.summary;
+const fmt=(x,p=1)=>typeof x==='number'&&Number.isFinite(x)?x.toLocaleString(undefined,{minimumFractionDigits:p,maximumFractionDigits:p}):'—';
+const pct=x=>typeof x==='number'?fmt(x*100,1)+'%':'—';
+const minutes=x=>typeof x==='number'?x/60:null;
+const el=(tag,text)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n};
+function table(id,headers,rows){const t=el('table'),h=el('thead'),r=el('tr');headers.forEach(x=>r.append(el('th',x)));h.append(r);t.append(h);const b=el('tbody');rows.forEach(row=>{const tr=el('tr');row.forEach(x=>tr.append(el('td',x)));b.append(tr)});t.append(b);document.getElementById(id).append(t)}
+document.getElementById('stage').classList.toggle('final',D.export_stage==='FINAL RECORD EXPORT');
+document.getElementById('description').textContent=D.export_stage==='FINAL RECORD EXPORT'?'All supplied run records have ended. This is a descriptive training record, not a fixed-policy evaluation or a causal improvement claim.':'INTERIM export: results are provisional. Completed supplied records do not establish that the larger window has finished; refresh after the final run and export with --final.';
+[['Selected mean distance',fmt(N.distance.mean_m)+' m','Baseline '+fmt(B.distance.mean_m)+' m'],['Selected best distance',fmt(N.distance.best_m)+' m','Maximum available trusted measurement'],['Submitted rows',fmt(N.submitted_rows,0),'Directly optimized '+pct(N.unique_row_coverage)],['Failed collections',fmt(N.failed_collection_attempts,0),fmt(N.discarded_completed_steps_known,0)+' known discarded rows; '+N.failed_attempts_with_unknown_step_count+' unknown-count attempts']].forEach(([name,value,note])=>{const d=el('div');d.className='metric';d.append(el('span',name),el('strong',value),el('small',note));document.getElementById('metrics').append(d)});
+const summaryRows=[['Submitted rollouts','submitted_rollouts'],['Rows submitted to PPO','submitted_rows'],['Optimizer sample exposures','optimizer_exposures'],['Unique directly optimized rows','unique_rows_optimized'],['Rows without direct optimizer inclusion','unoptimized_submitted_rows'],['Completed epochs','epochs_completed'],['KL-stopped updates','kl_stopped_updates'],['Failed collection attempts','failed_collection_attempts'],['Known discarded completed rows','discarded_completed_steps_known'],['Unknown-count failed attempts','failed_attempts_with_unknown_step_count']].map(([name,key])=>[name,fmt(B[key],0),fmt(N[key],0)]);
+for(const [name,key] of [['Mean distance (m)','mean_m'],['Median distance (m)','median_m'],['Best distance (m)','best_m'],['First ≤10 mean distance (m)','first10_mean_m'],['Last ≤10 mean distance (m)','last10_mean_m']])summaryRows.push([name,fmt(B.distance[key]),fmt(N.distance[key])]);
+summaryRows.push(['Unique row coverage',pct(B.unique_row_coverage),pct(N.unique_row_coverage)],['Mean exposures / submitted row',fmt(B.mean_exposures_per_submitted_row,3),fmt(N.mean_exposures_per_submitted_row,3)],['Terminal / truncated rollouts',B.distance.terminal_rollouts+' / '+B.distance.truncated_rollouts,N.distance.terminal_rollouts+' / '+N.distance.truncated_rollouts],['Actually measured terminal distances',fmt(B.distance.measured_terminal_distances,0),fmt(N.distance.measured_terminal_distances,0)]);
+table('summary-table',['Measure','Baseline017–019','Selected'],summaryRows);
+table('reward-table',['Component','Baseline','Selected'],[['Measured progress','reward_progress'],['Verified terminal','reward_terminal'],['Confirmed refuel','reward_refuel'],['Sustained stall','reward_stall']].map(([name,key])=>[name,fmt(B.reward_components[key],3),fmt(N.reward_components[key],3)]).concat([['Total return',fmt(B.total_return,3),fmt(N.total_return,3)],['Rows with all components',fmt(B.reward_component_rows,0),fmt(N.reward_component_rows,0)]]));
+table('throughput-table',['Measure','Baseline','Selected'],[['Summed run elapsed (minutes)',fmt(minutes(B.wall.summed_run_elapsed_seconds)),fmt(minutes(N.wall.summed_run_elapsed_seconds))],['Observed span (minutes)',fmt(minutes(B.wall.observed_span_seconds)),fmt(minutes(N.wall.observed_span_seconds))],['Submitted rows / run-wall second',fmt(B.wall.submitted_rows_per_run_wall_second,3),fmt(N.wall.submitted_rows_per_run_wall_second,3)],['Optimizer exposures / run-wall second',fmt(B.wall.optimizer_exposures_per_run_wall_second,3),fmt(N.wall.optimizer_exposures_per_run_wall_second,3)],['Source Hz · mean over rollouts',fmt(B.rates.observed_source_hz.mean_over_rollouts,3),fmt(N.rates.observed_source_hz.mean_over_rollouts,3)],['Action ACK Hz · mean over rollouts',fmt(B.rates.scheduled_action_hz.mean_over_rollouts,3),fmt(N.rates.scheduled_action_hz.mean_over_rollouts,3)]]);
+const timingNames={source_age_at_schedule_ms:'Source age at ACK',inference_duration_ms:'Inference duration',inference_completed_to_dispatch_ms:'Inference end → dispatch',inference_completed_to_ack_ms:'Inference end → ACK',action_dispatch_to_ack_ms:'Dispatch → ACK',outcome_age_at_selection_ms:'Outcome age at selection',outcome_selection_to_reward_ms:'Outcome selection → reward',action_interval_ms:'Action ACK interval'};
+table('timing-table',['Measurement / cohort','Samples','p50 ms','p95 ms','p99 ms'],Object.entries(timingNames).flatMap(([key,name])=>[['Baseline',B],['Selected',N]].map(([cohort,s])=>[name+' · '+cohort,fmt(s.timing_ms[key].samples,0),fmt(s.timing_ms[key].p50,3),fmt(s.timing_ms[key].p95,3),fmt(s.timing_ms[key].p99,3)])));
+table('run-table',['Cohort / run','Recorded state','Elapsed min','Submitted rollouts','Failures','Discarded known / unknown attempts'],[['Baseline',D.baseline],['Selected',D.selected]].flatMap(([name,c])=>c.runs.map(r=>[name+' · '+r.run,r.status+(r.recorded_finished?' · ended':' · interim'),fmt(minutes(r.elapsed_seconds)),fmt(r.rollouts.filter(x=>x.submitted_to_ppo).length,0),fmt(r.failed_collection_attempts,0),fmt(r.discarded_completed_steps_known,0)+' / '+r.failed_attempts_with_unknown_step_count])));
+for(const note of [...D.limitations,...D.warnings])document.getElementById('limitations').append(el('li',note));
+table('rollout-table',['Cohort / run : rollout','Behavior → result policy','Max trusted m','Last trusted m','End','Submitted rows','Exposure / unique','Checkpointed'],[['Baseline',D.baseline],['Selected',D.selected]].flatMap(([name,c])=>c.runs.flatMap(r=>r.rollouts.map(x=>[name+' · '+r.run+' : '+x.rollout_index,x.behavior_policy+' → '+(x.result_policy??'—'),fmt(x.max_trusted_distance_m),fmt(x.last_trusted_distance_m),x.terminal?'terminal':x.truncated?'truncated':'incomplete',fmt(x.submitted_rows,0),fmt(x.optimizer_exposures,0)+' / '+fmt(x.unique_rows_optimized,0),x.checkpointed_update?'yes':x.submitted_to_ppo?'unconfirmed':'not submitted']))));
+const series=[{name:'Baseline',color:'#5865c6',rows:D.baseline.runs.flatMap(r=>r.rollouts).filter(r=>r.submitted_to_ppo)},{name:'Selected',color:'#b76123',rows:D.selected.runs.flatMap(r=>r.rollouts).filter(r=>r.submitted_to_ppo)}],svg=document.getElementById('distance-chart'),NS='http://www.w3.org/2000/svg';
+function shape(tag,attrs,text){const n=document.createElementNS(NS,tag);for(const[k,v]of Object.entries(attrs))n.setAttribute(k,v);if(text!==undefined)n.textContent=text;svg.append(n);return n}
+function draw(){svg.replaceChildren();const left=68,right=1075,top=22,bottom=304,maxX=Math.max(2,...series.map(s=>s.rows.length)),values=series.flatMap(s=>s.rows.map(r=>r.max_trusted_distance_m).filter(v=>typeof v==='number')),maxY=Math.max(100,Math.ceil(Math.max(0,...values)/100)*100),x=i=>left+(i-1)/(maxX-1)*(right-left),y=v=>bottom-v/maxY*(bottom-top);
+for(let i=0;i<=5;i++){const value=maxY*i/5;shape('line',{x1:left,y1:y(value),x2:right,y2:y(value),stroke:'#e3e7ee'});shape('text',{x:left-11,y:y(value)+4,'text-anchor':'end'},fmt(value,0))}for(let i=0;i<=5;i++){const index=1+(maxX-1)*i/5;shape('text',{x:x(index),y:bottom+24,'text-anchor':'middle'},fmt(index,0))}shape('text',{x:16,y:19},'Metres');shape('text',{x:(left+right)/2,y:352,'text-anchor':'middle'},'Submitted rollout number within each cohort');
+for(const s of series){let path='',move=true;s.rows.forEach((r,i)=>{if(typeof r.max_trusted_distance_m!=='number'){move=true;return}path+=(move?' M':' L')+x(i+1)+' '+y(r.max_trusted_distance_m);move=false});if(path.trim())shape('path',{d:path,fill:'none',stroke:s.color,'stroke-width':1.5,opacity:.48});
+s.rows.forEach((r,i)=>{if(typeof r.max_trusted_distance_m!=='number')return;const c=shape('circle',{cx:x(i+1),cy:y(r.max_trusted_distance_m),r:4,fill:r.truncated?'white':s.color,stroke:s.color,'stroke-width':1.6,tabindex:0});const detail=s.name+' rollout '+(i+1)+' · '+fmt(r.max_trusted_distance_m)+' measured m · behavior policy '+r.behavior_policy+' · '+(r.terminal?'verified terminal; death distance '+(r.terminal_distance_m===null?'unknown':fmt(r.terminal_distance_m)+' m'):'truncated rollout')+' · '+r.run;const title=document.createElementNS(NS,'title');title.textContent=detail;c.append(title);for(const kind of ['focus','pointerenter','click'])c.addEventListener(kind,()=>document.getElementById('selection').textContent=detail)});
+if(document.getElementById('rolling').checked){let p='';s.rows.forEach((r,i)=>{const a=s.rows.slice(Math.max(0,i-9),i+1).map(v=>v.max_trusted_distance_m).filter(v=>typeof v==='number');if(a.length)p+=(p?' L':'M')+x(i+1)+' '+y(a.reduce((sum,v)=>sum+v,0)/a.length)});if(p)shape('path',{d:p,fill:'none',stroke:s.color,'stroke-width':3,'stroke-dasharray':'7 5','pointer-events':'none'})}}
+if(!values.length)shape('text',{x:550,y:160,'text-anchor':'middle'},'No submitted rollout has a retained trusted distance yet.');}
+document.getElementById('rolling').addEventListener('change',draw);draw();
+document.getElementById('download').addEventListener('click',()=>{const url=URL.createObjectURL(new Blob([JSON.stringify(D,null,2)],{type:'application/json'})),a=el('a');a.href=url;a.download='comparison.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),500)});
+</script></body></html>'''
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--runs", nargs="+", required=True, type=Path, help="New-window run directories in chronological order")
+    parser.add_argument("--output", required=True, type=Path, help="Separate directory for comparison JSON/CSV/HTML/Markdown")
+    parser.add_argument("--final", action="store_true", help="Explicitly label final only when all supplied records have ended")
+    args = parser.parse_args()
+    selected_paths = [path.expanduser().resolve() for path in args.runs]
+    if len(set(selected_paths)) != len(selected_paths):
+        parser.error("--runs contains a duplicate directory")
+    output = args.output.expanduser().resolve()
+    for path in [*BASELINE, *selected_paths]:
+        if output == path or path in output.parents or output in path.parents:
+            parser.error("--output must be separate from all original run directories")
+    baseline_runs = [read_run(path) for path in BASELINE]
+    selected_runs = [read_run(path) for path in selected_paths]
+    warnings = [f"{run['run']}: {warning}" for run in baseline_runs+selected_runs for warning in run["warnings"]]
+    if set(BASELINE) & set(selected_paths):
+        warnings.append("Selected runs overlap the baseline; this export reuses observations and is not a new-window comparison.")
+    starts = [run["started_timestamp"] for run in selected_runs if run["started_timestamp"] is not None]
+    if starts != sorted(starts):
+        parser.error("Supply --runs in chronological order")
+    if args.final and (warnings or not all(run["recorded_finished"] for run in baseline_runs+selected_runs)):
+        parser.error("--final requires unchanged, complete terminal records without export warnings; use an interim export")
+    report = {"schema_version": 1, "export_stage": "FINAL RECORD EXPORT" if args.final else "INTERIM EXPORT",
+              "generated_at_utc": datetime.now(timezone.utc).isoformat(),
+              "baseline": {"label": "Baseline runs017–019", "runs": baseline_runs, "summary": summarize(baseline_runs)},
+              "selected": {"label": "Selected run records", "runs": selected_runs, "summary": summarize(selected_runs)},
+              "warnings": warnings,
+              "limitations": [
+                  "Sequential evolving training policies are not matched fixed-policy evaluations. These descriptive records cannot establish causal policy improvement or isolate reward, frequency, pipeline, or training-age effects.",
+                  "The distance chart uses maximum accepted distance_m with configured minimum confidence, never raw OCR or shaped reward. Unreadable terminal distance remains unknown; earlier available distance can underestimate distance at death.",
+                  "Terminal and truncated rollouts are both included and separately labelled. Completed-rollout selection excludes failed partial attempts, whose exact counts are shown only when retained.",
+                  "Existing transitions_processed counts complete rollout submissions. Direct optimizer exposures and unique coverage are separate. Legacy exposures are reconstructed from shuffled epoch/minibatch counts.",
+                  "Transition timing percentiles cover retained accepted rows. Missing historical timings remain absent. Scheduling ACK is not measured game-effective input time.",
+                  "A final export means all explicitly supplied run records have ended; the operator must supply the full intended window. It does not establish a completed fixed-policy evaluation of the final checkpoint.",
+              ]}
+    # Avoid copying all raw timing samples into the public artifact; exact pooled
+    # summaries above retain counts and percentile definitions.
+    for run in baseline_runs+selected_runs:
+        run["timing_ms"] = {name: distribution(values) for name, values in run.pop("timing_samples").items()}
+    output.mkdir(parents=True, exist_ok=True)
+    (output/"comparison.json").write_text(json.dumps(report, indent=2, allow_nan=False)+"\n")
+    (output/"report.md").write_text(markdown(report))
+    (output/"index.html").write_text(html_document(report))
+    columns = ["cohort", "run", "rollout_index", "behavior_policy", "result_policy", "accepted_rows", "submitted_rows",
+               "submitted_to_ppo", "checkpointed_update", "max_trusted_distance_m", "last_trusted_distance_m", "terminal_distance_m",
+               "terminal", "truncated", "terminal_blind_seconds", "optimizer_exposures", "unique_rows_optimized", "epochs_completed",
+               "episode_return", *COMPONENTS]
+    with (output/"rollouts.csv").open("w", newline="") as stream:
+        writer = csv.DictWriter(stream, fieldnames=columns)
+        writer.writeheader()
+        for cohort in ("baseline", "selected"):
+            for run in report[cohort]["runs"]:
+                for row in run["rollouts"]:
+                    writer.writerow({key: ({"cohort": cohort, **row, **row["reward_components"]}).get(key) for key in columns})
+    print(json.dumps({"stage": report["export_stage"], "output": str(output),
+                      "selected_submitted_rollouts": report["selected"]["summary"]["submitted_rollouts"],
+                      "selected_mean_measured_distance_m": report["selected"]["summary"]["distance"]["mean_m"],
+                      "warnings": warnings}, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except (OSError, ValueError, KeyError) as error:
+        print(f"Analysis could not produce a complete export: {error}", file=sys.stderr)
+        raise SystemExit(2)

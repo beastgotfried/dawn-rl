@@ -1,0 +1,465 @@
+"""Record a low-cost monitoring snapshot; never control or restart training."""
+import datetime
+from collections import Counter
+import json
+import math
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[2]
+MANIFEST = ROOT / 'artifacts/native-session-002/active-monitor.json'
+
+
+def read_json(path):
+    return json.loads(path.read_text())
+
+
+def save_json(path, value):
+    temporary = path.with_name(path.name + '.tmp-' + str(os.getpid()))
+    temporary.write_text(json.dumps(value, indent=2) + '\n')
+    os.replace(temporary, path)
+
+
+COMPONENTS = ('reward_progress', 'reward_terminal', 'reward_refuel', 'reward_stall')
+REFUEL_FIELDS = ('refuel_event_timestamp', 'refuel_minimum_increase',
+                 'refuel_confirmation_samples', 'refuel_confirmation_seconds',
+                 'refuel_source_sequence_id')
+STREAM_FIELDS = ('outcome_stream_epoch', 'outcome_observation_generation',
+                 'outcome_history_invalidations')
+VISUAL_DEFAULTS = dict(refuel_bonus=1.0, stall_cost_per_second=0.05,
+    stall_grace_seconds=3.0, stall_episode_cap=2.0, near_vertical_degrees=80.0,
+    max_sample_gap_seconds=0.25, pending_refuel_seconds=4.0)
+
+
+def _number(value):
+    return type(value) in (int, float) and math.isfinite(value)
+
+
+def _integer(value):
+    return _number(value) and value >= 0 and value % 1 == 0
+
+
+def _close(a, b):
+    return _number(a) and _number(b) and math.isclose(a, b, rel_tol=1e-9, abs_tol=1e-8)
+
+
+class _FuelEvidence:
+    """Independent temporal replay of retained fractions, never detector claims."""
+    def __init__(self):
+        self.samples = []
+        self.pending = None
+        self.rearm_at = None
+
+    def update(self, fraction, stamp, sequence, contiguous, eligible, version):
+        if not contiguous or not eligible or not _number(fraction):
+            self.samples, self.pending, self.rearm_at = [], None, None
+        if not eligible or not _number(fraction):
+            return None
+        expected = None
+        if self.samples:
+            if self.rearm_at is not None:
+                if fraction <= self.rearm_at:
+                    self.rearm_at = None
+            elif self.pending:
+                candidate = self.pending
+                elapsed = stamp-candidate['start']
+                threshold = .25 if candidate['mode'] == 'large_rise' else 8/136
+                if (fraction-candidate['baseline'] < threshold-1e-12 or elapsed > 1
+                        or (candidate['mode'] == 'full_topup' and fraction < 134/136)):
+                    self.pending = None
+                else:
+                    candidate['fractions'].append(fraction)
+                    if len(candidate['fractions']) >= 3 and elapsed >= .15:
+                        low = min(candidate['fractions'])
+                        expected = dict(refuel_event_timestamp=stamp,
+                            refuel_source_sequence_id=sequence,
+                            refuel_minimum_increase=low-candidate['baseline'],
+                            refuel_confirmation_samples=len(candidate['fractions']),
+                            refuel_confirmation_seconds=elapsed,
+                            refuel_baseline_fraction=candidate['baseline'],
+                            refuel_minimum_sustained_fraction=low,
+                            refuel_detection_mode=candidate['mode'])
+                        self.rearm_at = max(0, fraction-(8/136 if version == 2 else .25))
+                        self.pending = None
+            else:
+                baseline = self.samples[-1][1]
+                mode = 'large_rise' if fraction-baseline >= .25-1e-12 else None
+                if mode is None and version == 2 and fraction >= 134/136:
+                    high, low = max(v for _, v in self.samples), min(v for _, v in self.samples)
+                    if (len(self.samples) >= 3 and self.samples[-1][0]-self.samples[0][0] >= .1-1e-12
+                            and high-low <= 2/136 and fraction-high >= 8/136-1e-12):
+                        baseline, mode = high, 'full_topup'
+                if mode:
+                    self.pending = dict(start=stamp, baseline=baseline, mode=mode, fractions=[fraction])
+        self.samples = [(t, v) for t, v in self.samples if stamp-t <= .25]+[(stamp, fraction)]
+        return expected
+
+
+def audit_rewards(events, configuration):
+    """Pure audit of recorded transitions; no trainer, device or filesystem calls.
+
+    Each collected rollout starts with env.reset(), so rollout_index is the
+    episode accounting boundary. Missing legacy reset baselines are explicitly
+    unverified; first/terminal/missing observations are otherwise checked.
+    """
+    base = configuration.get('reward', {})
+    scale, terminal_penalty = base.get('distance_scale', 1.0), base.get('terminal_penalty', -5.0)
+    enabled = 'visual_reward' in configuration
+    cfg = {**VISUAL_DEFAULTS, **configuration.get('visual_reward', {})}
+    if (not _number(scale) or scale < 0 or not _number(terminal_penalty) or terminal_penalty > 0
+            or any(not _number(value) or value < 0 for value in cfg.values())):
+        raise ValueError('Reward audit requires finite configured reward parameters')
+    previous = {}
+    states = {}
+    checked = mismatches = transitions = shaped = deferred_count = detected_count = paid_count = 0
+    totals = {name: 0.0 for name in COMPONENTS}
+    total_reward = 0.0
+    max_episode_stall = 0.0
+    excluded = dict(first_measurements=0, terminal_transitions=0, missing_distance_observations=0)
+    errors, examples = Counter(), []
+    coverage = Counter()
+    progress_seen = set()
+
+    def error(event, reason):
+        errors[reason] += 1
+        if len(examples) < 24:
+            examples.append(dict(rollout_index=event.get('rollout_index'), index=event.get('index'), reason=reason))
+
+    def check_progress(event, record, progress):
+        nonlocal checked, mismatches
+        rollout, distance = event['rollout_index'], record.get('distance_m')
+        if rollout not in progress_seen:
+            progress_seen.add(rollout)
+            baseline = event.get('reward_baseline')
+            if baseline is None:
+                coverage['reset_baseline_missing'] += 1
+            elif (not isinstance(baseline, dict) or not _number(baseline.get('distance_m'))
+                    or not _number(baseline.get('confidence'))
+                    or baseline['confidence'] < base.get('min_confidence', .9)
+                    or not _number(baseline.get('state_confidence'))
+                    or baseline['state_confidence'] < base.get('min_confidence', .9)
+                    or not _number(baseline.get('captured_at'))
+                    or not _integer(baseline.get('source_sequence_id'))
+                    or not _number(record.get('outcome_observation_captured_at'))
+                    or baseline['captured_at'] >= record['outcome_observation_captured_at']
+                    or baseline['source_sequence_id'] >= record.get('outcome_source_sequence_id', -1)
+                    or baseline.get('stream_epoch') != record.get('outcome_stream_epoch')):
+                error(event, 'reset_baseline_evidence_invalid')
+            else:
+                previous[rollout] = baseline['distance_m']
+        if distance is None:
+            excluded['missing_distance_observations'] += 1
+            if record.get('terminated'):
+                coverage['terminal_distance_unavailable'] += 1
+            expected = 0.0
+        elif _number(distance) and rollout in previous:
+            expected = scale*(distance-previous[rollout])
+        elif _number(distance):
+            excluded['first_measurements'] += 1
+            coverage['first_progress_without_baseline'] += 1
+            previous[rollout] = distance
+            return
+        else:
+            expected = None
+        checked += 1
+        mismatches += not _close(progress, expected)
+        if _number(distance):
+            previous[rollout] = distance
+        if record.get('terminated'):
+            coverage['terminal_progress_checked'] += 1
+
+    for event in events:
+        if event.get('event') != 'transition':
+            continue
+        transitions += 1
+        rollout, distance = event['rollout_index'], event.get('distance_m')
+        has_components = any(name in event for name in COMPONENTS)
+        progress = event.get('reward_progress') if has_components or enabled else event.get('reward')
+        if event.get('late_terminal'):
+            before, extension = event.get('pre_terminal_visual_reward_evidence'), event.get('terminal_extension_components')
+            if isinstance(before, dict) and isinstance(extension, dict):
+                check_progress(event, before, before.get('reward_progress'))
+                check_progress(event, event, extension.get('reward_progress'))
+            else:
+                error(event, 'late_terminal_progress_evidence_missing')
+        else:
+            if not has_components and event.get('terminated') and _number(progress):
+                progress -= terminal_penalty
+            check_progress(event, event, progress)
+        if not has_components:
+            if enabled:
+                error(event, 'configured_shaping_components_missing')
+            continue
+        shaped += 1
+        if not enabled:
+            error(event, 'shaping_components_without_configuration')
+        if not all(_number(event.get(name)) for name in COMPONENTS) or not _number(event.get('reward')):
+            error(event, 'components_or_total_not_finite')
+            continue
+        components = {name: event[name] for name in COMPONENTS}
+        for name, value in components.items():
+            totals[name] += value
+        total_reward += event['reward']
+        if not _close(sum(components.values()), event['reward']):
+            error(event, 'component_sum_mismatch')
+        if components['reward_terminal'] > 0 or components['reward_refuel'] < 0 or components['reward_stall'] > 0:
+            error(event, 'component_sign_violation')
+        if not _close(components['reward_terminal'], terminal_penalty if event.get('terminated') else 0):
+            error(event, 'terminal_component_mismatch')
+        if event.get('reward_deferred') is True:
+            deferred_count += 1
+            if any(components.values()) or event.get('distance_m') is not None or event.get('terminated'):
+                error(event, 'deferred_reward_not_zero_or_inconsistent')
+
+        # A late terminal extends an already executed gameplay transition. Its
+        # nested evidence describes the visual terms earned before the terminal.
+        record = event
+        if event.get('late_terminal'):
+            before = event.get('pre_terminal_visual_reward_evidence')
+            extension = event.get('terminal_extension_components')
+            if (not isinstance(before, dict) or not isinstance(extension, dict)
+                    or not all(_number(before.get(k)) and _number(extension.get(k)) for k in COMPONENTS)):
+                error(event, 'late_terminal_component_evidence_missing')
+                continue
+            if any(not _close(before[k]+extension[k], components[k]) for k in COMPONENTS):
+                error(event, 'late_terminal_component_sum_mismatch')
+            if extension['reward_refuel'] or extension['reward_stall']:
+                error(event, 'late_terminal_extension_paid_visual_reward')
+            record = {**event, **before, 'terminated': False,
+                      'reward_deferred': event.get('pre_terminal_reward_deferred', False)}
+            components = {name: before[name] for name in COMPONENTS}
+            if record['reward_deferred'] and any(components.values()):
+                error(event, 'pre_terminal_deferred_reward_not_zero')
+
+        state = states.setdefault(rollout, {'paid': 0, 'stall': 0.0, 'last': None, 'pending': {}, 'seen': set(), 'stall_started': None, 'fuel': _FuelEvidence(), 'version': None})
+        last = state['last']
+        stamp = record.get('outcome_observation_captured_at')
+        sequence = record.get('outcome_source_sequence_id')
+        context = tuple(record.get(k) for k in STREAM_FIELDS)
+        prior_stamp = last.get('outcome_observation_captured_at') if last else None
+        dt = stamp-prior_stamp if _number(stamp) and _number(prior_stamp) else None
+        contiguous = (last is not None and context == tuple(last.get(k) for k in STREAM_FIELDS)
+                      and _number(dt) and 0 < dt <= cfg['max_sample_gap_seconds']
+                      and _integer(sequence) and _integer(last.get('outcome_source_sequence_id'))
+                      and sequence > last['outcome_source_sequence_id'])
+        if last is not None and not contiguous:
+            state['pending'].clear()
+        suppressed = record.get('visual_reward_suppressed')
+        if suppressed not in (None, 'ineligible_frame', 'distance_deferred'):
+            error(event, 'unknown_suppression_reason')
+        if suppressed == 'ineligible_frame':
+            state['pending'].clear()
+            if components['reward_refuel'] or components['reward_stall']:
+                error(event, 'ineligible_frame_paid_visual_reward')
+        if record.get('reward_deferred') or suppressed == 'distance_deferred':
+            if components['reward_refuel'] or components['reward_stall']:
+                error(event, 'deferred_frame_paid_visual_reward')
+        for name in ('fuel_fraction', 'body_angle_deg', 'near_vertical_stall_seconds',
+                     'stall_penalty_episode_total', 'refuel_events_paid', 'visual_measurement_ms', *REFUEL_FIELDS):
+            value = record.get(name)
+            if value is not None and not _number(value):
+                error(event, 'visual_measurement_not_finite:'+name)
+        fraction, angle = record.get('fuel_fraction'), record.get('body_angle_deg')
+        if fraction is not None and (not _number(fraction) or not 0 <= fraction <= 1):
+            error(event, 'fuel_fraction_out_of_bounds')
+        if angle is not None and (not _number(angle) or not -180 <= angle <= 180):
+            error(event, 'body_angle_out_of_bounds')
+        version = record.get('refuel_detector_version', 1)
+        if version not in (1, 2) or (state['version'] is not None and version != state['version']):
+            error(event, 'refuel_detector_version_invalid_or_changed')
+        state['version'] = version
+        expected_fuel = state['fuel'].update(fraction, stamp, sequence, contiguous,
+            suppressed != 'ineligible_frame' and _number(stamp) and _integer(sequence), version)
+        detected = record.get('refuel_detected')
+        if bool(expected_fuel) != detected:
+            error(event, 'refuel_detection_not_supported_by_samples')
+        if expected_fuel:
+            for name, value in expected_fuel.items():
+                if name in REFUEL_FIELDS or version == 2:
+                    if not (record.get(name) == value if isinstance(value, str) else _close(record.get(name), value)):
+                        error(event, 'refuel_confirmation_disagrees_with_samples:'+name)
+        if type(detected) is not bool:
+            error(event, 'refuel_detection_not_boolean')
+        elif detected:
+            detected_count += 1
+            if suppressed == 'ineligible_frame':
+                error(event, 'refuel_detected_on_ineligible_frame')
+        evidence_valid = all(_number(record.get(k)) for k in REFUEL_FIELDS)
+        if evidence_valid:
+            fuel_time, increase, samples, duration, source = (record[k] for k in REFUEL_FIELDS)
+            evidence_valid = (fuel_time >= 0 and (8/136 if version == 2 and record.get('refuel_detection_mode') == 'full_topup' else .25)-1e-12 <= increase <= 1
+                and _integer(samples) and samples >= 3 and .15-1e-12 <= duration <= 1
+                and _integer(source) and _number(stamp) and 0 <= stamp-fuel_time <= cfg['pending_refuel_seconds']
+                and _integer(sequence) and source <= sequence and all(_integer(v) for v in context))
+        key = (context, record.get('refuel_event_timestamp'), record.get('refuel_source_sequence_id'))
+        if detected or components['reward_refuel'] > 0:
+            if not evidence_valid:
+                error(event, 'refuel_confirmation_evidence_invalid')
+            elif detected and expected_fuel:
+                if key in state['seen']:
+                    error(event, 'refuel_detection_repeated')
+                state['seen'].add(key)
+                state['pending'][key] = expected_fuel
+        if _number(stamp):
+            state['pending'] = {key:value for key,value in state['pending'].items()
+                                if key[0] == context and 0 <= stamp-value['refuel_event_timestamp'] <= cfg['pending_refuel_seconds']}
+        counter = record.get('refuel_events_paid')
+        if not _integer(counter) or counter < state['paid']:
+            error(event, 'refuel_paid_counter_invalid')
+            increment = 0
+        else:
+            increment = int(counter-state['paid'])
+            paid_count += increment
+            if not _close(components['reward_refuel'], increment*cfg['refuel_bonus']):
+                error(event, 'refuel_payment_counter_or_config_mismatch')
+            if increment:
+                if record.get('reward_deferred') or not _number(record.get('distance_m')):
+                    error(event, 'refuel_paid_without_trusted_distance')
+                if not evidence_valid or key not in state['pending'] or len(state['pending']) < increment:
+                    error(event, 'refuel_payment_without_unpaid_confirmation')
+                else:
+                    for name, value in state['pending'][key].items():
+                        if name in REFUEL_FIELDS or version == 2:
+                            if not (record.get(name) == value if isinstance(value, str) else _close(record.get(name), value)):
+                                error(event, 'refuel_payment_evidence_disagrees_with_confirmation:'+name)
+                    oldest = sorted(state['pending'], key=lambda k: state['pending'][k]['refuel_event_timestamp'])[:increment]
+                    for candidate in oldest:
+                        state['pending'].pop(candidate)
+            state['paid'] = int(counter)
+        penalty = -components['reward_stall']
+        cumulative = record.get('stall_penalty_episode_total')
+        if (not _number(cumulative) or cumulative < 0 or cumulative > cfg['stall_episode_cap']+1e-8
+                or not _close(cumulative, state['stall']+penalty)):
+            error(event, 'stall_episode_counter_or_cap_mismatch')
+        if _number(cumulative):
+            max_episode_stall = max(max_episode_stall, cumulative)
+        elapsed = record.get('near_vertical_stall_seconds')
+        stall_observation = (_number(angle) and abs(angle) >= cfg['near_vertical_degrees']
+            and _number(stamp) and _number(record.get('distance_m'))
+            and not record.get('reward_deferred') and suppressed is None)
+        if not stall_observation:
+            state['stall_started'] = None
+        elif (state['stall_started'] is None or not contiguous
+                or not _close(record['distance_m'], last.get('distance_m'))):
+            state['stall_started'] = stamp
+        observed_elapsed = 0.0 if state['stall_started'] is None else stamp-state['stall_started']
+        if not _number(elapsed) or elapsed < 0 or not _close(elapsed, observed_elapsed):
+            error(event, 'stall_duration_not_supported_by_observations')
+        latency = record.get('visual_measurement_ms')
+        if latency is not None and (not _number(latency) or latency < 0):
+            error(event, 'visual_measurement_latency_invalid')
+        # Reconstruct every charge, including zero, without trusting the
+        # reported elapsed duration, component or cumulative counter.
+        previous_elapsed = state.get('observed_elapsed', 0.0) if contiguous else 0.0
+        charged = (max(0.0, observed_elapsed-cfg['stall_grace_seconds'])
+                   - max(0.0, previous_elapsed-cfg['stall_grace_seconds'])) if observed_elapsed else 0.0
+        expected_penalty = min(max(0.0, charged)*cfg['stall_cost_per_second'],
+                               max(0.0, cfg['stall_episode_cap']-state['stall']))
+        if not _close(penalty, expected_penalty):
+            error(event, 'stall_penalty_rate_mismatch')
+        state['stall'] += expected_penalty
+        state['observed_elapsed'] = observed_elapsed
+        state['last'] = record
+    component_report = {
+        'enabled_by_configuration': enabled, 'shaped_transitions': shaped,
+        'component_totals': totals, 'recorded_total_reward': total_reward,
+        'refuel_events_detected': detected_count, 'refuel_events_paid': paid_count,
+        'refuel_reward_total': totals['reward_refuel'], 'stall_penalty_total': -totals['reward_stall'],
+        'maximum_episode_stall_penalty': max_episode_stall, 'episode_stall_cap': cfg['stall_episode_cap'],
+        'deferred_transitions': deferred_count, 'evidence_errors': sum(errors.values()),
+        'evidence_error_counts': dict(errors), 'evidence_error_examples': examples,
+        'passed': not errors, 'stall_charges_checked': shaped,
+        'fuel_detections_reconstructed_from_samples': True,
+        'scope': 'Independent reconstruction from retained fuel fractions, posture, distance and timestamps; every stall charge including zeros. Not independent source-pixel ground truth. Rollout boundaries are episode resets.',
+    }
+    return dict(snapshot_transitions=transitions, rollouts=len(previous), checked_deltas=checked,
+        mismatches=mismatches, exclusions=excluded, distance_scale=scale,
+        passed=mismatches == 0 and not errors, component_audit=component_report,
+        coverage=dict(coverage), coverage_complete=not coverage['reset_baseline_missing'] and not coverage['first_progress_without_baseline'],
+        fully_verified=mismatches == 0 and not errors and not coverage['reset_baseline_missing'] and not coverage['first_progress_without_baseline'],
+        scope='All measurable progress including terminal and missing-distance zero terms, plus first rows with explicit reset baselines. Legacy missing baselines remain unverified; passed only describes checked evidence, fully_verified requires complete baseline coverage.')
+
+
+def main():
+    m = read_json(MANIFEST)
+    r = ROOT / m['run_dir']
+    v = json.loads(subprocess.check_output(
+        [sys.executable, 'artifacts/native-session-002/verify_current_run.py'],
+        cwd=ROOT, text=True,
+    ))
+    assert v['run_dir'] == m['run_dir'] and v['pid'] == m['pid']
+    s = read_json(r / 'status.json')
+    v['guard_configuration'] = {
+        'max_collection_retries': s['limits']['max_collection_retries'],
+        'collection_retries': s.get('collection_retries'),
+        'discarded_rollouts': s.get('discarded_rollouts'),
+        'failed_collection_attempts': s.get('failed_collection_attempts'),
+        'discarded_completed_steps': s.get('discarded_completed_steps'),
+    }
+    configuration_path = r / 'configuration.json'
+    configuration = read_json(configuration_path)
+    reward_audit = audit_rewards(
+        (json.loads(line) for line in (r / 'events.jsonl').read_text().splitlines()),
+        configuration,
+    )
+    v['reward_component_audit'] = reward_audit.pop('component_audit')
+    v['reward_delta_audit'] = {
+        'verified_at_utc': datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        'run_dir': m['run_dir'], 'configuration_file': str(configuration_path.relative_to(ROOT)),
+        **reward_audit,
+    }
+    for key in ('deadline_guard', 'caffeinate'):
+        actual = subprocess.run(
+            ['ps', '-p', str(m[key]['pid']), '-o', 'command='],
+            capture_output=True, text=True,
+        ).stdout.strip()
+        expected = m[key]['command']
+        v[key] = {'pid': m[key]['pid'], 'process_matches': actual == expected, 'command': actual}
+    deadline_report = ROOT / ('artifacts/native-session-002/deadline-' + m['window_id'] + '.json')
+    v['deadline_guard_report_exists'] = deadline_report.exists()
+    v['progress_since_previous_verification'] = {
+        key: m.get(key) for key in (
+            'last_verified_at_utc', 'checkpoint_policy_version',
+            'updates_completed', 'transitions_collected',
+        )
+    }
+    current = read_json(MANIFEST)
+    assert all(current[key] == m[key] for key in ('run_dir', 'pid', 'window_id'))
+    report_path = r / 'monitor-verification.json'
+    save_json(report_path, v)
+    current.update(
+        state=v['status'], last_verified_at_utc=v['verified_at_utc'],
+        process_alive=v['process_matches'],
+        checkpoint_policy_version=((s.get('durable_checkpoint') or {}).get('learner_counters') or v['learner_counters'])['policy_version'],
+        last_durable_checkpoint=s.get('durable_checkpoint'),
+        updates_completed=v['updates_completed'], transitions_collected=v['transitions_collected'],
+        verification_file=str(report_path.relative_to(ROOT)),
+        last_audit=v['audit'], last_reward_delta_audit=v['reward_delta_audit'],
+        last_reward_component_audit=v['reward_component_audit'],
+    )
+    current['latest_measurements'] = {
+        key: (v['last_rollout'] or {}).get(key) for key in (
+            'observed_source_hz', 'scheduled_action_hz', 'action_switches_per_second',
+            'completed_action_run_mean_seconds', 'episode_return', 'termination_reason',
+            'inference_p95_ms', 'stream_epoch', 'publication_age_p95_ms',
+            'source_age_at_schedule_p95_ms', 'visual_measurement_p95_ms',
+        )
+    }
+    for key in ('deadline_guard', 'caffeinate'):
+        if v[key]['process_matches']:
+            current[key]['verified_at_utc'] = v['verified_at_utc']
+    save_json(MANIFEST, current)
+    summary = {key: v.get(key) for key in (
+        'verified_at_utc', 'run_dir', 'status', 'process_matches', 'updates_completed',
+        'transitions_collected', 'learner_counters', 'checkpoint', 'guard_configuration',
+        'audit', 'reward_delta_audit', 'reward_component_audit', 'deadline_guard', 'caffeinate',
+        'deadline_guard_report_exists', 'absolute_stop', 'error',
+    )}
+    summary['latest_measurements'] = current['latest_measurements']
+    print(json.dumps(summary, indent=2))
+
+
+if __name__ == '__main__':
+    main()

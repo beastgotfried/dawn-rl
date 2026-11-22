@@ -231,39 +231,49 @@ class RaceCalibration:
 
 
 def _components(rgb: np.ndarray, threshold: int) -> list[tuple]:
-    """Connected white interiors, avoiding crown pixels that overlap columns.
+    """Exact four-connected white interiors using packed-row flood filling.
 
-    HCR outlines separate the m suffix from adjacent crown art. This small ROI
-    implementation has no SciPy/OpenCV dependency and does not scan the scene.
+    Horizontal bit expansion replaces per-pixel Python neighbor visits. Only
+    shared columns link adjacent rows, preserving the original connectivity,
+    area cutoff, discovery order, and nearest-neighbor glyph normalization.
     """
     mask = rgb.min(axis=2) > threshold
-    seen = np.zeros(mask.shape, dtype=bool)
     height, width = mask.shape
+    rows = [int.from_bytes(row, 'little') for row in np.packbits(mask, axis=1, bitorder='little')]
     minimum_area = max(6, int(height * height * 0.011))
     result = []
-    for y, x in zip(*np.where(mask)):
-        if seen[y, x]:
-            continue
-        pending = [(int(y), int(x))]
-        seen[y, x] = True
-        points = []
-        while pending:
-            cy, cx = pending.pop()
-            points.append((cy, cx))
-            for ny, nx in ((cy - 1, cx), (cy + 1, cx), (cy, cx - 1), (cy, cx + 1)):
-                if 0 <= ny < height and 0 <= nx < width and mask[ny, nx] and not seen[ny, nx]:
-                    seen[ny, nx] = True
-                    pending.append((ny, nx))
-        if len(points) < minimum_area:
-            continue
-        ys, xs = np.asarray(points).T
-        left, right, top, bottom = int(xs.min()), int(xs.max()) + 1, int(ys.min()), int(ys.max()) + 1
-        interior = np.zeros((bottom - top, right - left), dtype=np.uint8)
-        interior[ys - top, xs - left] = 255
-        normalized = np.asarray(Image.fromarray(interior).resize(GLYPH_SIZE, Image.Resampling.NEAREST)) > 127
-        result.append((left, top, right, bottom, normalized, (right - left) / (bottom - top)))
+    for y in range(height):
+        while rows[y]:
+            pending = [(y, rows[y] & -rows[y])]
+            component = {}
+            while pending:
+                cy, seed = pending.pop()
+                span = seed & rows[cy]
+                if not span:
+                    continue
+                while True:
+                    expanded = (span | (span << 1) | (span >> 1)) & rows[cy]
+                    if expanded == span:
+                        break
+                    span = expanded
+                rows[cy] ^= span
+                component[cy] = component.get(cy, 0) | span
+                if cy and span & rows[cy - 1]:
+                    pending.append((cy - 1, span & rows[cy - 1]))
+                if cy + 1 < height and span & rows[cy + 1]:
+                    pending.append((cy + 1, span & rows[cy + 1]))
+            if sum(row.bit_count() for row in component.values()) < minimum_area:
+                continue
+            left = min((row & -row).bit_length() - 1 for row in component.values())
+            right = max(row.bit_length() for row in component.values())
+            top, bottom = min(component), max(component) + 1
+            row_bytes = (right - left + 7) // 8
+            packed = b''.join((component.get(row, 0) >> left).to_bytes(row_bytes, 'little') for row in range(top, bottom))
+            interior = np.unpackbits(np.frombuffer(packed, dtype=np.uint8).reshape(bottom - top, row_bytes),
+                                     axis=1, bitorder='little')[:, :right - left] * 255
+            normalized = np.asarray(Image.fromarray(interior).resize(GLYPH_SIZE, Image.Resampling.NEAREST)) > 127
+            result.append((left, top, right, bottom, normalized, (right - left) / (bottom - top)))
     return sorted(result, key=lambda component: component[0])
-
 
 class RaceVision:
     def __init__(self, calibration: RaceCalibration):
@@ -272,6 +282,11 @@ class RaceVision:
         self.calibration = calibration
         self._bank_templates: tuple[GlyphTemplate, ...] = ()
         self._packed_masks = np.empty((0, GLYPH_SIZE[0] * GLYPH_SIZE[1] // 8), dtype=np.uint8)
+        self._bank_aspects: tuple[float, ...] = ()
+        self._aspect_indices = np.empty(0, dtype=np.intp)
+        self._bank_characters: tuple[str, ...] = ()
+        self._character_order = np.empty(0, dtype=np.intp)
+        self._character_starts = np.empty(0, dtype=np.intp)
 
     def _glyph_bank(self) -> tuple[tuple[GlyphTemplate, ...], np.ndarray]:
         # Calibration tools may append, replace, or reorder frozen templates
@@ -282,6 +297,17 @@ class RaceVision:
             masks = np.stack([template.mask.reshape(-1) for template in templates]) if templates else np.empty(
                 (0, GLYPH_SIZE[0] * GLYPH_SIZE[1]), dtype=bool)
             self._packed_masks = np.packbits(masks, axis=1)
+            # Many labelled samples have identical glyph dimensions. Compute
+            # each scalar math.log penalty once, retaining the exact original
+            # arithmetic and first-seen character order for tied scores.
+            self._bank_aspects = tuple(dict.fromkeys(template.aspect for template in templates))
+            aspect_indices = {aspect: index for index, aspect in enumerate(self._bank_aspects)}
+            self._aspect_indices = np.array([aspect_indices[template.aspect] for template in templates], dtype=np.intp)
+            self._bank_characters = tuple(dict.fromkeys(template.character for template in templates))
+            groups = [[index for index, template in enumerate(templates) if template.character == character]
+                      for character in self._bank_characters]
+            self._character_order = np.array([index for group in groups for index in group], dtype=np.intp)
+            self._character_starts = np.array([sum(map(len, groups[:index])) for index in range(len(groups))], dtype=np.intp)
             self._bank_templates = templates
         return self._bank_templates, self._packed_masks
 
@@ -292,18 +318,17 @@ class RaceVision:
         templates, packed_masks = self._glyph_bank()
         text, scores = "", []
         for component in components:
-            by_character: dict[str, float] = {}
+            if not templates:
+                return None, 0.0, "no labelled distance glyphs"
             packed = np.packbits(component[4])
             union = _BYTE_POPCOUNT[np.bitwise_or(packed, packed_masks)].sum(axis=1)
             difference = _BYTE_POPCOUNT[np.bitwise_xor(packed, packed_masks)].sum(axis=1)
             errors = difference / np.maximum(1, union)
-            for template, mask_error in zip(templates, errors):
-                error = float(mask_error)
-                error += 0.1 * abs(math.log(component[5] / template.aspect))
-                by_character[template.character] = min(by_character.get(template.character, math.inf), error)
-            ranked = sorted(by_character.items(), key=lambda pair: pair[1])
-            if not ranked:
-                return None, 0.0, "no labelled distance glyphs"
+            penalties = np.array([0.1 * abs(math.log(component[5] / aspect)) for aspect in self._bank_aspects])
+            errors += penalties[self._aspect_indices]
+            character_errors = np.minimum.reduceat(errors[self._character_order], self._character_starts)
+            ranked = sorted(((character, float(error)) for character, error in zip(self._bank_characters, character_errors)),
+                            key=lambda pair: pair[1])
             char, error = ranked[0]
             margin = ranked[1][1] - error if len(ranked) > 1 else 0.0
             if error > self.calibration.glyph_max_error or margin < self.calibration.glyph_min_margin:
@@ -318,14 +343,22 @@ class RaceVision:
         cfg = self.calibration
         _rgb(frame, cfg.width, cfg.height)
         candidates = []
+        current_patches = {}
         for template in cfg.states:
             errors = []
             for patch in template.patches:
-                current = np.asarray(Image.fromarray(_crop(frame, patch.roi)).resize(PATCH_SIZE, Image.Resampling.BILINEAR))
-                errors.append(float(np.abs(current.astype(np.int16) - patch.pixels.astype(np.int16)).mean() / 255))
-            error = max(errors)
-            if error <= template.max_error:
-                candidates.append((template, error))
+                roi = tuple(patch.roi)
+                current = current_patches.get(roi)
+                if current is None:
+                    current = np.asarray(Image.fromarray(_crop(frame, patch.roi)).resize(
+                        PATCH_SIZE, Image.Resampling.BILINEAR)).astype(np.int16)
+                    current_patches[roi] = current
+                error = float(np.abs(current - patch.pixels.astype(np.int16)).mean() / 255)
+                if error > template.max_error:
+                    break
+                errors.append(error)
+            else:
+                candidates.append((template, max(errors)))
         # A known overlay can leave the background HUD intact. Its positively
         # matched template therefore overrides gameplay anchors. Conflicting
         # overlay classes still fail closed rather than guessing precedence.
@@ -335,6 +368,14 @@ class RaceVision:
         states = {template.state for template, _ in candidates}
         if not states or len(states) != 1:
             return RaceReading("unknown", None, 0.0, detail="no unique calibrated screen state")
+        # The lower Second Chance body may remain visible when a toast covers
+        # its heading/close control. A matching ready template is the stronger
+        # evidence, even if the body-only match has a lower pixel error.
+        ready_revive = [(template, error) for template, error in candidates
+                        if template.terminal_reason == "revive_prompt"]
+        if ready_revive and any(template.terminal_reason == "revive_prompt_obscured"
+                                for template, _ in candidates):
+            candidates = ready_revive
         template, error = min(candidates, key=lambda item: item[1])
         if template.state not in {"gameplay", "terminal"}:
             return RaceReading(template.state, None, 1.0 - error, detail="calibrated screen-patch match")

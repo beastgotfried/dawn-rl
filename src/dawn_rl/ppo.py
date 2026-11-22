@@ -10,6 +10,7 @@ from __future__ import annotations
 import copy
 from dataclasses import asdict, dataclass
 import math
+import time
 from numbers import Integral, Real
 from pathlib import Path
 from typing import Any, Callable
@@ -277,6 +278,9 @@ class PPOTrainer:
         metrics = []
         early_stop_kl = None
         epochs_started = 0
+        epochs_completed = 0
+        row_exposures = torch.zeros(owned.size, dtype=torch.int32)
+        early_stop_minibatch = None
         try:
             for epoch in range(self.config.epochs):
                 epochs_started += 1
@@ -296,6 +300,11 @@ class PPOTrainer:
                         raise FloatingPointError("nonfinite PPO importance ratio or KL")
                     if self.config.target_kl is not None and float(approx_kl.detach().item()) > self.config.target_kl:
                         early_stop_kl = float(approx_kl.detach().item())
+                        early_stop_minibatch = {
+                            "epoch": epoch, "minibatch": start // self.config.minibatch_size,
+                            "row_indices": indices.tolist(), "samples": len(indices),
+                            "approx_kl": early_stop_kl,
+                        }
                         break  # Do not apply the offending minibatch's update.
                     unclipped = -minibatch_advantages * ratio
                     clipped = -minibatch_advantages * ratio.clamp(1 - self.config.clip_coef, 1 + self.config.clip_coef)
@@ -313,6 +322,7 @@ class PPOTrainer:
                     self.optimizer.step()
                     if any(not bool(torch.isfinite(parameter).all()) for parameter in self.model.parameters()):
                         raise FloatingPointError("optimizer produced nonfinite policy weights")
+                    row_exposures[indices] += 1
                     metrics.append({
                         "samples": len(indices), "loss": float(loss.detach().item()),
                         "policy_loss": float(policy_loss.detach().item()), "value_loss": float(value_loss.detach().item()),
@@ -322,6 +332,32 @@ class PPOTrainer:
                     })
                 if early_stop_kl is not None:
                     break
+                epochs_completed += 1
+            # The accepted minibatch average mixes intermediate policies and is
+            # not the final policy's KL. Measure the committed candidate against
+            # every rollout action while gameplay is already stopped. Chunking
+            # keeps this diagnostic's memory bound identical to a minibatch.
+            self.model.eval()
+            diagnostic_started = time.monotonic()
+            final_kl_sum = 0.0
+            final_clipped = 0
+            final_max_abs_log_ratio = 0.0
+            with torch.inference_mode():
+                for start in range(0, owned.size, self.config.minibatch_size):
+                    end = min(start + self.config.minibatch_size, owned.size)
+                    images = {name: tensor[start:end].to(self.device)
+                              for name, tensor in owned.observations.items()}
+                    _, log_probs, _, _ = self.model.get_action_and_value(
+                        images, action=owned.actions[start:end].to(self.device))
+                    log_ratio = log_probs - owned.old_log_probs[start:end].to(self.device)
+                    ratio = log_ratio.exp()
+                    kl = (ratio - 1) - log_ratio
+                    if not bool(torch.isfinite(kl).all()):
+                        raise FloatingPointError("nonfinite final full-batch PPO KL")
+                    final_kl_sum += float(kl.sum().item())
+                    final_clipped += int(((ratio - 1).abs() > self.config.clip_coef).sum().item())
+                    final_max_abs_log_ratio = max(final_max_abs_log_ratio, float(log_ratio.abs().max().item()))
+            diagnostic_seconds = time.monotonic() - diagnostic_started
         except BaseException:
             self.model.load_state_dict(initial_model, strict=True)
             self.optimizer.load_state_dict(initial_optimizer)
@@ -345,6 +381,16 @@ class PPOTrainer:
         result = {
             **averages, "rollout_steps": owned.size, "optimizer_steps": steps,
             "total_optimizer_steps": self.optimizer_steps, "epochs_started": epochs_started,
+            "epochs_completed": epochs_completed, "optimizer_exposures": total_samples,
+            "mean_optimizer_exposures_per_row": total_samples / owned.size,
+            "unique_rows_optimized": int((row_exposures > 0).sum().item()),
+            "unique_row_coverage": float((row_exposures > 0).float().mean().item()),
+            "unoptimized_rows": int((row_exposures == 0).sum().item()),
+            "early_stop_minibatch": early_stop_minibatch,
+            "final_full_batch_approx_kl": final_kl_sum / owned.size,
+            "final_full_batch_clip_fraction": final_clipped / owned.size,
+            "final_full_batch_max_abs_log_ratio": final_max_abs_log_ratio,
+            "final_full_batch_diagnostic_seconds": diagnostic_seconds,
             "early_stop_kl": early_stop_kl, "updated": steps > 0,
             "policy_version": self.policy_version, "advantage_mean_before_normalization": float(raw_advantages.mean().item()),
             "explained_variance_before_update": explained_variance,

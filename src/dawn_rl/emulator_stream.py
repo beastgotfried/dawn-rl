@@ -24,6 +24,8 @@ import json
 import math
 import multiprocessing as mp
 import re
+import select
+import socket
 import threading
 import time
 from typing import Any
@@ -32,12 +34,14 @@ import numpy as np
 
 from .hcr import HCRAction
 from .stream_frames import ClockMappingError, ClockSample, SameHostClockMapper
+from .thread_runtime import THREAD_QOS_FIELDS, request_interactive_thread_qos
 
 
 TRANSPORT_FAILURE_CODES = frozenset({
     "bridge_heartbeat_lost", "release_guard_failed", "independent_release_unconfirmed",
     "frame_stream_ended", "frame_stream_failed", "release_guard_heartbeat_lost",
     "bridge_failed", "bridge_release_unconfirmed", "worker_stopped", "unknown_transport_failure",
+    "worker_shutdown_unconfirmed",
 })
 
 STREAM_FAILURE_STAGES = frozenset({"receive", "decode", "publish"})
@@ -229,6 +233,10 @@ class RawFrame:
     captured_at: float
     received_at: float
     sequence_id: int
+    decoded_at: float | None = None
+    shared_published_at: float | None = None
+    shared_taken_at: float | None = None
+    clock_offset_drift_seconds: float | None = None
 
 
 def native_touch_point(config: EmulatorStreamConfig, x: int, y: int) -> tuple[int, int]:
@@ -278,11 +286,21 @@ class FrameDecoder:
             pixels = pixels[::-1]
         if cfg.rotate_quarter_turns:
             pixels = np.rot90(pixels, cfg.rotate_quarter_turns)
-        pixels = pixels.copy(order="C")
+            # NumPy's generic three-byte strided pixel copy is substantially
+            # slower than its byte-channel loops for the calibrated rotation.
+            # Every channel still copies the same view into owned C-order RGB.
+            owned = np.empty(pixels.shape, dtype=np.uint8)
+            for channel in range(3):
+                owned[:, :, channel] = pixels[:, :, channel]
+            pixels = owned
+        else:
+            pixels = pixels.copy(order="C")
         pixels.flags.writeable = False
         self._last = seq, timestamp
         self._rotation = rotation
-        return RawFrame(pixels, captured, sample.monotonic_after, seq)
+        return RawFrame(pixels, captured, sample.monotonic_after, seq,
+                        decoded_at=time.monotonic(),
+                        clock_offset_drift_seconds=self.mapper.offset_drift_seconds(sample))
 
 
 class _GrpcClient:
@@ -424,10 +442,11 @@ class _SharedFrame:
     def __init__(self, ctx, width, height):
         self.width, self.height = width, height
         self.data = ctx.RawArray("B", width * height * 3)
-        # Capture, receipt, uint32 sequence, publication count, first capture, sequence gaps.
-        self.meta = ctx.RawArray("d", 6)
+        # Capture, receipt, sequence, count, first capture, sequence gaps,
+        # decode completion, shared publication, absolute anchor drift.
+        self.meta = ctx.RawArray("d", 9)
         self.lock = ctx.Lock()
-        self.ready = _Flag(ctx)
+        self.ready = _FrameWakeup(ctx)
 
     def publish(self, frame: RawFrame):
         if not self.lock.acquire(timeout=0.05):
@@ -439,7 +458,11 @@ class _SharedFrame:
             else:
                 self.meta[5] += max(0, frame.sequence_id - int(self.meta[2]) - 1)
             self.meta[0:3] = frame.captured_at, frame.received_at, frame.sequence_id
+            self.meta[6] = frame.decoded_at if frame.decoded_at is not None else math.nan
+            self.meta[8] = (frame.clock_offset_drift_seconds
+                            if frame.clock_offset_drift_seconds is not None else math.nan)
             self.meta[3] += 1
+            self.meta[7] = time.monotonic()
             self.ready.set()
         finally:
             self.lock.release()
@@ -454,7 +477,10 @@ class _SharedFrame:
                 return None
             pixels = np.frombuffer(self.data, dtype=np.uint8).reshape(self.height, self.width, 3).copy()
             pixels.flags.writeable = False
-            frame = RawFrame(pixels, self.meta[0], self.meta[1], int(self.meta[2]))
+            frame = RawFrame(pixels, self.meta[0], self.meta[1], int(self.meta[2]),
+                             decoded_at=self.meta[6] if math.isfinite(self.meta[6]) else None,
+                             shared_published_at=self.meta[7], shared_taken_at=time.monotonic(),
+                             clock_offset_drift_seconds=self.meta[8] if math.isfinite(self.meta[8]) else None)
             self.ready.clear()
             return frame, count
         finally:
@@ -492,16 +518,66 @@ class _Flag:
         return True
 
 
+class _FrameWakeup(_Flag):
+    """Single-consumer advisory wakeup without a crash-strandable event lock.
+
+    The byte flag and timed shared-frame lock remain authoritative. A
+    nonblocking datagram only wakes the consumer promptly; coalesced or lost
+    notifications cannot lose a complete frame. Timeout-based lifecycle checks
+    still run if a producer exits between setting the flag and sending.
+    """
+
+    def __init__(self, ctx):
+        super().__init__(ctx)
+        self._reader, self._writer = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
+        self._reader.setblocking(False)
+        self._writer.setblocking(False)
+
+    def set(self):
+        pending = self.is_set()
+        super().set()
+        if not pending:
+            try:
+                self._writer.send(b"\0")
+            except BlockingIOError:
+                pass  # A queued notification already makes the reader ready.
+
+    def clear(self):
+        super().clear()
+        # Called under the frame lock, so publication cannot refill the queue.
+        while True:
+            try:
+                self._reader.recv(4096)
+            except BlockingIOError:
+                break
+
+    def wait(self, timeout):
+        if not self.is_set():
+            select.select([self._reader], [], [], timeout)
+        return self.is_set()
+
+    def close(self):
+        self._reader.close()
+        self._writer.close()
+
+
 def _fail(errors, stop, category):
     if not errors.value:
         errors.value = category.encode("ascii")[:127]
     stop.set()
 
 
-def _guardian(config, stop, errors, bridge_beat, guardian_beat, ready):
+def _record_thread_qos(target):
+    evidence = request_interactive_thread_qos()
+    if target is not None:
+        target.value = json.dumps(evidence, separators=(",", ":")).encode("ascii")
+
+
+def _guardian(config, stop, errors, bridge_beat, guardian_beat, ready, qos_diagnostic=None):
     client = None
     try:
         client = _GrpcClient(config)
+        _record_thread_qos(qos_diagnostic)
         guardian_beat.value = time.monotonic()
         ready.set()
         started = time.monotonic()
@@ -530,7 +606,7 @@ def _guardian(config, stop, errors, bridge_beat, guardian_beat, ready):
 
 
 def _bridge(config, command, shared, stop, errors, bridge_beat, guardian_beat, guardian_ready,
-            stream_failure):
+            stream_failure, qos_diagnostics=None):
     client = pedals = None
     stream_thread = None
     try:
@@ -540,12 +616,14 @@ def _bridge(config, command, shared, stop, errors, bridge_beat, guardian_beat, g
         if stop.is_set():
             raise RuntimeError("release guard failed during startup")
         pedals = HeldPedals(client, config)
+        _record_thread_qos(qos_diagnostics.get("bridge_command") if qos_diagnostics is not None else None)
         recent = deque(maxlen=256)
         recent_lock = threading.Lock()
 
         def receive():
             stage = "decode"
             try:
+                _record_thread_qos(qos_diagnostics.get("bridge_receive") if qos_diagnostics is not None else None)
                 decoder = FrameDecoder(config)
                 stage = "receive"
                 for message in client.frames():
@@ -651,6 +729,8 @@ class EmulatorStreamTransport:
         self._stop = _Flag(ctx)
         self._errors = ctx.RawArray(ctypes.c_char, 128)
         self._stream_failure = ctx.RawArray(ctypes.c_char, _STREAM_FAILURE_BYTES)
+        self._thread_qos = {name: ctx.RawArray(ctypes.c_char, 1024)
+                            for name in ("bridge_command", "bridge_receive", "guardian")}
         self._bridge_beat, self._guardian_beat = ctx.RawValue("d", 0), ctx.RawValue("d", 0)
         guardian_ready = _Flag(ctx)
         self._command, child_command = ctx.Pipe(duplex=True)
@@ -658,15 +738,16 @@ class EmulatorStreamTransport:
         self._command_id, self._publication_count = 0, 0
         self._delivered_frames = 0
         self._closed = False
+        self._close_requested = False
         self._error: str | None = None
         self._guardian = ctx.Process(
             target=_guardian, args=(config, self._stop, self._errors, self._bridge_beat,
-                                    self._guardian_beat, guardian_ready),
+                                    self._guardian_beat, guardian_ready, self._thread_qos["guardian"]),
             name="dawn-input-release-guard", daemon=True)
         self._bridge = ctx.Process(
             target=_bridge, args=(config, child_command, self._shared, self._stop, self._errors,
                                   self._bridge_beat, self._guardian_beat, guardian_ready,
-                                  self._stream_failure),
+                                  self._stream_failure, self._thread_qos),
             name="dawn-emulator-stream", daemon=True)
         try:
             self._guardian.start()
@@ -710,7 +791,9 @@ class EmulatorStreamTransport:
         if code is None and not self._closed and (stopped or not bridge_alive or not guardian_alive):
             code = "worker_stopped"
         result = {"failure_code": code, "closed": self._closed, "stop_requested": stopped,
-                  "bridge_alive": bridge_alive, "guardian_alive": guardian_alive}
+                  "close_requested": self._close_requested,
+                  "bridge_alive": bridge_alive, "guardian_alive": guardian_alive,
+                  "thread_qos": self._thread_qos_diagnostics()}
         if code == "frame_stream_failed":
             try:
                 detail = sanitize_stream_failure(json.loads(self._stream_failure.value))
@@ -718,6 +801,18 @@ class EmulatorStreamTransport:
                 detail = None
             if detail is not None:
                 result["stream_failure"] = detail
+        return result
+
+    def _thread_qos_diagnostics(self) -> dict:
+        result = {}
+        for name, storage in self._thread_qos.items():
+            try:
+                value = json.loads(storage.value)
+            except (ValueError, TypeError):
+                continue  # A startup write may not yet have completed.
+            if isinstance(value, dict):
+                result[name] = {key: number for key, number in value.items()
+                                if key in THREAD_QOS_FIELDS and type(number) is int}
         return result
 
     def read_latest(self, timeout_seconds: float) -> RawFrame | None:
@@ -769,12 +864,15 @@ class EmulatorStreamTransport:
 
     def stats(self) -> dict:
         """Source messages and consumer deliveries, never invented display FPS."""
+        qos = {name + "_" + key: value for name, evidence in self._thread_qos_diagnostics().items()
+               for key, value in evidence.items()}
         if not self._shared.lock.acquire(timeout=0.05):
             raise RuntimeError("shared frame owner stalled or exited")
         try:
             count = int(self._shared.meta[3])
             span = self._shared.meta[0] - self._shared.meta[4] if count else 0.0
             return {
+                **qos,
                 "source_frames_received": count,
                 "delivered_frames": self._delivered_frames,
                 "source_sequence_gaps": int(self._shared.meta[5]),
@@ -793,7 +891,7 @@ class EmulatorStreamTransport:
     def close(self):
         if self._closed:
             return
-        self._closed = True
+        self._close_requested = True
         self._stop.set()
         self._shared.ready.set()
         self._command.close()  # EOF also releases if the learner disappears.
@@ -803,6 +901,13 @@ class EmulatorStreamTransport:
                 if process.is_alive():
                     process.terminate()
                     process.join(timeout=1)
+        if self._bridge.is_alive() or self._guardian.is_alive():
+            # A stop request and even SIGTERM are not evidence of process
+            # exit. Keep close retryable and expose the surviving workers.
+            self._error = "worker_shutdown_unconfirmed"
+            raise RuntimeError("continuous transport workers did not stop")
+        self._shared.ready.close()
+        self._closed = True
         atexit.unregister(self.close)
 
     def __enter__(self):

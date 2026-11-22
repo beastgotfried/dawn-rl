@@ -1,0 +1,275 @@
+{
+  "scope": "Pre-training native canaries; no optimizer updates. All attempted reports retained, including failures. Admission still pending.",
+  "attempts": [
+    {
+      "passed": false,
+      "error_type": "RuntimeError",
+      "collection_failure": {
+        "prior_error": {
+          "error_type": "LiveEnvironmentError",
+          "reason": "environment_guard"
+        },
+        "phase": "reset",
+        "completed_partial_steps": 0,
+        "termination_reason": null,
+        "halt_confirmed": false
+      },
+      "environment_closed": false,
+      "initial_counters": [
+        165,
+        5850,
+        61943
+      ],
+      "final_counters": [
+        165,
+        5850,
+        61943
+      ],
+      "optimizer_updates": 0,
+      "cpu_runtime_environment": null,
+      "name": "native-20hz-001",
+      "sha256": "fdf180fc88c660ccfcaf4c2904e497acfe744cac1a22152d1ba1367f76c695f3",
+      "episodes": []
+    },
+    {
+      "passed": false,
+      "error_type": "CollectionCancelled",
+      "collection_failure": {
+        "prior_error": {
+          "error_type": "CollectionCancelled",
+          "reason": "cancelled"
+        },
+        "phase": "outcome",
+        "completed_partial_steps": 120,
+        "termination_reason": null,
+        "halt_confirmed": true
+      },
+      "environment_closed": true,
+      "initial_counters": [
+        165,
+        5850,
+        61943
+      ],
+      "final_counters": [
+        165,
+        5850,
+        61943
+      ],
+      "optimizer_updates": 0,
+      "cpu_runtime_environment": null,
+      "name": "native-20hz-002",
+      "sha256": "d313ec7d56c8ff76185a9316dcc9b5ec44a6facce6a66a079e579b01b845702e",
+      "episodes": [
+        {
+          "index": 0,
+          "passed": true,
+          "metrics": {
+            "transitions": 899,
+            "reward_progress": 2.6,
+            "reward_terminal": -5.0,
+            "reward_refuel": 0.0,
+            "scheduled_action_hz": 20.00078382803999,
+            "observed_source_hz": 60.000014225497814,
+            "publication_age_p95_ms": 12.647041858144803,
+            "source_age_at_schedule_p95_ms": 20.46689054259332
+          }
+        },
+        {
+          "index": 1,
+          "passed": true,
+          "metrics": {
+            "transitions": 899,
+            "reward_progress": 2.6,
+            "reward_terminal": -5.0,
+            "reward_refuel": 0.0,
+            "scheduled_action_hz": 19.997619548392585,
+            "observed_source_hz": 59.99994607056208,
+            "publication_age_p95_ms": 12.611978949280456,
+            "source_age_at_schedule_p95_ms": 19.973687369201798
+          }
+        }
+      ]
+    },
+    {
+      "passed": true,
+      "error_type": null,
+      "collection_failure": null,
+      "environment_closed": true,
+      "initial_counters": [
+        165,
+        5850,
+        61943
+      ],
+      "final_counters": [
+        165,
+        5850,
+        61943
+      ],
+      "optimizer_updates": 0,
+      "cpu_runtime_environment": null,
+      "name": "native-controls-003",
+      "sha256": "4d2e896980898592893cfc7a166a7bc51f5b5280d15a8800e2f108008f7dcd83",
+      "episodes": [
+        {
+          "index": 0,
+          "passed": true,
+          "metrics": {
+            "transitions": 120,
+            "reward_progress": 4.3,
+            "reward_terminal": 0.0,
+            "reward_refuel": 0.0,
+            "scheduled_action_hz": 19.992191987247235,
+            "observed_source_hz": 60.00050430934246,
+            "publication_age_p95_ms": 11.870148171146866,
+            "source_age_at_schedule_p95_ms": 18.770986301387893
+          }
+        }
+      ]
+    },
+    {
+      "passed": false,
+      "error_type": "LiveTimingError",
+      "collection_failure": {
+        "prior_error": {
+          "error_type": "LiveTimingError",
+          "reason": "frame_stream_timeout"
+        },
+        "phase": "action",
+        "completed_partial_steps": 571,
+        "termination_reason": null,
+        "halt_confirmed": true
+      },
+      "environment_closed": true,
+      "initial_counters": [
+        165,
+        5850,
+        61943
+      ],
+      "final_counters": [
+        165,
+        5850,
+        61943
+      ],
+      "optimizer_updates": 0,
+      "cpu_runtime_environment": null,
+      "name": "native-20hz-004",
+      "sha256": "6e1b7776c312f3d02bd63f73aec47a6c8065c0344e154051c8ba29ad08e81e55",
+      "episodes": []
+    },
+    {
+      "passed": false,
+      "error_type": "LiveTimingError",
+      "collection_failure": {
+        "prior_error": {
+          "error_type": "LiveTimingError",
+          "reason": "frame_stream_timeout"
+        },
+        "phase": "action",
+        "completed_partial_steps": 238,
+        "termination_reason": null,
+        "halt_confirmed": true
+      },
+      "environment_closed": true,
+      "initial_counters": [
+        165,
+        5850,
+        61943
+      ],
+      "final_counters": [
+        165,
+        5850,
+        61943
+      ],
+      "optimizer_updates": 0,
+      "cpu_runtime_environment": {
+        "OMP_WAIT_POLICY": "PASSIVE",
+        "KMP_BLOCKTIME": "0"
+      },
+      "name": "native-20hz-005",
+      "sha256": "9775c6049361fd19a7e404ee1afa385db4edbea44ff8227d46940c3e83eaba52",
+      "episodes": []
+    },
+    {
+      "passed": false,
+      "error_type": "LiveTimingError",
+      "collection_failure": {
+        "prior_error": {
+          "error_type": "LiveTimingError",
+          "reason": "stale_before_inference"
+        },
+        "phase": "inference",
+        "completed_partial_steps": 187,
+        "termination_reason": null,
+        "halt_confirmed": true
+      },
+      "environment_closed": true,
+      "initial_counters": [
+        165,
+        5850,
+        61943
+      ],
+      "final_counters": [
+        165,
+        5850,
+        61943
+      ],
+      "optimizer_updates": 0,
+      "cpu_runtime_environment": {
+        "OMP_WAIT_POLICY": "PASSIVE",
+        "KMP_BLOCKTIME": "0"
+      },
+      "name": "native-20hz-006",
+      "sha256": "beb7e882ecaecd19e1dc269d43244cd4255e6381a014ce131796f0c8a36cf66a",
+      "episodes": []
+    },
+    {
+      "passed": false,
+      "error_type": "LiveTimingError",
+      "collection_failure": {
+        "prior_error": {
+          "error_type": "LiveTimingError",
+          "reason": "frame_stream_timeout"
+        },
+        "phase": "action",
+        "completed_partial_steps": 142,
+        "termination_reason": null,
+        "halt_confirmed": true
+      },
+      "environment_closed": true,
+      "initial_counters": [
+        165,
+        5850,
+        61943
+      ],
+      "final_counters": [
+        165,
+        5850,
+        61943
+      ],
+      "optimizer_updates": 0,
+      "cpu_runtime_environment": {
+        "OMP_WAIT_POLICY": "PASSIVE",
+        "KMP_BLOCKTIME": "0"
+      },
+      "name": "native-20hz-007",
+      "sha256": "ebe36e90473c570c02456aa9a77b0f74dc6b3f1cb4ddb4a46763c0a55e45bc5b",
+      "episodes": [
+        {
+          "index": 0,
+          "passed": true,
+          "metrics": {
+            "transitions": 394,
+            "reward_progress": 15.4,
+            "reward_terminal": -5.0,
+            "reward_refuel": 1.0,
+            "scheduled_action_hz": 19.999909033487196,
+            "observed_source_hz": 60.0007620601135,
+            "publication_age_p95_ms": 12.290681843296625,
+            "source_age_at_schedule_p95_ms": 18.807410952285863,
+            "inference_p95_ms": 3.4826294926460823
+          }
+        }
+      ]
+    }
+  ]
+}

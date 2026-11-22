@@ -814,7 +814,39 @@ def _validate_completed_initial_checkpoint(manifest, previous, previous_state, r
          'rng_scope':'Action RNG may advance during no-learning startup validation; saved initial RNG is preserved.'}
 
 
-def _validate_planned_reward_revision(manifest, previous, state, resume, config_hash, *, new_window):
+def _validate_boundary_reporting_failure(previous, state, request):
+ """A failed post-checkpoint event publication remains failed in all records."""
+ if state.get('status')!='failed':return False
+ reference=request.get('evidence',{}).get('boundary_reporting_repair',{})
+ path=Path(reference.get('path','missing'))
+ _require(path.is_file() and reference.get('sha256')==_sha256(path),
+          'failed vehicle boundary lacks exact reporting repair evidence')
+ report=json.loads(path.read_text())
+ _require(report.get('kind')=='boundary_event_keyword_collision_repair' and report.get('passed') is True
+          and report.get('from_run_dir')==str(previous), 'boundary reporting repair diagnosis differs')
+ required={str(previous/name) for name in ('status.json','events.jsonl','launch-error.json','reward-boundary-consumed.json')}
+ evidence=report.get('evidence_sha256',{})
+ _require(isinstance(evidence,dict) and required<=evidence.keys()
+          and all(Path(p).is_file() and _sha256(Path(p))==h for p,h in evidence.items()),
+          'boundary reporting original failure evidence changed')
+ sources=report.get('source_sha256',{})
+ _require(isinstance(sources,dict) and 'src/dawn_rl/live_training.py' in sources
+          and all(Path(p).is_file() and _sha256(Path(p))==h for p,h in sources.items()),
+          'boundary reporting repaired source changed')
+ focused=report.get('focused_checks',{});focused_path=Path(focused.get('path','missing'))
+ _require(focused_path.is_file() and focused.get('sha256')==_sha256(focused_path)
+          and json.loads(focused_path.read_text()).get('passed') is True,
+          'boundary reporting repair focused checks missing')
+ error=json.loads((previous/'launch-error.json').read_text())
+ _require(state.get('stop_reason')=='planned_reward_revision'
+          and state.get('error',{}).get('type')=='TypeError'
+          and state.get('error',{}).get('phase')=='checkpointed'
+          and error.get('error_type')=='TypeError' and error.get('collection_failure') is None
+          and not state.get('cleanup_error'), 'failure is not the diagnosed post-checkpoint reporting exception')
+ return True
+
+
+def _validate_planned_checkpoint_transition(manifest, previous, state, resume, config_hash, *, new_window, operating=False):
  """Admit an explicitly requested clean reward revision in the SAME window.
 
  This is separate from failed recovery and completed-canary admission. No
@@ -822,15 +854,16 @@ def _validate_planned_reward_revision(manifest, previous, state, resume, config_
  """
  _require(not new_window,'planned reward revision must retain the original window')
  approval=manifest.get('recovery_validation',{})
- request=manifest.get('planned_reward_revision_request')
- _require(approval.get('kind')=='user_authorized_reward_revision'
-          and isinstance(request,dict) and request.get('kind')=='user_authorized_reward_revision',
+ kind='user_authorized_operating_condition_change' if operating else 'user_authorized_reward_revision'
+ request=manifest.get('planned_operating_condition_request' if operating else 'planned_reward_revision_request')
+ _require(approval.get('kind')==kind
+          and isinstance(request,dict) and request.get('kind')==kind,
           'explicit planned reward revision is missing')
  request_id=request.get('id')
  _require(isinstance(request_id,str) and 8<=len(request_id)<=160
           and request_id.strip()==request_id and request.get('consumed') is False,
           'planned reward revision request is invalid or consumed')
- history=manifest.get('consumed_reward_revision_request_ids',[])
+ history=manifest.get('consumed_operating_condition_request_ids' if operating else 'consumed_reward_revision_request_ids',[])
  _require(isinstance(history,list) and all(isinstance(x,str) for x in history) and request_id not in history,
           'planned reward revision request was already used')
  _require(request.get('from_run_dir')==str(previous)
@@ -841,8 +874,12 @@ def _validate_planned_reward_revision(manifest, previous, state, resume, config_
  now=datetime.datetime.now(datetime.timezone.utc)
  _require(_timestamp(state.get('started_at_utc'))<=_timestamp(request.get('requested_at_utc'))<=now
           <_timestamp(manifest.get('monitor_stop_after_utc')),'planned reward revision request is expired or predates run')
- _require(state.get('status')=='stopped' and state.get('stop_reason') in {'cancelled','planned_reward_revision'}
-          and state.get('environment_closed') is True and not state.get('error') and not state.get('cleanup_error'),
+ reporting_failure=_validate_boundary_reporting_failure(previous,state,request) if operating else False
+ expected_status='failed' if reporting_failure else 'stopped'
+ allowed_stops={'planned_reward_revision'} if operating else {'cancelled','planned_reward_revision'}
+ _require(state.get('status')==expected_status and state.get('stop_reason') in allowed_stops
+          and state.get('environment_closed') is True and (reporting_failure or not state.get('error'))
+          and not state.get('cleanup_error'),
           'planned reward predecessor did not stop cleanly at a checkpoint boundary')
  for key in ('discarded_rollouts','failed_collection_attempts','discarded_completed_steps','collection_retries'):
   _require(type(state.get(key)) is int and state[key]==0,'planned reward predecessor has '+key)
@@ -867,22 +904,26 @@ def _validate_planned_reward_revision(manifest, previous, state, resume, config_
  old_config=previous/'configuration.json'
  _require(request.get('old_config_sha256')==_sha256(old_config)
           and request.get('new_config_sha256')==config_hash
-          and approval.get('reward_revision_request_id')==request_id,
+          and approval.get('operating_condition_request_id' if operating else 'reward_revision_request_id')==request_id,
           'planned reward old/new configuration or approval binding mismatch')
  old=json.loads(old_config.read_text());new=json.loads(Path(manifest['config']).read_text())
- _require(set(old)==set(new) and all(old[k]==new[k] for k in old if k not in {'reward','visual_reward'}),
-          'planned reward revision changed non-reward configuration')
- base_keys={'distance_scale','terminal_penalty'}
- visual_keys={'refuel_bonus','stall_cost_per_second','stall_grace_seconds','stall_episode_cap','near_vertical_degrees'}
- differences=[]
- for group,allowed in (('reward',base_keys),('visual_reward',visual_keys)):
-  for key in set(old.get(group,{}))|set(new.get(group,{})):
-   if old.get(group,{}).get(key)!=new.get(group,{}).get(key):
-    _require(key in allowed or (group=='visual_reward' and key.startswith('topple_')),
-             'planned reward revision changed a measurement safeguard: '+group+'.'+key)
-    differences.append(group+'.'+key)
- _require(bool(differences) and sorted(request.get('changed_parameters',[]))==sorted(differences),
-          'planned reward parameter diff is missing or differs from request')
+ if operating:
+  _require(old==new and request.get('changed_parameters')==[],
+           'vehicle operating condition admission changed pipeline configuration')
+ else:
+  _require(set(old)==set(new) and all(old[k]==new[k] for k in old if k not in {'reward','visual_reward'}),
+           'planned reward revision changed non-reward configuration')
+  base_keys={'distance_scale','terminal_penalty'}
+  visual_keys={'refuel_bonus','stall_cost_per_second','stall_grace_seconds','stall_episode_cap','near_vertical_degrees'}
+  differences=[]
+  for group,allowed in (('reward',base_keys),('visual_reward',visual_keys)):
+   for key in set(old.get(group,{}))|set(new.get(group,{})):
+    if old.get(group,{}).get(key)!=new.get(group,{}).get(key):
+     _require(key in allowed or (group=='visual_reward' and key.startswith('topple_')),
+              'planned reward revision changed a measurement safeguard: '+group+'.'+key)
+     differences.append(group+'.'+key)
+  _require(bool(differences) and sorted(request.get('changed_parameters',[]))==sorted(differences),
+           'planned reward parameter diff is missing or differs from request')
  for key,name in (('status_sha256','status.json'),('events_sha256','events.jsonl')):
   _require(request.get(key)==_sha256(previous/name),'planned reward predecessor evidence changed: '+key)
  raw=(previous/'events.jsonl').read_bytes()
@@ -897,7 +938,11 @@ def _validate_planned_reward_revision(manifest, previous, state, resume, config_
           and sum(e.get('rollout_steps',0) for e in updates)==state['transitions_collected'],
           'planned reward final update differs from durable checkpoint')
  final=events[-1] if events else {}
- _require(final.get('event')=='run_finished' and final.get('status')=='stopped'
+ if reporting_failure:
+  _require(len(events)>=2 and events[-2].get('event')=='update_completed'
+           and not any(e.get('event')=='reward_boundary_consumed' for e in events),
+           'reporting failure has intervening collection or unexpected boundary publication')
+ _require(final.get('event')=='run_finished' and final.get('status')==expected_status
           and final.get('environment_closed') is True and final.get('durable_checkpoint')==durable
           and final.get('updates_completed')==count and final.get('transitions_collected')==state['transitions_collected']
           and all(final.get(k)==0 for k in ('discarded_rollouts','collection_retries','failed_collection_attempts','discarded_completed_steps')),
@@ -914,11 +959,40 @@ def _validate_planned_reward_revision(manifest, previous, state, resume, config_
  evidence=request.get('evidence')
  _require(isinstance(evidence,dict),'planned reward evidence references are missing')
  loaded={}
- for key in ('review','cleanup','native'):
+ for key in (('review','cleanup','native','vehicle') if operating else ('review','cleanup','native')):
   ref=evidence.get(key,{})
   path=Path(ref.get('path','missing'))
   _require(path.is_file() and ref.get('sha256')==_sha256(path),'planned reward evidence missing/changed: '+key)
   loaded[key]=json.loads(path.read_text())
+ if operating:
+  # The older live trainer uses a reward-named stop protocol. Its immutable
+  # request reason is bound to the actual vehicle operation, never relabelled.
+  boundary_path=previous/'request-reward-boundary.json'
+  boundary=json.loads(boundary_path.read_text())
+  _require(receipt.get('request_sha256')==_sha256(boundary_path)
+           and boundary.get('id')==request.get('boundary_request_id')
+           and boundary.get('reason_evidence')==evidence['review'],
+           'vehicle change differs from the requested clean checkpoint boundary')
+  vehicle=loaded['vehicle']
+  _require(vehicle.get('kind')=='vehicle_upgrade' and vehicle.get('from_run_dir')==str(previous)
+           and vehicle.get('vehicle_before')==vehicle.get('vehicle_after')=='Hill Climber'
+           and vehicle.get('purchases_currency')=='earned_coins' and vehicle.get('real_money_spent') is False,
+           'vehicle change lacks same-car earned-coin evidence')
+  _require(_timestamp(request['requested_at_utc'])<=_timestamp(vehicle.get('completed_at_utc'))
+           <=_timestamp(loaded['native'].get('started_at_utc'))<=now,
+           'vehicle/native evidence ordering differs')
+  for key in ('before','after'):
+   reference=vehicle.get(key,{})
+   path=Path(reference.get('path','missing'))
+   _require(path.is_file() and reference.get('sha256')==_sha256(path),
+            'vehicle screenshot missing or changed: '+key)
+  before,after=vehicle.get('upgrades_before'),vehicle.get('upgrades_after')
+  _require(isinstance(before,dict) and isinstance(after,dict) and bool(before)
+           and before.keys()==after.keys()
+           and all(type(before[k]) is int and type(after[k]) is int and 0<=before[k]<=after[k] for k in before)
+           and any(before[k]<after[k] for k in before), 'vehicle upgrade levels did not advance')
+  _require(type(vehicle.get('coins_before')) is int and type(vehicle.get('coins_after')) is int
+           and 0<=vehicle['coins_after']<vehicle['coins_before'], 'vehicle earned coin evidence differs')
  cleanup=loaded['cleanup'];transport=cleanup.get('cleanup_transport_diagnostics')
  inventory=cleanup.get('worker_exit_inventory')
  retained_transport=(isinstance(transport,dict) and transport.get('failure_code') is None
@@ -952,6 +1026,15 @@ def _validate_planned_reward_revision(manifest, previous, state, resume, config_
           'planned reward native validation cleanup is incomplete')
 
 
+def _validate_planned_reward_revision(manifest, previous, state, resume, config_hash, *, new_window):
+ return _validate_planned_checkpoint_transition(manifest,previous,state,resume,config_hash,new_window=new_window)
+
+
+def _validate_planned_operating_condition_change(manifest, previous, state, resume, config_hash, *, new_window):
+ return _validate_planned_checkpoint_transition(manifest,previous,state,resume,config_hash,
+                                              new_window=new_window,operating=True)
+
+
 def _preflight(manifest, run, resume, *, new_window):
  old_command=subprocess.run(['ps','-p',str(manifest['pid']),'-o','command='],capture_output=True,text=True).stdout
  if manifest['process_command_marker'] in old_command:raise RuntimeError('Existing trainer still active')
@@ -963,10 +1046,11 @@ def _preflight(manifest, run, resume, *, new_window):
  else:
   previous_state=_startup_failure_predecessor(manifest,previous,resume,old_command,new_window=new_window)
  approval=manifest.get('recovery_validation',{})
- planned=approval.get('kind')=='user_authorized_reward_revision'
+ planned=approval.get('kind') in {'user_authorized_reward_revision','user_authorized_operating_condition_change'}
  if planned:
   _require(not new_window,'planned reward revision cannot open a new window')
-  _require(previous_state.get('status')=='stopped','planned reward revision predecessor must be cleanly stopped')
+  allowed_statuses=({'stopped','failed'} if approval.get('kind')=='user_authorized_operating_condition_change' else {'stopped'})
+  _require(previous_state.get('status') in allowed_statuses,'planned transition predecessor status is unsupported')
  elif previous_state.get('status')=='completed':
   _require(not new_window,'completed canary continuation must retain its original window')
   _require(previous_state.get('environment_closed') is True,'completed canary cleanup was not confirmed')
@@ -994,7 +1078,9 @@ def _preflight(manifest, run, resume, *, new_window):
  if approval.get('from_run_dir')!=str(previous):raise RuntimeError('Recovery evidence is not for the current failed run')
  config_hash=hashlib.sha256(config_bytes).hexdigest()
  if planned:
-  _validate_planned_reward_revision(manifest,previous,previous_state,resume,config_hash,new_window=new_window)
+  validator=(_validate_planned_operating_condition_change if approval.get('kind')=='user_authorized_operating_condition_change'
+             else _validate_planned_reward_revision)
+  validator(manifest,previous,previous_state,resume,config_hash,new_window=new_window)
  _validate_recovery_evidence(approval,previous,config_hash)
  _runtime_settings(manifest)
  if not new_window:_training_budget(manifest,datetime.datetime.now(datetime.timezone.utc))
@@ -1054,6 +1140,10 @@ def main():
    revision=manifest['planned_reward_revision_request']
    revision.update(consumed=True,consumed_at_utc=now.isoformat(),to_run_dir=str(run))
    manifest.setdefault('consumed_reward_revision_request_ids',[]).append(revision['id'])
+  elif manifest['recovery_validation'].get('kind')=='user_authorized_operating_condition_change':
+   revision=manifest['planned_operating_condition_request']
+   revision.update(consumed=True,consumed_at_utc=now.isoformat(),to_run_dir=str(run))
+   manifest.setdefault('consumed_operating_condition_request_ids',[]).append(revision['id'])
   manifest['launch_configuration_identity']={'path':manifest['config'],'sha256':config_hash,'validated_at_utc':now.isoformat()}
   _atomic_write_manifest(manifest_path,manifest)
  os.environ['HCR_TRAINING_WINDOW_ID']=manifest['window_id']

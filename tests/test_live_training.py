@@ -34,9 +34,19 @@ def test_history_audit_records_real_sources_and_clears_history_for_terminal():
 
 
 def test_planned_reward_stop_consumes_only_after_complete_update_checkpoint(trainer, tmp_path, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    import hashlib
     from dawn_rl import live_training
+    from dawn_rl.training_boundary import consume_reward_boundary
     env = FakeRace(trainer, length=4)
     observed = []
+    config = b'{}\n'
+    (tmp_path / "configuration.json").write_bytes(config)
+    cutoff = (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat()
+    monkeypatch.setenv("HCR_TRAINING_WINDOW_ID", "test-window")
+    monkeypatch.setenv("HCR_TRAINING_CUTOFF_UTC", cutoff)
+    identity = {"pid": 42, "started_at": "fixture-start", "command": "fixture-trainer",
+                "argv": ["fixture-trainer"]}
 
     def consume(directory, state):
         events = [json.loads(line) for line in (directory / "events.jsonl").read_text().splitlines()]
@@ -45,7 +55,19 @@ def test_planned_reward_stop_consumes_only_after_complete_update_checkpoint(trai
         assert (directory / "checkpoint-latest.pt").is_file()
         assert state["durable_checkpoint"]["learner_counters"] == state["learner_counters"]
         observed.append(state["updates_completed"])
-        return {"accepted": True, "request_id": "revision-fixture"}
+        # Use the real consumer receipt, including its own `kind` field. A
+        # reduced mocked receipt hid the event-discriminator collision.
+        request = {"schema_version": 1, "kind": "user_authorized_reward_revision",
+                   "id": "revision-fixture", "consumed": False,
+                   "from_run_dir": str(directory.resolve()), "started_at_utc": state["started_at_utc"],
+                   "process_identity": identity, "window_id": "test-window",
+                   "monitor_stop_after_utc": cutoff,
+                   "requested_at_utc": datetime.now(timezone.utc).isoformat(),
+                   "minimum_completed_policy_version": state["learner_counters"]["policy_version"],
+                   "configuration_sha256": hashlib.sha256(config).hexdigest(),
+                   "reason_evidence": {"path": "fixture-request.json", "sha256": "a" * 64}}
+        (directory / "request-reward-boundary.json").write_text(json.dumps(request))
+        return consume_reward_boundary(directory, state, identity=identity)
 
     monkeypatch.setattr(live_training, "consume_reward_boundary", consume)
     result = run_training(trainer, env, tmp_path, limits=TrainingLimits(max_updates=3))
@@ -55,6 +77,11 @@ def test_planned_reward_stop_consumes_only_after_complete_update_checkpoint(trai
     assert result["updates_completed"] == 1 and result["failed_collection_attempts"] == result["discarded_rollouts"] == 0
     events = [json.loads(line) for line in (tmp_path / "events.jsonl").read_text().splitlines()]
     assert events[-2]["event"] == "reward_boundary_consumed"
+    assert events[-2]["kind"] == "user_authorized_reward_revision"
+    receipt = json.loads((tmp_path / "reward-boundary-consumed.json").read_text())
+    assert all(events[-2][key] == value for key, value in receipt.items())
+    assert receipt["durable_checkpoint"] == result["durable_checkpoint"]
+    assert consume_reward_boundary(tmp_path, result, identity=identity) is None
     assert events[-1]["event"] == "run_finished" and events[-1]["reward_boundary_request_id"] == "revision-fixture"
 
 

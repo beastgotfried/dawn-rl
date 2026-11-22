@@ -1087,8 +1087,8 @@ def run_training(
         state["learner_counters"] = {name: getattr(trainer, name) for name in initial_counters}
         _atomic_json(directory / "status.json", state)
 
-    def event(kind: str, **values):
-        payload = {"event": kind, "elapsed_seconds": max(0.0, clock() - started), **values}
+    def event(event_name: str, /, **values):
+        payload = {"event": event_name, "elapsed_seconds": max(0.0, clock() - started), **values}
         with (directory / "events.jsonl").open("a") as stream:
             stream.write(json.dumps(payload, allow_nan=False) + "\n")
             stream.flush()

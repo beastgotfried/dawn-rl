@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-11-22T16:34:59.383309+00:00",
+  "installed_protocol": {
+    "path": "/opt/homebrew/share/android-commandlinetools/emulator/lib/emulator_controller.proto",
+    "sha256": "564e00a929e7e4a7af78269a738ea715f32d88c0fc9f92659bb8a1251c9d558f",
+    "excerpts": {
+      "stream_contract": {
+        "start_line": 302,
+        "end_line": 325,
+        "text": "    // Streams a series of screenshots in the desired format. This is a server-side streaming RPC.\n    //\n    // A new frame is delivered whenever the device produces a new frame or when sensor changes occur.\n    // Initial state: The first frame delivered might be an empty image (width 0, height 0) if the display is inactive.\n    // Subsequent frames are delivered when new content is available or a sensor event triggers an update.\n    // If the display becomes inactive, an empty image will be delivered again. Images resume when the display becomes active.\n    //\n    // `ImageFormat` parameters (format, width, height, display) behave as described in `getScreenshot`.\n    // The `transport` field in `ImageFormat` can specify `MMAP` for shared memory delivery. If `MMAP` is used and the\n    // provided shared memory handle is valid and mapped, pixel data will be written directly to it.\n    // The `image` field in the `Image` reply will be empty if `MMAP` transport is used.\n    //\n    // Performance considerations:\n    // - Streaming can produce a significant amount of data.\n    // - `PNG` format is CPU-intensive due to encoding overhead.\n    // - Using `MMAP` transport can significantly reduce gRPC overhead for pixel data.\n    //\n    // This method returns:\n    // - A server-side streaming reactor.\n    // - `INVALID_ARGUMENT` (code 3) if the specified `display` ID is invalid or disabled.\n    // - `CANCELLED` (code 1) if the gRPC context is cancelled during the operation.\n    rpc streamScreenshot(ImageFormat) returns (stream Image) {}\n\n    // Streams a series of audio packets in the desired format. This is a server-side streaming RPC."
+      },
+      "format_fields": {
+        "start_line": 1377,
+        "end_line": 1440,
+        "text": "    uint32 width = 1;\n    uint32 height = 2;\n    // It is possible for the screen to be folded in different ways depending\n    // on which surface is shown to the user. So xOffset and yOffset indicate\n    // the top left corner of the folded screen within the original unfolded\n    // screen.\n    uint32 xOffset = 3;\n    uint32 yOffset = 4;\n}\n\nmessage ImageFormat {\n    enum ImgFormat {\n        // Portable Network Graphics format\n        // (https://en.wikipedia.org/wiki/Portable_Network_Graphics)\n        PNG = 0;\n\n        // Three-channel RGB color model supplemented with a fourth alpha\n        // channel. https://en.wikipedia.org/wiki/RGBA_color_model\n        // Each pixel consists of 4 bytes.\n        RGBA8888 = 1;\n\n        // Three-channel RGB color model, each pixel consists of 3 bytes\n        RGB888 = 2;\n    }\n\n    // The (desired) format of the resulting bytes.\n    ImgFormat format = 1;\n\n    // [Output Only] The rotation of the image. The image will be rotated\n    // based upon the coarse grained orientation of the device.\n    Rotation rotation = 2;\n\n    // The (desired) width of the image. When passed as input\n    // the image will be scaled to match the given\n    // width, while maintaining the aspect ratio of the device.\n    // The returned image will never exceed the given width, but can be less.\n    // Omitting this value (or passing in 0) will result in no scaling,\n    // and the width of the actual device will be used.\n    uint32 width = 3;\n\n    // The (desired) height of the image.  When passed as input\n    // the image will be scaled to match the given\n    // height, while maintaining the aspect ratio of the device.\n    // The returned image will never exceed the given height, but can be less.\n    // Omitting this value (or passing in 0) will result in no scaling,\n    // and the height of the actual device will be used.\n    uint32 height = 4;\n\n    // The (desired) display id of the device. Setting this to 0 (or omitting)\n    // indicates the main display.\n    uint32 display = 5;\n\n    // Set this if you wish to use a different transport channel to deliver\n    // image frames.\n    ImageTransport transport = 6;\n\n    // [Output Only] Display configuration when screen is folded. The value is\n    // the original configuration before scaling.\n    FoldedDisplay foldedDisplay = 7;\n\n    // [Output Only] Display mode when AVD is resizable.\n    DisplayModeValue displayMode = 8;\n}\n"
+      },
+      "timestamp_and_sequence": {
+        "start_line": 1452,
+        "end_line": 1465,
+        "text": "\n    // [Output Only] Monotonically increasing sequence number in a stream of\n    // screenshots. The first screenshot will have a sequence of 0. A single\n    // screenshot will always have a sequence number of 0. The sequence is not\n    // necessarily contiguous, and can be used to detect how many frames were\n    // dropped. An example sequence could be: [0, 3, 5, 7, 9, 11].\n    uint32 seq = 5;\n\n    // [Output Only] Unix timestamp in microseconds when the emulator estimates\n    // the frame was generated. The timestamp is before the actual frame is\n    // copied and transformed. This can be used to calculate variance between\n    // frame production time, and frame depiction time.\n    uint64 timestampUs = 6;\n}"
+      }
+    }
+  },
+  "runtime_version_from_retained_boot_log": "37.2.13.0 (build_id16740729)",
+  "runtime_boot_record": "artifacts/pipeline-repair-20261122/run022-latency/owned-stability-boot.json",
+  "interpretation": {
+    "source_cadence": "event-driven; no fixed60Hz or minimum cadence in streamScreenshot contract",
+    "timestamp": "estimated frame-generation Unix time before actual copy/transform, not independently observed GPU present time",
+    "sequence": "stream screenshot sequence; contiguous values alone do not prove uninterrupted underlying game rendering"
+  },
+  "limitations": [
+    "The installed protocol describes the interface, not the cause of run029 gap.",
+    "The current installed protocol was checked after the run; no launch-time protocol hash was captured.",
+    "Any newer upstream implementation is illustrative only, not proof of exact runtime behavior.",
+    "No controller, guard, config, model, reward, native process or preview change is made."
+  ],
+  "installed_package": {
+    "path": "/opt/homebrew/share/android-commandlinetools/emulator/source.properties",
+    "sha256": "f7562ee75ef359fc20b64727a0977c6306c6bac2dab60c8d7ced7c9e372a7cc7",
+    "version": "37.2.13",
+    "build_id": "16740729"
+  }
+}

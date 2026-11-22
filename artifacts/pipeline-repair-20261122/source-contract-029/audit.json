@@ -1,0 +1,76 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-11-22T16:38:31.565146+00:00",
+  "kind": "post_window_screenshot_source_contract_audit",
+  "installed_protocol_evidence": "installed-protocol.json",
+  "retained_boot_log": {
+    "path": "artifacts/pipeline-repair-20261122/run022-latency/owned-stability-boot.log",
+    "snapshot_bytes": 4225427,
+    "snapshot_sha256": "ba6e8b4ee6b11a907ab1ae6eb4afc7b1c5aa90f35c99b8403feeaa42cfccbb8e",
+    "version_line": "INFO         | Android emulator version 37.2.13.0 (build_id 16740729) (CL:N/A)",
+    "screenshot_copy_timing_lines": 0,
+    "iso_timestamp_occurrences": 0,
+    "exact_failure_alignment_available": false,
+    "raw_log_exported": false
+  },
+  "upstream_reference": {
+    "revision": "5e51202879523d4df1bca8ca6944129ff05df02b",
+    "build_id": "16946499",
+    "matches_installed_build": false,
+    "url": "https://android.googlesource.com/platform/external/qemu/+/5e51202879523d4df1bca8ca6944129ff05df02b/android/android-grpc/services/emulator-controller/server/src/android/emulation/control/EmulatorService.cpp",
+    "downloaded_source_sha256": "d1dc0e0651bef2888dd14fb9bac68fc1aef8c45809587af1762f7bf12af899a6",
+    "scope": "Newer official source corroborates event-driven architecture; not exact-runtime proof.",
+    "observations": [
+      "Frame/sensor events gate screenshot service work.",
+      "Frame-event count contributes to sequence ID.",
+      "Screenshot timestamp is assigned from Unix time before copying/transformation.",
+      "The illustrated service writes each response; a client next wait alone cannot identify server write backpressure.",
+      "125ms event wait is a cancellation-check bound, not a frame schedule."
+    ]
+  },
+  "new_finding": "A capture_hz60 setting and near60Hz observed mean do not establish a protocol-guaranteed minimum screenshot cadence.",
+  "immediate_fault_unchanged": {
+    "source_gap_ms": 76.952,
+    "guard_ms": 75.0,
+    "source_sequence_ids": [
+      3264,
+      3265
+    ],
+    "cause_resolved": false,
+    "application_repair_justified": false,
+    "automatic_retry_justified": false
+  },
+  "next_measurements_required": [
+    "Exact-build framebuffer notifications plus event-wait entry/return.",
+    "Screenshot service entry, timestamp assignment and copy/readback start/end.",
+    "Previous/current response write start/end or equivalent asynchronous completion.",
+    "Same-thread scheduler trace correlated to monotonic time and frame identity."
+  ],
+  "constraints": [
+    "Keep current history/freshness/clock/lease guards.",
+    "Keep preview open.",
+    "Retain bounded scalar traces; export only after halt.",
+    "Any further native work requires new authorization because the fixed window has expired."
+  ],
+  "exact_build_source_search": {
+    "build_id": "16740729",
+    "located": false,
+    "queries": 3,
+    "scope": "Bounded official history lookup by independent read-only agent; absence in these pages is not proof that no matching public source exists.",
+    "checked": [
+      {
+        "url": "https://android.googlesource.com/platform/external/qemu/+log/5e51202879523d4df1bca8ca6944129ff05df02b?n=100",
+        "result": "No matching build in100entries; nearby snapshots target37-3release."
+      },
+      {
+        "url": "https://android.googlesource.com/platform/external/qemu/+log/refs/heads/emu-37-2-release?n=100",
+        "result": "HTTP404"
+      },
+      {
+        "url": "https://android.googlesource.com/platform/external/qemu/+log/f8106989754c7c88558905f4bb6b17b57a90c85c?n=100",
+        "result": "No matching build in100entries; latest snapshot build16268066."
+      }
+    ],
+    "nearest_snapshot_substituted": false
+  }
+}

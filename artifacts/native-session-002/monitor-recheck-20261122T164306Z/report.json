@@ -1,0 +1,142 @@
+{
+  "schema_version": 1,
+  "verified_at_utc": "2026-11-22T16:45:45.812457+00:00",
+  "request_window_id": "20261122T105805447206Z",
+  "request_window_is_historical": true,
+  "authoritative_window_id": "20261122T141249783082Z",
+  "authoritative_run": "artifacts/hcr-10hz-029",
+  "cutoff_utc": "2026-11-22T16:12:49.783082+00:00",
+  "window_expired": true,
+  "manifest_updated_by_requested_verifier": true,
+  "manifest_changed_fields": [
+    "last_verified_at_utc",
+    "last_reward_delta_audit"
+  ],
+  "mutable_verification_files_updated": [
+    "artifacts/native-session-002/active-monitor.json",
+    "artifacts/hcr-10hz-029/monitor-verification.json"
+  ],
+  "other_original_hashes_unchanged": true,
+  "immutable_references": [
+    {
+      "path": "artifacts/hcr-10hz-029/status.json",
+      "sha256": "bec255cf99c52cfacb8c37d080472b27f65d5269e9f34a428005678f75a3fcb1"
+    },
+    {
+      "path": "artifacts/hcr-10hz-029/events.jsonl",
+      "sha256": "1560e60747ea7fbcb331537edc55779a963e01f195c857dc913f70d3d692c704"
+    },
+    {
+      "path": "artifacts/hcr-10hz-029/checkpoint-preserved-policy-307.pt",
+      "sha256": "333fd2aa6e8b1e25c36c3605f195edc35263d329a6568087f229008904b110d8"
+    },
+    {
+      "path": "configs/hcr-live-10hz-visual-v5-evidence.json",
+      "sha256": "be7a6b720984450235cc9ec48bc9ae83f53e34f23d89bea4982371b859fe532f"
+    },
+    {
+      "path": "artifacts/native-session-002/deadline-20261122T141249783082Z.json",
+      "sha256": "04f9ca6718ca495a0ae4f87bbe9535e320e48e6f5785aa42a39723957f283ef2"
+    },
+    {
+      "path": "artifacts/hcr-10hz-029/cutoff-monitor-report.json",
+      "sha256": "fe7927dd59fb22482c3752002b85baa79ff275c8046a7a0eb5b8e48a727b5287"
+    },
+    {
+      "path": "artifacts/hcr-10hz-window-20261122T141249-final/compact-evidence-index.json",
+      "sha256": "4fbb38f7ad383eeae37c1059fee471783442d7a9649ba47a1aa124c8b50a2e70"
+    },
+    {
+      "path": "docs/self-improvement-window-20261122T141249.md",
+      "sha256": "753ea69e0e39a7a0796d10447a3f77f888604b496ad08b425a3a14f3dcb75b36"
+    }
+  ],
+  "completed_checkpoint_references": [
+    {
+      "path": "artifacts/hcr-10hz-029/checkpoint-preserved-policy-307.pt",
+      "sha256": "333fd2aa6e8b1e25c36c3605f195edc35263d329a6568087f229008904b110d8"
+    },
+    {
+      "path": "artifacts/hcr-10hz-029/checkpoint-latest.pt",
+      "sha256": "333fd2aa6e8b1e25c36c3605f195edc35263d329a6568087f229008904b110d8"
+    }
+  ],
+  "guardian": {
+    "reference": {
+      "path": "artifacts/native-session-002/deadline-20261122T141249783082Z.json",
+      "sha256": "04f9ca6718ca495a0ae4f87bbe9535e320e48e6f5785aa42a39723957f283ef2"
+    },
+    "report": {
+      "window_id": "20261122T141249783082Z",
+      "guardian_pid": 33584,
+      "signal_sent": false,
+      "started_at_utc": "2026-11-22T14:13:57.009284+00:00",
+      "bound_monitor_stop_after_utc": "2026-11-22T16:12:49.783082+00:00",
+      "checked_pid": 40086,
+      "command_matches": false,
+      "checked_at_utc": "2026-11-22T16:12:49.788191+00:00",
+      "process_still_matches": false,
+      "outcome": "deadline_checked",
+      "finished_at_utc": "2026-11-22T16:12:49.788251+00:00"
+    }
+  },
+  "cleanup": {
+    "reference": {
+      "path": "artifacts/hcr-10hz-029/post-failure-cleanup-20261122T155415Z/evidence.json",
+      "sha256": "88569f8ebe21de3a9955c5b0e3a53855597a0ac51d81725dd6feddcf6d27e4c2"
+    },
+    "original_status_and_error_match": true,
+    "stopped_state_reference_matches": true,
+    "release_acknowledgements": 3,
+    "retained_transport_closed": true,
+    "retained_transport_workers_absent": true,
+    "scope": "Fresh verification of retained15:54UTC cleanup, not a new device observation."
+  },
+  "schedule": {
+    "scheduled_task_id": "scheduled-task:38161eff-9002-4423-b7ea-567800ad4b83",
+    "enabled": false,
+    "nextRunAt": null,
+    "lastRunStatus": "succeeded"
+  },
+  "chronological_analysis": {
+    "command": "python3 scripts/analyze_training_window.py --runs artifacts/hcr-10hz-028 artifacts/hcr-10hz-029 --output artifacts/native-session-002/monitor-recheck-20261122T164306Z/final-analysis --final",
+    "runs": [
+      "artifacts/hcr-10hz-028",
+      "artifacts/hcr-10hz-029"
+    ],
+    "comparison_reference": {
+      "path": "artifacts/native-session-002/monitor-recheck-20261122T164306Z/final-analysis/comparison.json",
+      "sha256": "2d1107ee4e14126563237a78648155135912ff9133d61eb9c6bbe6e19ed279b5"
+    },
+    "prior_comparison_reference": {
+      "path": "artifacts/hcr-10hz-window-20261122T141249-final/comparison.json",
+      "sha256": "b3357fabb252a125dfef58fa69b29f54ee4ea3f4d47f6201a3337e836884d73d"
+    },
+    "only_difference": "generated_at_utc",
+    "warnings": [],
+    "measurements_unchanged": true
+  },
+  "current_blocker": {
+    "kind": "unresolved_native_source_history_gap",
+    "from_run_dir": "artifacts/hcr-10hz-029",
+    "diagnosis_file": "artifacts/hcr-10hz-029/independent-screen-history-audit.json",
+    "cleanup_evidence_file": "artifacts/hcr-10hz-029/post-failure-cleanup-20261122T155415Z/evidence.json",
+    "repair_report": null,
+    "test_report": null,
+    "automatic_retry_allowed": false
+  },
+  "independent_read_only_audit": "cutoff_recheck independently verified both archived/current guardian reports, checkpoint bytes, original failure/cleanup hashes, retained30paused samples and absent trainer/guardian/caffeinate. No mismatch.",
+  "actions_not_performed": [
+    "No SIGTERM needed: expected processes absent.",
+    "No tests, native canaries, launch, configuration change or new window.",
+    "No device or preview operation.",
+    "No schedule listing."
+  ],
+  "manifest_disposition": {
+    "observed_run_status": "failed",
+    "supervisory_state": "failed_recovery_blocked",
+    "restored_after_verifier": true,
+    "reason": "The verifier refreshed observed failed status; this completed monitoring audit retains the separately established unresolved recovery disposition. Cutoff and retry prohibition remain unchanged.",
+    "recorded_at_utc": "2026-11-22T16:47:07.076425+00:00"
+  }
+}

@@ -1,0 +1,52 @@
+{
+  "trainer": {
+    "expected": {
+      "pid": 40086,
+      "started_at": "Sun Nov 22 20:37:27 2026",
+      "command": ".venv/bin/python artifacts/native-session-002/launch_recovered_training.py --run-dir artifacts/hcr-10hz-029 --resume artifacts/hcr-10hz-028/checkpoint-preserved-policy-264.pt",
+      "argv": [
+        ".venv/bin/python",
+        "artifacts/native-session-002/launch_recovered_training.py",
+        "--run-dir",
+        "artifacts/hcr-10hz-029",
+        "--resume",
+        "artifacts/hcr-10hz-028/checkpoint-preserved-policy-264.pt"
+      ]
+    },
+    "actual": "",
+    "returncode": 1,
+    "absent": true
+  },
+  "guardian": {
+    "expected": {
+      "pid": 33584,
+      "started_at": "Sun Nov 22 19:43:56 2026",
+      "command": ".venv/bin/python artifacts/native-session-002/watch_training_deadline.py --window-id 20261122T141249783082Z",
+      "argv": [
+        ".venv/bin/python",
+        "artifacts/native-session-002/watch_training_deadline.py",
+        "--window-id",
+        "20261122T141249783082Z"
+      ]
+    },
+    "actual": "",
+    "returncode": 1,
+    "absent": true
+  },
+  "caffeinate": {
+    "expected": {
+      "pid": 33586,
+      "started_at": "Sun Nov 22 19:43:56 2026",
+      "command": "caffeinate -is -w 33584",
+      "argv": [
+        "caffeinate",
+        "-is",
+        "-w",
+        "33584"
+      ]
+    },
+    "actual": "",
+    "returncode": 1,
+    "absent": true
+  }
+}

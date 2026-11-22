@@ -1,0 +1,76 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-11-22T14:19:52.171257+00:00",
+  "window_id": "20261122T141249783082Z",
+  "fixed_cutoff_utc": "2026-11-22T16:12:49.783082+00:00",
+  "run_dir": "artifacts/hcr-10hz-028",
+  "initial_resume_checkpoint": {
+    "path": "artifacts/hcr-10hz-027/checkpoint-preserved-policy-244.pt",
+    "sha256": "453347253bfeb4e55af1238091afa77f43e2feb5b1149bfc47421d4cd1a7c018"
+  },
+  "initial_policy_version": 244,
+  "configuration": {
+    "path": "configs/hcr-live-10hz-visual-v5-evidence.json",
+    "sha256": "be7a6b720984450235cc9ec48bc9ae83f53e34f23d89bea4982371b859fe532f"
+  },
+  "source_commit_at_launch": "b4dca1e8eb205bcd1d11faae1780dfe2369064a2",
+  "restart_request_id": "explicit-user-autopilot-evidence-fbb2e2a472f945a3a62cd70cdcc9264b",
+  "restart_request_consumed": true,
+  "trainer_process_identity": {
+    "pid": 33426,
+    "started_at": "Sun Nov 22 19:42:48 2026",
+    "command": ".venv/bin/python artifacts/native-session-002/launch_recovered_training.py --run-dir artifacts/hcr-10hz-028 --resume artifacts/hcr-10hz-027/checkpoint-preserved-policy-244.pt --new-window",
+    "argv": [
+      ".venv/bin/python",
+      "artifacts/native-session-002/launch_recovered_training.py",
+      "--run-dir",
+      "artifacts/hcr-10hz-028",
+      "--resume",
+      "artifacts/hcr-10hz-027/checkpoint-preserved-policy-244.pt",
+      "--new-window"
+    ]
+  },
+  "deadline_guardian": {
+    "pid": 33584,
+    "started_at": "Sun Nov 22 19:43:56 2026",
+    "command": ".venv/bin/python artifacts/native-session-002/watch_training_deadline.py --window-id 20261122T141249783082Z",
+    "argv": [
+      ".venv/bin/python",
+      "artifacts/native-session-002/watch_training_deadline.py",
+      "--window-id",
+      "20261122T141249783082Z"
+    ],
+    "process_identity": {
+      "pid": 33584,
+      "started_at": "Sun Nov 22 19:43:56 2026",
+      "command": ".venv/bin/python artifacts/native-session-002/watch_training_deadline.py --window-id 20261122T141249783082Z",
+      "argv": [
+        ".venv/bin/python",
+        "artifacts/native-session-002/watch_training_deadline.py",
+        "--window-id",
+        "20261122T141249783082Z"
+      ]
+    },
+    "window_id": "20261122T141249783082Z",
+    "cutoff_utc": "2026-11-22T16:12:49.783082+00:00",
+    "log": "artifacts/native-session-002/deadline-20261122T141249783082Z.log",
+    "verified_at_utc": "2026-11-22T14:18:47.760314+00:00"
+  },
+  "scheduled_monitor_enabled": true,
+  "monitor_interval_seconds": 60,
+  "first_scheduled_check_at_utc": "2026-11-22T14:15:18.803Z",
+  "preview_required_open": true,
+  "native_canary": {
+    "path": "artifacts/pipeline-repair-20261122/native-10hz-evidence-001/report.json",
+    "sha256": "bcc4b4be516aa0d25db44df8754ec110a31f1a02d86d7ac8d0afd7928edc6fb3"
+  },
+  "native_archive_audit": {
+    "path": "artifacts/pipeline-repair-20261122/trajectory-evidence-checks/native-canary-audit-001/report.json",
+    "sha256": "19a4a4ac1a617bfb64e7870df24572e0e8a4f2b226858bf7a1c11287d11de826"
+  },
+  "initial_training_validation": {
+    "path": "artifacts/hcr-10hz-028/validation.json",
+    "sha256": "d5a66133b490a06f58e19e0c0a918d7fffb0408071ccd353a7f66ebe0c316c08"
+  },
+  "scope": "Start receipt only, not a final stability or policy-improvement claim. Every recovery must retain this deadline and must not use --new-window."
+}

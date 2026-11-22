@@ -1,0 +1,124 @@
+{
+  "schema_version": 1,
+  "created_at_utc": "2026-11-22T14:12:23.723554+00:00",
+  "from_run_dir": "artifacts/hcr-10hz-027",
+  "intended_next_run_dir": "artifacts/hcr-10hz-028",
+  "restart_request_id": "explicit-user-autopilot-evidence-fbb2e2a472f945a3a62cd70cdcc9264b",
+  "evidence": {
+    "native": {
+      "path": "artifacts/pipeline-repair-20261122/native-10hz-evidence-001/report.json",
+      "sha256": "bcc4b4be516aa0d25db44df8754ec110a31f1a02d86d7ac8d0afd7928edc6fb3"
+    },
+    "native_audit": {
+      "path": "artifacts/pipeline-repair-20261122/native-10hz-evidence-001/independent-native-summary.json",
+      "sha256": "d1001e026c455dbc64af19497275bd347e6d7f2a45ddf7b55953106ee22cbf7c"
+    },
+    "reward_audit": {
+      "path": "artifacts/pipeline-repair-20261122/native-10hz-evidence-001/independent-reward-audit.json",
+      "sha256": "c82bbde7ece6081dc31f76292b7094fa8734c889169b0f9336439bfe140eb128"
+    },
+    "archive_audit": {
+      "path": "artifacts/pipeline-repair-20261122/trajectory-evidence-checks/native-canary-audit-001/report.json",
+      "sha256": "19a4a4ac1a617bfb64e7870df24572e0e8a4f2b226858bf7a1c11287d11de826"
+    },
+    "focused_checks": {
+      "path": "artifacts/pipeline-repair-20261122/completed-window-restart-checks.xml",
+      "sha256": "ea5ef2bea6fe90a74390c8f38ddfbf1678008cc331f603d45738af9036ef2721"
+    },
+    "cleanup": {
+      "path": "artifacts/hcr-10hz-027/normal-completion-cleanup-20261122T141207636342Z/evidence.json",
+      "sha256": "b2c64e6207fd5008305f2ef4201b6ce47ed83359acde5ad9322534b5342b88ff"
+    },
+    "checkpoint": {
+      "path": "artifacts/hcr-10hz-027/checkpoint-preserved-policy-244.pt",
+      "sha256": "453347253bfeb4e55af1238091afa77f43e2feb5b1149bfc47421d4cd1a7c018"
+    }
+  },
+  "native_transitions": 1723,
+  "scope": "Optional diagnostic recording only; same production rewards/model/PPO/timing and completed policy244.",
+  "native_canary_is_not_policy_improvement": true,
+  "failed_historical_reports_unchanged": true,
+  "kind": "hash_bound_evidence_recorder_native_admission",
+  "source_sha256": {
+    "artifacts/native-session-002/launch_recovered_training.py": "e1085a2d5de5800479bf19bd630d8454425976d3cce0bc4e55c24cc26880768e",
+    "artifacts/native-session-002/record_monitor_verification.py": "e93da30af2d9f207ecc2af43396b999cc43a2aa083a5a386a3767667621dbaba",
+    "artifacts/native-session-002/verify_current_run.py": "92171998b26b5519d76f6d39de8b4739ccf0f9c1bec2bd9d265afcf507048e95",
+    "artifacts/native-session-002/watch_training_deadline.py": "40065fb026cf90c32bb908a28bdc81ecff483c33f81e00444a9a632e547300b6",
+    "artifacts/pipeline-repair-20261122/prepare_10hz_admission.py": "079de8ad524e319f05633b270e654da71477721af30faed355d606f31bfc430f",
+    "configs/calibrations/hcr1-1200x540-v5.json": "0da771724b84ccb1c2b6bc9f845f196e56684bd8462c9d92fbdc32a21432a92e",
+    "scripts/hcr_host_activity.py": "24a8d37ac00a08920ddffff9724822d995c92480eb840611d6473eedf0736145",
+    "scripts/hcr_monitor/launch_recovered_training.py": "b9b3e80f2d31416e90ac1f711cd66c0a23a59d8774085b1db9809f6cffb86f39",
+    "scripts/hcr_monitor/record_monitor_verification.py": "219786b3931cfab707b799933f630b8ea6145ccbd6c1efd277855461b9ab6a8d",
+    "scripts/hcr_monitor/request_reward_boundary.py": "ee9859ef86b2e064551ad2b815282f2a2dcc32d0480706fee5e938cb0632f4d9",
+    "scripts/hcr_monitor/verify_current_run.py": "f506ff7a8378247cace144cf02213680b9e3770c94b51c2de6a678cef7f0d4b4",
+    "scripts/hcr_monitor/verify_post_failure_cleanup.py": "43525c93a10aa96f2e2b76dc5b9a3a82f9fd5456a7e1f9731c9725b6a648e67b",
+    "scripts/hcr_monitor/watch_training_deadline.py": "18043e6180a925493455700251ea071fc391274551c43903a58670d53df5d7a1",
+    "scripts/native_pipeline_probe.py": "20b9cde729f2659d6d989dcd2a30071972a6f7479e5541b5a081471de2d215bd",
+    "src/dawn_rl/__init__.py": "7e22751be982956509f0ee08900640ed8013483619b31ee88392d2759adb1ec7",
+    "src/dawn_rl/android.py": "a089b0093cc94df916242ee2fc60edd473bab7932d43f2834d8e78cc755229e2",
+    "src/dawn_rl/dashboard.py": "e47089ea5eca69cf697e45737c50ff6609259be4c129747b3a1ad9312e75e69a",
+    "src/dawn_rl/dashboard_sample.py": "924dbda759cd9a22e951b1df41005a510dcc4b7b78cbcb43ac1412b54711e4f9",
+    "src/dawn_rl/emulator_proto/__init__.py": "dfc53133ce608b130b97ddb8e9d2f9a5ff0a2a646b309a406e2a54b17fefb557",
+    "src/dawn_rl/emulator_stream.py": "27baaa9dbf3beb399eccc602434b64edb2163603779eb11381ced29fbb98b4e7",
+    "src/dawn_rl/env.py": "ad93af5e024300f9661540993a600879420d4dc3310e3baec69e785b308dd1a4",
+    "src/dawn_rl/episode_review.py": "5e16ccf9c9a30bbd41781b4339216baa7dd127fc7725f416440ba94c692eb9a3",
+    "src/dawn_rl/fuel_vision.py": "7383435b34179be3fd66c0a675f1f5b48afcdc396842ce363a022c31e7522cd6",
+    "src/dawn_rl/hcr.py": "c2bd00bab4fc6ee5051bbbdea5344a3fc7651246e69e4b80a2a928596ecd8b70",
+    "src/dawn_rl/hcr_device.py": "2fc73beaeb42048f8db30b855b6f356a2a67c0d33bd3ef3ee9804b119e85ec7c",
+    "src/dawn_rl/hcr_parsewave.py": "520478d6ca2c9a34f23d72af30bef61f4d052e1954f5645a64381ebdb6cdb1ab",
+    "src/dawn_rl/hud_observations.py": "b3056fa1d8590df5f264b031f7e6a4edf438917b4bb161aa93d369f936d0d26a",
+    "src/dawn_rl/hud_policy.py": "d61b0230bfe6d2af3f642a80863a4e61f0cf2429d13a21242a35a7a07ab3d3e1",
+    "src/dawn_rl/live_cli.py": "adb23f667c6082568e10ff760a6b1c02b3db455ca4900e12c9d3ce7a98a1b2ca",
+    "src/dawn_rl/live_env.py": "90b65a83b0ad327fd6b9130ce4f23cf0671e81c76840434680af141990441c66",
+    "src/dawn_rl/live_training.py": "da33fc41c2b771910c0314bc925508b50ea84db4bbcd1f831d3f2f8214d559b7",
+    "src/dawn_rl/menu_controls.py": "c9c5ea74e3a4fd1fd89fd133eaae8c763e70ba0c1bf49b846e676fd6f05df457",
+    "src/dawn_rl/network_telemetry.py": "cb5b3c42863a42cc4be4a49870634c160d6dcec337ab66a352f2841c5f54444a",
+    "src/dawn_rl/neuron_graph.py": "5e1965482f4a43b5fca57f7e9a0d3754e5fd60dcfe3e375513ff99a1f67f2063",
+    "src/dawn_rl/observations.py": "2c2328b276e5c23fdaee4bfe2c539751a06793fe497330bc1b457e5935af1868",
+    "src/dawn_rl/parsewave.py": "206acf39b40bef1b77adcbdbba0ae35857ea95dbf8ad3abce6a1e84f422f67ca",
+    "src/dawn_rl/policy.py": "4aab1efb72072b28164520a9fbb70dc0f0f572522386e186710a54d9f858127d",
+    "src/dawn_rl/policy_check.py": "560b14e447bb36fe05a1c796c14819632e0b5484de160c41cb7edee41eb3b57a",
+    "src/dawn_rl/pose_vision.py": "d5bcd8374e0a8e1208bf073d806a5a5e4858c0eefc65a0347e304c9d968487f2",
+    "src/dawn_rl/ppo.py": "2fbeee7c7282331eb37d1605e9fc3b3fdc0048a3ad0da101aebc3bc1615157c8",
+    "src/dawn_rl/preflight.py": "8242c9ec934ba09ad78f07ff8591359acf8370dcfbaf4fcc1bd70e584a75aeee",
+    "src/dawn_rl/race_vision.py": "1e875907544eba01fbd1a6ac3b1cdc1b890b192107809b8fa767e79d94b519c5",
+    "src/dawn_rl/realtime.py": "0794ba19a1e34d6aeefaefbc718b8b746e20b68cbe83fdfc9ebfddfaa18bbc30",
+    "src/dawn_rl/realtime_check.py": "6c753f9e392edf8c6da692ce769eef9e0dfa91b10dd91fb2d1a2e385b77e5ba5",
+    "src/dawn_rl/stream_frames.py": "33e8a298ceb8de71e096afc4db3e955971186ccc4642464d1b47cd278d9d1c08",
+    "src/dawn_rl/thread_runtime.py": "2df994041340ec9d3be7edc36f42ca7a48a6407d1ad68948426ad2caecc2ab39",
+    "src/dawn_rl/training.py": "bfef2c174b2550e8da123d02da47f922f506680acac1d4256bbf88b509ceba10",
+    "src/dawn_rl/training_boundary.py": "294be1c22c2e858e54d03ee79e5c3c3ebe10de1f419a354a793aa3c792d005ed",
+    "src/dawn_rl/trajectory.py": "86a37f506f124ad9fa9c5518c7a9bc633ffe0a2fbafebd568ab4e4c018894c73",
+    "src/dawn_rl/trajectory_evidence.py": "46aa2428f15a598b80c46b35f06244f514a79519de8815b4c577e67b7614e2ff",
+    "src/dawn_rl/visual_reward.py": "6f3410a342ef20588f65041280c5a537398049d60fd036ad5199eff582202657",
+    "artifacts/pipeline-repair-20261122/prepare_evidence_restart_admission.py": "e7fd1d85ffd123df93a932ec0e2fa751aa323165baf049127dd02325f35ce32b",
+    "artifacts/pipeline-repair-20261122/completed-window-restart-checks.xml": "ea5ef2bea6fe90a74390c8f38ddfbf1678008cc331f603d45738af9036ef2721",
+    "tests/test_completed_window_restart.py": "e58322308197ca73bb0a10f0c7e1dad94d07177b7944ca5e0c0f174a9728e4a8",
+    "artifacts/native-session-002/test_recovery_cleanup_evidence.py": "7382690106bf768ca1095f24f278a8a1d73b059962c5ff576206b874e4d913e1",
+    "artifacts/pipeline-repair-20261122/vehicle-upgrade/verify_normal_completion_cleanup.py": "a007891cc46c8781ad0a2f08169362d485ddde80a3b80d21ae2e5c1812b9e6a6",
+    "artifacts/pipeline-repair-20261122/trajectory-evidence-checks/audit_native_trajectory_archive.py": "8260344b54485dbdef96d2aaee9ab742e4fcc2856fef5cd5ba666e37a9a6f97c"
+  },
+  "config_sha256": "be7a6b720984450235cc9ec48bc9ae83f53e34f23d89bea4982371b859fe532f",
+  "checks": [
+    {
+      "name": "Only optional evidence configuration differs from completed027",
+      "status": "passed"
+    },
+    {
+      "name": "Three complete native no-learning collections preserve policy244 and single-thread runtime",
+      "status": "passed"
+    },
+    {
+      "name": "Independent histories clocks leases cadence and reward replay pass on exact native evidence",
+      "status": "passed"
+    },
+    {
+      "name": "Independent crop acquisition audit passes with target coverage limitations explicit",
+      "status": "passed"
+    },
+    {
+      "name": "187 focused launcher checks pass and sources are frozen",
+      "status": "passed"
+    }
+  ]
+}

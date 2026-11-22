@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "created_at_utc": "2026-11-22T14:12:23.723554+00:00",
+  "from_run_dir": "artifacts/hcr-10hz-027",
+  "intended_next_run_dir": "artifacts/hcr-10hz-028",
+  "restart_request_id": "explicit-user-autopilot-evidence-fbb2e2a472f945a3a62cd70cdcc9264b",
+  "evidence": {
+    "native": {
+      "path": "artifacts/pipeline-repair-20261122/native-10hz-evidence-001/report.json",
+      "sha256": "bcc4b4be516aa0d25db44df8754ec110a31f1a02d86d7ac8d0afd7928edc6fb3"
+    },
+    "native_audit": {
+      "path": "artifacts/pipeline-repair-20261122/native-10hz-evidence-001/independent-native-summary.json",
+      "sha256": "d1001e026c455dbc64af19497275bd347e6d7f2a45ddf7b55953106ee22cbf7c"
+    },
+    "reward_audit": {
+      "path": "artifacts/pipeline-repair-20261122/native-10hz-evidence-001/independent-reward-audit.json",
+      "sha256": "c82bbde7ece6081dc31f76292b7094fa8734c889169b0f9336439bfe140eb128"
+    },
+    "archive_audit": {
+      "path": "artifacts/pipeline-repair-20261122/trajectory-evidence-checks/native-canary-audit-001/report.json",
+      "sha256": "19a4a4ac1a617bfb64e7870df24572e0e8a4f2b226858bf7a1c11287d11de826"
+    },
+    "focused_checks": {
+      "path": "artifacts/pipeline-repair-20261122/completed-window-restart-checks.xml",
+      "sha256": "ea5ef2bea6fe90a74390c8f38ddfbf1678008cc331f603d45738af9036ef2721"
+    },
+    "cleanup": {
+      "path": "artifacts/hcr-10hz-027/normal-completion-cleanup-20261122T141207636342Z/evidence.json",
+      "sha256": "b2c64e6207fd5008305f2ef4201b6ce47ed83359acde5ad9322534b5342b88ff"
+    },
+    "checkpoint": {
+      "path": "artifacts/hcr-10hz-027/checkpoint-preserved-policy-244.pt",
+      "sha256": "453347253bfeb4e55af1238091afa77f43e2feb5b1149bfc47421d4cd1a7c018"
+    }
+  },
+  "native_transitions": 1723,
+  "scope": "Optional diagnostic recording only; same production rewards/model/PPO/timing and completed policy244.",
+  "native_canary_is_not_policy_improvement": true,
+  "failed_historical_reports_unchanged": true,
+  "kind": "missing_target_pixels_for_hill_reward_diagnosis"
+}

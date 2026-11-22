@@ -1,0 +1,356 @@
+{
+  "schema_version": 1,
+  "kind": "read_only_retained_hill_trajectory_review",
+  "created_at_utc": "2026-11-22T14:14:56.221932+00:00",
+  "collection": 1,
+  "behavior_policy_version": 244,
+  "optimizer_updates": 0,
+  "initial_counters": [
+    244,
+    7824,
+    93890
+  ],
+  "final_counters": [
+    244,
+    7824,
+    93890
+  ],
+  "scope": "Completed native no-learning canary collection; no changes to device, preview, training, rewards or model. Not a matched causal vehicle comparison.",
+  "sources": {
+    "artifacts/pipeline-repair-20261122/native-10hz-evidence-001/transitions-01.jsonl": {
+      "sha256": "845a835ca2b71f6bb0142f88bebfd120edbab1f387037ad4cddffd69a887a6c5"
+    },
+    "artifacts/pipeline-repair-20261122/native-10hz-evidence-001/report.json": {
+      "sha256": "bcc4b4be516aa0d25db44df8754ec110a31f1a02d86d7ac8d0afd7928edc6fb3"
+    },
+    "artifacts/pipeline-repair-20261122/native-10hz-evidence-001/configuration.json": {
+      "sha256": "be7a6b720984450235cc9ec48bc9ae83f53e34f23d89bea4982371b859fe532f"
+    },
+    "artifacts/pipeline-repair-20261122/native-10hz-evidence-001/trajectory-evidence/collection-0001/manifest.json": {
+      "sha256": "816a23dc5f69818a087be54b496a48c39b2ac0c7e6fc6c154ffbf0649c974de8"
+    }
+  },
+  "episode": {
+    "rows": 904,
+    "max_trusted_distance_m": 519.0,
+    "actions": {
+      "coast": 262,
+      "accelerate": 517,
+      "brake_reverse": 125
+    },
+    "reward_components": {
+      "reward_progress": 51.900000000000006,
+      "reward_terminal": -5.0,
+      "reward_refuel": 5.0,
+      "reward_stall": 0.0,
+      "reward_topple_risk": -0.049790799617767334
+    },
+    "passed": true,
+    "halt_confirmed": true,
+    "environment_closed": true
+  },
+  "plateau": {
+    "first_index": 559,
+    "last_index": 903,
+    "rows_including_terminal": 345,
+    "first_outcome_captured_at": 150683.5355066738,
+    "terminal_outcome_captured_at": 150717.9353646717,
+    "seconds_from_first_519_to_terminal": 34.39985799789429,
+    "all_available_distance_m": [
+      519.0
+    ],
+    "all_available_raw_distance_m": [
+      519.0
+    ],
+    "first_fuel_fraction": 0.7647058823529411,
+    "last_readable_fuel_fraction": 0.0,
+    "first_zero_fuel_index": 860,
+    "min_body_angle_deg": -42.22157254758088,
+    "max_body_angle_deg": 65.35747952987948,
+    "max_near_vertical_stall_seconds": 0,
+    "actions": {
+      "coast": 166,
+      "accelerate": 93,
+      "brake_reverse": 86
+    },
+    "reward_components": {
+      "reward_progress": 0.1,
+      "reward_terminal": -5.0,
+      "reward_refuel": 0.0,
+      "reward_stall": 0.0,
+      "reward_topple_risk": 0.0
+    },
+    "terminated": true,
+    "truncated": false,
+    "terminal_reason_reported": "terminal",
+    "specific_terminal_heading_verified": false
+  },
+  "pin": {
+    "status": "window_elapsed",
+    "triggered": true,
+    "pre_window_omitted_capacity": 0,
+    "post_window_omitted_capacity": 0,
+    "trigger_frame_retained": true,
+    "trigger_captured_at": 150689.1190866909,
+    "trigger_source_sequence_id": 3973,
+    "trigger_body_angle_deg": 55.20427023801463,
+    "recorder_continuity_segment": 0,
+    "requested_pre_start_captured_at": 150687.1190866909,
+    "requested_post_end_captured_at": 150691.1190866909,
+    "first_pinned_captured_at": 150687.1355936012,
+    "pinned_pre_frames": 8,
+    "last_pinned_captured_at": 150691.03556270216,
+    "pinned_post_frames": 7,
+    "end_reason": "requested_source_time_elapsed",
+    "capacity_truncated": false,
+    "post_window_observation_finished": true,
+    "interrupted_at_export": false
+  },
+  "pin_recovery": {
+    "trigger_index": 615,
+    "trigger_angle_deg": 55.20427023801463,
+    "peak_index": 616,
+    "peak_angle_deg": 65.35747952987948,
+    "first_below_45_index": 618,
+    "index620_angle_deg": 15.798436401798412,
+    "trigger_to_index620_seconds": 0.516638994216919
+  },
+  "image_alignment_audit": {
+    "region2_frames_checked": 70,
+    "png_hash_mismatches": 0,
+    "metadata_mismatches": 0,
+    "matched_fields": {
+      "captured_at": "outcome_observation_captured_at",
+      "source_sequence_id": "outcome_source_sequence_id",
+      "stream_epoch": "outcome_stream_epoch",
+      "observation_generation": "outcome_observation_generation",
+      "history_invalidations": "outcome_history_invalidations",
+      "distance_m": "distance_m",
+      "body_angle_deg": "body_angle_deg",
+      "action": "action"
+    },
+    "raw_rgb_redecoded_for_this_review": false
+  },
+  "archive_coverage": {
+    "coverage_complete": false,
+    "crop_xyxy": [
+      64,
+      90,
+      600,
+      386
+    ],
+    "periodic_sample_hz": 5.0,
+    "region2": {
+      "index": 2,
+      "distance_bounds_m_inclusive": [
+        500.0,
+        550.0
+      ],
+      "capacity_frames": 70,
+      "retained_frames": 70,
+      "rolling_tail_frames": 54,
+      "pinned_frames": 16,
+      "pin_capacity_frames": 35,
+      "pin": {
+        "status": "window_elapsed",
+        "triggered": true,
+        "pre_window_omitted_capacity": 0,
+        "post_window_omitted_capacity": 0,
+        "trigger_frame_retained": true,
+        "trigger_captured_at": 150689.1190866909,
+        "trigger_source_sequence_id": 3973,
+        "trigger_body_angle_deg": 55.20427023801463,
+        "recorder_continuity_segment": 0,
+        "requested_pre_start_captured_at": 150687.1190866909,
+        "requested_post_end_captured_at": 150691.1190866909,
+        "first_pinned_captured_at": 150687.1355936012,
+        "pinned_pre_frames": 8,
+        "last_pinned_captured_at": 150691.03556270216,
+        "pinned_post_frames": 7,
+        "end_reason": "requested_source_time_elapsed",
+        "capacity_truncated": false,
+        "post_window_observation_finished": true,
+        "interrupted_at_export": false
+      },
+      "counts": {
+        "eligible_calls": 370,
+        "sampled": 144,
+        "rate_limited": 226,
+        "pin_triggers": 1,
+        "pin_trigger_sample_overrides": 1,
+        "evicted": 74
+      }
+    },
+    "all_region2_retained_distances_m": [
+      519.0
+    ]
+  },
+  "inspected_images": [
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-10hz-evidence-001/trajectory-evidence/collection-0001/frame-000066.png",
+      "png_sha256": "ce3c59e0d335ce21c7bb73d56c3ee7fb671d2243ae2d8491b2fab2d2194d8b88",
+      "crop_rgb_sha256_from_manifest": "8b1ff8b65ca4d5dd418ee0c38402e76ba6c507e8b4779f40ef36ad0c11b1c6bc",
+      "retention": "first_tilt_window",
+      "metadata": {
+        "captured_at": 150687.1355936012,
+        "source_sequence_id": 3854,
+        "stream_epoch": 1,
+        "observation_generation": 273,
+        "history_invalidations": 104,
+        "state": "gameplay",
+        "state_confidence": 1.0,
+        "distance_m": 519.0,
+        "distance_confidence": 0.9894736842105263,
+        "episode_id": 2,
+        "index": 595,
+        "body_angle_deg": -16.11635143145562,
+        "action": 0
+      },
+      "aligned_fuel_fraction": 0.6727930990146882,
+      "visual_observation": "Car points nose-down along a descending grassy contour toward a trough and rising hill to the right."
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-10hz-evidence-001/trajectory-evidence/collection-0001/frame-000074.png",
+      "png_sha256": "3dc572904099b13cc0e041634b857c52ea8ac535997aeb39844786f73e9220e2",
+      "crop_rgb_sha256_from_manifest": "9ef2812da90c778e7a96ae2653fced14c7a6c92eb350f2522da02ac1bb396553",
+      "retention": "first_tilt_window",
+      "metadata": {
+        "captured_at": 150689.1190866909,
+        "source_sequence_id": 3973,
+        "stream_epoch": 1,
+        "observation_generation": 273,
+        "history_invalidations": 104,
+        "state": "gameplay",
+        "state_confidence": 1.0,
+        "distance_m": 519.0,
+        "distance_confidence": 0.9894736842105263,
+        "episode_id": 2,
+        "index": 615,
+        "body_angle_deg": 55.20427023801463,
+        "action": 1
+      },
+      "aligned_fuel_fraction": 0.621322278174711,
+      "visual_observation": "Car is nose-up from the trough toward the rising slope. Rear wheel is visually near the trough surface; front wheel is visibly above nearby grass. Gray particles are visible near the wheels."
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-10hz-evidence-001/trajectory-evidence/collection-0001/frame-000076.png",
+      "png_sha256": "fff4421fb45182fae0e9a841e5f6e05e4e20bea92c4dbbb2a0cfac97c55325e7",
+      "crop_rgb_sha256_from_manifest": "9d81d94ddb3e8953a3e956acf6b62232c7ff5a814add634f0c94842f855ff90e",
+      "retention": "first_tilt_window",
+      "metadata": {
+        "captured_at": 150689.6357256851,
+        "source_sequence_id": 4004,
+        "stream_epoch": 1,
+        "observation_generation": 273,
+        "history_invalidations": 104,
+        "state": "gameplay",
+        "state_confidence": 1.0,
+        "distance_m": 519.0,
+        "distance_confidence": 0.9894736842105263,
+        "episode_id": 2,
+        "index": 620,
+        "body_angle_deg": 15.798436401798412,
+        "action": 0
+      },
+      "aligned_fuel_fraction": 0.6102941176470589,
+      "visual_observation": "Body angle has recovered toward a shallower angle while the car is visually over the rising slope. Gray particles are visible near the wheels."
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-10hz-evidence-001/trajectory-evidence/collection-0001/frame-000132.png",
+      "png_sha256": "1f3234560825400c22eb14e14d27cc192a0fc6e93716be20f767b8de4a2146b2",
+      "crop_rgb_sha256_from_manifest": "c2ad672f945ec9f2a7bf475c487dae46d0b10867543dafaba1e28e9b30bc07e2",
+      "retention": "rolling_tail",
+      "metadata": {
+        "captured_at": 150703.93591351126,
+        "source_sequence_id": 4862,
+        "stream_epoch": 1,
+        "observation_generation": 273,
+        "history_invalidations": 104,
+        "state": "gameplay",
+        "state_confidence": 1.0,
+        "distance_m": 519.0,
+        "distance_confidence": 0.9894736842105263,
+        "episode_id": 2,
+        "index": 763,
+        "body_angle_deg": 1.789710316855833,
+        "action": 0
+      },
+      "aligned_fuel_fraction": 0.2463272955156248,
+      "visual_observation": "Car is approximately horizontal near the trough, with the slope rising to the right."
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-10hz-evidence-001/trajectory-evidence/collection-0001/frame-000160.png",
+      "png_sha256": "4cc2ab4b30d1926bbad2ac0cf602fc12031a6311755f6226d2e638b71a032b6e",
+      "crop_rgb_sha256_from_manifest": "08811d3f63de8da299d31d90263485fc1da65d6c0515a743f380460bf237f981",
+      "retention": "rolling_tail",
+      "metadata": {
+        "captured_at": 150711.1194576702,
+        "source_sequence_id": 5293,
+        "stream_epoch": 1,
+        "observation_generation": 273,
+        "history_invalidations": 104,
+        "state": "gameplay",
+        "state_confidence": 1.0,
+        "distance_m": 519.0,
+        "distance_confidence": 0.9894736842105263,
+        "episode_id": 2,
+        "index": 835,
+        "body_angle_deg": -22.94703145943775,
+        "action": 2
+      },
+      "aligned_fuel_fraction": 0.0661764705882353,
+      "visual_observation": "Car is nose-down near the trough, front wheel close to grass; it is not vertical. Gray particles are visible near the wheels."
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-10hz-evidence-001/trajectory-evidence/collection-0001/frame-000185.png",
+      "png_sha256": "235239a53cb74633bf9514d433bb6352636351d987a89a432990c58f0e6016b3",
+      "crop_rgb_sha256_from_manifest": "32d00522ced15beb807178e9a0099e6467015d57ff2782a921240e9ae662c4c0",
+      "retention": "rolling_tail",
+      "metadata": {
+        "captured_at": 150717.7189015827,
+        "source_sequence_id": 5689,
+        "stream_epoch": 1,
+        "observation_generation": 273,
+        "history_invalidations": 104,
+        "state": "gameplay",
+        "state_confidence": 1.0,
+        "distance_m": 519.0,
+        "distance_confidence": 0.9894736842105263,
+        "episode_id": 2,
+        "index": 901,
+        "body_angle_deg": -20.364118668853347,
+        "action": 0
+      },
+      "aligned_fuel_fraction": 0.0,
+      "visual_observation": "Car is nose-down near the trough immediately before the terminal outcome; aligned scalar fuel reading is zero."
+    }
+  ],
+  "interpretation": [
+    "Observed: repeated terrain-relative position changes near a trough and a recoverable nose-up climb, followed by no new trusted HUD distance and declining fuel.",
+    "Fuel exhaustion is strongly consistent with scalar evidence, but report names only a generic terminal and the retained scene crop omits the fuel HUD/terminal heading.",
+    "Unchanged HUD distance does not establish physical immobility or the semantic meaning of the distance display.",
+    "Vehicle power limitation, wheel contact, traction, airborne state, forces, accelerator causality, and particle effects are unmeasured.",
+    "Current stall grace is already 3 seconds, but the near-vertical predicate never activates during this plateau. The topple detector also does not charge this recoverable excursion."
+  ],
+  "conditional_candidate": {
+    "status": "hypothesis_for_replay_only_not_admitted",
+    "trigger_for_review": "Repeated same-operating-condition no-new-distance fuel-exhaustion trajectories in main; preserve healthy collection.",
+    "description": "Small bounded source-time cost after 3 seconds without new trusted distance, independently of near-vertical angle.",
+    "constraints": [
+      "Share existing stall episode cap; avoid double charging existing vertical stall.",
+      "Reset on new trusted progress, missing/deferred measurements or source-context discontinuity.",
+      "Retain source-time and measurement confidence guards.",
+      "No action-identity penalty, speed bonus, upright bonus or blanket stronger topple penalty."
+    ],
+    "required_screening": [
+      "Replay against the successful upgraded 538 m slow-recovery trajectory and other successful backing-up/climb controls.",
+      "Quantify false charges on useful reversals and recoveries before admission.",
+      "Apply only at an authorized clean completed-checkpoint boundary with separate cohorts."
+    ]
+  },
+  "prior_candidate_context": {
+    "path": "artifacts/pipeline-repair-20261122/self-improvement-next/candidate-review-003/evidence.json",
+    "status": "earlier_angle_warning_rejected",
+    "limitation": "Successful upgraded 538 m run also crossed warning angle at 517 m; different trajectories/policies are not matched causal evidence."
+  }
+}

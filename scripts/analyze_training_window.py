@@ -27,7 +27,8 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 BASELINE = [ROOT / f"artifacts/hcr-long-10hz-{number:03}" for number in (17, 18, 19)]
 TERMINAL_STATUSES = {"completed", "failed", "stopped"}
-COMPONENTS = ("reward_progress", "reward_terminal", "reward_refuel", "reward_stall")
+LEGACY_COMPONENTS = ("reward_progress", "reward_terminal", "reward_refuel", "reward_stall")
+COMPONENTS = (*LEGACY_COMPONENTS, "reward_topple_risk")
 TIMINGS = (
     "source_age_at_schedule_ms", "inference_duration_ms", "inference_completed_to_dispatch_ms",
     "inference_completed_to_ack_ms", "action_dispatch_to_ack_ms", "outcome_age_at_selection_ms",
@@ -102,10 +103,12 @@ def record_transition(rollout: dict, row: dict, confidence_minimum: float, sampl
         rollout["behavior_policy"] = row.get("policy_version")
     if finite(row.get("reward")):
         rollout["episode_return"] += row["reward"]
-    if all(finite(row.get(name)) for name in COMPONENTS):
+    components = {name: row.get(name) for name in LEGACY_COMPONENTS}
+    components["reward_topple_risk"] = row.get("reward_topple_risk", 0.0)
+    if all(finite(value) for value in components.values()):
         rollout["component_rows"] += 1
         for name in COMPONENTS:
-            rollout["reward_components"][name] += row[name]
+            rollout["reward_components"][name] += components[name]
     distance, confidence = row.get("distance_m"), row.get("distance_confidence")
     if finite(distance) and distance >= 0 and finite(confidence) and confidence >= confidence_minimum:
         prior = rollout["max_trusted_distance_m"]
@@ -324,7 +327,7 @@ def read_run(run: Path) -> dict:
     if any(row.get("row_count_mismatch") for row in rollouts.values()):
         warnings.append("At least one update's submitted size differs from its retained transition rows.")
     if any(row["submitted_to_ppo"] and row["component_rows"] != row["accepted_rows"] for row in rollouts.values()):
-        warnings.append("Reward component totals cover only rows with all four explicit component values; missing components were not inferred.")
+        warnings.append("Reward component totals require the four original explicit values; optional topple-risk cost defaults to zero on historical rows. Other missing components were not inferred.")
     changed = current_hash != status_hash
     if changed:
         warnings.append("Status changed during export; snapshot is interim and should be refreshed.")
@@ -500,7 +503,7 @@ const summaryRows=[['Submitted rollouts','submitted_rollouts'],['Rows submitted 
 for(const [name,key] of [['Mean distance (m)','mean_m'],['Median distance (m)','median_m'],['Best distance (m)','best_m'],['First ≤10 mean distance (m)','first10_mean_m'],['Last ≤10 mean distance (m)','last10_mean_m']])summaryRows.push([name,fmt(B.distance[key]),fmt(N.distance[key])]);
 summaryRows.push(['Unique row coverage',pct(B.unique_row_coverage),pct(N.unique_row_coverage)],['Mean exposures / submitted row',fmt(B.mean_exposures_per_submitted_row,3),fmt(N.mean_exposures_per_submitted_row,3)],['Terminal / truncated rollouts',B.distance.terminal_rollouts+' / '+B.distance.truncated_rollouts,N.distance.terminal_rollouts+' / '+N.distance.truncated_rollouts],['Actually measured terminal distances',fmt(B.distance.measured_terminal_distances,0),fmt(N.distance.measured_terminal_distances,0)]);
 table('summary-table',['Measure','Baseline017–019','Selected'],summaryRows);
-table('reward-table',['Component','Baseline','Selected'],[['Measured progress','reward_progress'],['Verified terminal','reward_terminal'],['Confirmed refuel','reward_refuel'],['Sustained stall','reward_stall']].map(([name,key])=>[name,fmt(B.reward_components[key],3),fmt(N.reward_components[key],3)]).concat([['Total return',fmt(B.total_return,3),fmt(N.total_return,3)],['Rows with all components',fmt(B.reward_component_rows,0),fmt(N.reward_component_rows,0)]]));
+table('reward-table',['Component','Baseline','Selected'],[['Measured progress','reward_progress'],['Verified terminal','reward_terminal'],['Confirmed refuel','reward_refuel'],['Sustained stall','reward_stall'],['Topple risk','reward_topple_risk']].map(([name,key])=>[name,fmt(B.reward_components[key],3),fmt(N.reward_components[key],3)]).concat([['Total return',fmt(B.total_return,3),fmt(N.total_return,3)],['Rows with all components',fmt(B.reward_component_rows,0),fmt(N.reward_component_rows,0)]]));
 table('throughput-table',['Measure','Baseline','Selected'],[['Known summed run elapsed (minutes)',fmt(minutes(B.wall.summed_run_elapsed_seconds)),fmt(minutes(N.wall.summed_run_elapsed_seconds))],['Runs with elapsed evidence',B.wall.elapsed_runs+' / '+B.runs,N.wall.elapsed_runs+' / '+N.runs],['Observed status span (minutes)',fmt(minutes(B.wall.observed_span_seconds)),fmt(minutes(N.wall.observed_span_seconds))],['Submitted rows / known run-wall second',fmt(B.wall.submitted_rows_per_run_wall_second,3),fmt(N.wall.submitted_rows_per_run_wall_second,3)],['Optimizer exposures / known run-wall second',fmt(B.wall.optimizer_exposures_per_run_wall_second,3),fmt(N.wall.optimizer_exposures_per_run_wall_second,3)],['Source Hz · mean over rollouts',fmt(B.rates.observed_source_hz.mean_over_rollouts,3),fmt(N.rates.observed_source_hz.mean_over_rollouts,3)],['Action ACK Hz · mean over rollouts',fmt(B.rates.scheduled_action_hz.mean_over_rollouts,3),fmt(N.rates.scheduled_action_hz.mean_over_rollouts,3)]]);
 const timingNames={source_age_at_schedule_ms:'Source age at ACK',inference_duration_ms:'Inference duration',inference_completed_to_dispatch_ms:'Inference end → dispatch',inference_completed_to_ack_ms:'Inference end → ACK',action_dispatch_to_ack_ms:'Dispatch → ACK',outcome_age_at_selection_ms:'Outcome age at selection',outcome_selection_to_reward_ms:'Outcome selection → reward',action_interval_ms:'Action ACK interval'};
 table('timing-table',['Measurement / cohort','Samples','p50 ms','p95 ms','p99 ms'],Object.entries(timingNames).flatMap(([key,name])=>[['Baseline',B],['Selected',N]].map(([cohort,s])=>[name+' · '+cohort,fmt(s.timing_ms[key].samples,0),fmt(s.timing_ms[key].p50,3),fmt(s.timing_ms[key].p95,3),fmt(s.timing_ms[key].p99,3)])));

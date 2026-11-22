@@ -28,6 +28,96 @@ def config(**kwargs):
                                 width=4, height=2, **kwargs)
 
 
+def test_capture_trace_is_opt_in_and_requires_a_boolean():
+    import multiprocessing as mp
+    from dawn_rl.emulator_stream import _SharedFrame
+
+    assert config().diagnostic_trace is False
+    for invalid in (0, 1, "true", None):
+        with pytest.raises(ValueError, match="boolean"):
+            config(diagnostic_trace=invalid)
+    shared = _SharedFrame(mp.get_context("spawn"), 4, 2)
+    try:
+        assert shared.capture_trace is None
+    finally:
+        shared.ready.close()
+
+
+def test_capture_trace_wraps_coherently_and_does_not_relabel_next_message():
+    import multiprocessing as mp
+    from dawn_rl.emulator_stream import _CaptureTrace, RawFrame
+
+    trace = _CaptureTrace(mp.get_context("spawn"), capacity=3)
+    message = wire_frame(seq=17)
+    frame = RawFrame(np.zeros((2, 4, 3), dtype=np.uint8), 10.0, 10.01, 17)
+    trace.record("deserialize_end", message=message, at=10.009)
+    trace.record("decode_end", message=message, frame=frame, at=10.02)
+    trace.record("publish_end", message=message, frame=frame, at=10.03)
+    trace.record("next_enter", at=10.04)
+    snapshot = trace.snapshot()
+    assert snapshot["recorded_events"] == 4
+    assert snapshot["retained_events"] == 3 and snapshot["overwritten_events"] == 1
+    assert snapshot["dropped_events_lower_bound"] == 0 and snapshot["drop_count_exact"]
+    assert [entry["ordinal"] for entry in snapshot["entries"]] == [1, 2, 3]
+    assert snapshot["retained_first_monotonic_at"] == 10.02
+    assert snapshot["retained_last_monotonic_at"] == 10.04
+    decoded, published, pending = snapshot["entries"]
+    assert decoded["source_sequence_id"] == published["source_sequence_id"] == 17
+    assert decoded["captured_at"] == 10.0 and decoded["source_metadata_validated"]
+    assert decoded["source_timestamp_us"] == message.timestampUs
+    assert "source_sequence_id" not in pending and "source_timestamp_us" not in pending
+    assert "captured_at" not in pending and not pending["source_metadata_validated"]
+    assert pending["native_thread_id"] == threading.get_native_id()
+    assert pending["calling_thread_cpu_seconds"] >= decoded["calling_thread_cpu_seconds"]
+
+
+def test_capture_trace_drops_contention_without_waiting_or_touching_frame_locks():
+    import multiprocessing as mp
+    from dawn_rl.emulator_stream import _CaptureTrace
+
+    trace = _CaptureTrace(mp.get_context("spawn"), capacity=2)
+    assert trace.lock.acquire(block=False)
+    try:
+        trace.record("next_enter", at=1.0)
+        unavailable = trace.snapshot()
+        assert unavailable["available"] is False
+        assert unavailable["reason"] == "trace_lock_busy"
+    finally:
+        trace.lock.release()
+    snapshot = trace.snapshot()
+    assert snapshot["recorded_events"] == 0
+    assert snapshot["retained_first_monotonic_at"] is None
+    assert snapshot["retained_last_monotonic_at"] is None
+    assert snapshot["dropped_events_lower_bound"] == 1
+    assert snapshot["drop_count_exact"] is True
+    assert trace.drop_lock.acquire(block=False)
+    try:
+        trace.record("unknown-stage")
+    finally:
+        trace.drop_lock.release()
+    assert trace.summary()["drop_count_exact"] is False
+
+
+def test_capture_trace_rejects_arbitrary_metadata_without_serializing_it():
+    import multiprocessing as mp
+    from dawn_rl.emulator_stream import _CaptureTrace
+
+    trace = _CaptureTrace(mp.get_context("spawn"), capacity=8)
+    private = SimpleNamespace(seq="private-session-token", timestampUs=100)
+    trace.record("deserialize_end", message=private)
+    trace.record("private-session-token")
+    trace.record(["private-session-token"])
+    trace.record("next_enter", at=float("nan"))
+    trace.record("deserialize_enter", at=1.0)
+    trace.record("deserialize_end", message=wire_frame(seq=0), at=1.01)
+    snapshot = trace.snapshot()
+    assert snapshot["dropped_events_lower_bound"] == 4
+    assert len(snapshot["entries"]) == 2
+    assert snapshot["entries"][1]["source_sequence_id"] == 0
+    assert not snapshot["entries"][1]["source_metadata_validated"]
+    assert "private-session-token" not in json.dumps(snapshot)
+
+
 def wire_frame(seq=0, timestamp=1_001_000_000, data=None):
     return Image(format=ImageFormat(format=RGB888, width=4, height=2),
                  image=data if data is not None else bytes(range(24)),
@@ -404,6 +494,45 @@ def test_real_grpc_stream_and_ipc_return_latest_complete_frame(service):
         assert service.stream_calls == 1
         assert transport.safety_capabilities["continuous_frame_stream"]
         assert not transport.safety_capabilities["effective_input_timing_verified"]
+
+
+def test_capture_trace_real_grpc_wait_and_recovery_survive_close(service):
+    transport = EmulatorStreamTransport(replace(config(), endpoint=f"127.0.0.1:{service.port}",
+                                                guardian_timeout_seconds=.07, diagnostic_trace=True))
+    try:
+        first = transport.read_latest(2)
+        service.pause_stream.set()
+        time.sleep(.12)
+        resumed_at = time.monotonic()
+        service.pause_stream.clear()
+        deadline = resumed_at + 2
+        recovered = transport.read_latest(2)
+        while recovered.captured_at < resumed_at:
+            assert time.monotonic() < deadline
+            recovered = transport.read_latest(2)
+        assert recovered.sequence_id > first.sequence_id
+        summary = transport.diagnostics()["capture_trace_summary"]
+        assert summary["enabled"] and "entries" not in summary
+    finally:
+        service.pause_stream.clear()
+        transport.close()
+    trace = transport.capture_trace_snapshot()
+    assert trace["available"] and trace["recorded_events"] > 0
+    stages = {row["stage"] for row in trace["entries"]}
+    assert stages == {"next_enter", "deserialize_enter", "deserialize_end", "iterator_return",
+                      "decode_enter", "decode_end", "publish_enter", "publish_end", "receive_stopped"}
+    nexts = [row for row in trace["entries"] if row["stage"] == "next_enter"]
+    assert all("source_sequence_id" not in row for row in nexts)
+    entries = trace["entries"]
+    waits = [right["monotonic_at"] - left["monotonic_at"]
+             for left, right in zip(entries, entries[1:])
+             if left["stage"] == "next_enter" and right["stage"] == "deserialize_enter"]
+    assert max(waits) >= .05
+    assert any(row.get("source_sequence_id") == recovered.sequence_id
+               and row["stage"] == "publish_end" for row in entries)
+    assert transport.diagnostics()["bridge_alive"] is False
+    assert transport.diagnostics()["guardian_alive"] is False
+    assert "private-session-token" not in json.dumps(trace)
 
 
 def test_bridge_holds_then_expires_while_learner_stops_sending(service):

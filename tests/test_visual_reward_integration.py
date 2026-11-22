@@ -72,6 +72,9 @@ def bare_env(visual=None):
     env.visual_reward = visual
     env._episode = 1
     env._stream_epoch = 1
+    env._closing = False
+    env._stream_retired = False
+    env._clock_renewal_pending = False
     env.timing = TimingConfig()
     return env
 

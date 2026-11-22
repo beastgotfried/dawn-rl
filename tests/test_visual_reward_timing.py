@@ -119,6 +119,9 @@ def make_env(monkeypatch):
         env.reward.reset(env._decision.reading, env._decision.captured_at)
         env._episode, env._episode_started, env._next_tick = 1, 100., 100.1
         env._halted = env._closed = False
+        env._closing = False
+        env._stream_retired = False
+        env._clock_renewal_pending = False
         env._held_action, env._held_until, env._lease_expirations = HCRAction.COAST, 0., None
         env._actions = deque()
         env._last_outcome_capture = None
@@ -184,6 +187,25 @@ def test_visual_reserve_does_not_rewrite_general_40_ms_freshness_guard(make_env)
     with pytest.raises(LiveTimingError, match='stale'):
         h.env._fresh(h.snapshot(2, h.now[0] - .041))
     assert h.env.timing.max_frame_age_seconds == .04
+
+
+def test_authorized_10hz_headroom_handles_observed_visual_spike_without_extending_lease(make_env):
+    h = make_env(max_frame_age=.08, shaping_seconds=.032791958)
+    h.env.config = replace(h.env.config, max_visual_selection_age_seconds=.04)
+    h.env.capture.outcome = lambda sequence, timeout: h.snapshot(
+        sequence+1, h.now[0]-.026529786)
+    _, _, terminated, truncated, info = h.env.step(HCRAction.ACCELERATE)
+    h.now[0] += .000884458  # Recorded post-measurement bookkeeping/copy allowance.
+    age = h.now[0]-info['observation_captured_at']
+    assert .060 < age < .080
+    h.env._fresh(h.env._decision)
+    assert not terminated and not truncated
+    assert info['action_lease_expires_at'] == pytest.approx(100.18)
+    assert h.env._next_tick == pytest.approx(100.2)
+    h.now[0] += .003250458+.001130625  # Measured previous inference and ACK cost.
+    assert h.now[0] < info['action_lease_expires_at'] < h.env._next_tick
+    with pytest.raises(LiveTimingError, match='stale'):
+        h.env._fresh(h.snapshot(99, h.now[0]-.080001))
 
 
 @pytest.mark.parametrize('deadline_kind,action,frame_timeout,expected_deadline', [

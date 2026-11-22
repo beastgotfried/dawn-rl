@@ -169,10 +169,13 @@ class EmulatorStreamConfig:
     command_timeout_seconds: float = 1.0
     startup_timeout_seconds: float = 10.0
     guardian_timeout_seconds: float = 0.05
+    diagnostic_trace: bool = False
     tls_root_certificates: bytes | None = field(default=None, repr=False)
     authorization: str | None = field(default=None, repr=False)
 
     def __post_init__(self):
+        if type(self.diagnostic_trace) is not bool:
+            raise ValueError("diagnostic_trace must be a boolean")
         match = re.fullmatch(r"(?:127\.0\.0\.1|localhost|\[::1\]):([0-9]+)", self.endpoint)
         if not match or not 1 <= int(match.group(1)) <= 65535:
             raise ValueError("endpoint must explicitly name a loopback host and TCP port")
@@ -237,6 +240,34 @@ class RawFrame:
     shared_published_at: float | None = None
     shared_taken_at: float | None = None
     clock_offset_drift_seconds: float | None = None
+    grpc_deserialize_started_at: float | None = None
+    grpc_deserialize_completed_at: float | None = None
+    grpc_deserialize_cpu_seconds: float | None = None
+    grpc_next_started_at: float | None = None
+    grpc_iterator_returned_at: float | None = None
+
+
+@dataclass(frozen=True)
+class _ReceivedImage:
+    """Local callback/iterator boundaries, not a network receipt timestamp."""
+
+    message: Any
+    deserialize_started_at: float
+    deserialize_completed_at: float
+    deserialize_cpu_seconds: float
+    next_started_at: float
+    iterator_returned_at: float
+
+    # Cleanup and clock probes inspect these source values after decoding.
+    # Forward the original protobuf metadata without synthesizing timestamps
+    # or exposing the envelope's local observations as source provenance.
+    @property
+    def seq(self) -> int:
+        return self.message.seq
+
+    @property
+    def timestampUs(self) -> int:
+        return self.message.timestampUs
 
 
 def native_touch_point(config: EmulatorStreamConfig, x: int, y: int) -> tuple[int, int]:
@@ -265,6 +296,9 @@ class FrameDecoder:
 
     def decode(self, message: Any, *, receipt: ClockSample | None = None) -> RawFrame:
         from .emulator_proto import RGB888
+        delivered = message if isinstance(message, _ReceivedImage) else None
+        if delivered is not None:
+            message = delivered.message
         cfg = self.config
         source_width, source_height = ((cfg.height, cfg.width) if cfg.rotate_quarter_turns % 2
                                        else (cfg.width, cfg.height))
@@ -300,7 +334,12 @@ class FrameDecoder:
         self._rotation = rotation
         return RawFrame(pixels, captured, sample.monotonic_after, seq,
                         decoded_at=time.monotonic(),
-                        clock_offset_drift_seconds=self.mapper.offset_drift_seconds(sample))
+                        clock_offset_drift_seconds=self.mapper.offset_drift_seconds(sample),
+                        grpc_deserialize_started_at=delivered.deserialize_started_at if delivered else None,
+                        grpc_deserialize_completed_at=delivered.deserialize_completed_at if delivered else None,
+                        grpc_deserialize_cpu_seconds=delivered.deserialize_cpu_seconds if delivered else None,
+                        grpc_next_started_at=delivered.next_started_at if delivered else None,
+                        grpc_iterator_returned_at=delivered.iterator_returned_at if delivered else None)
 
 
 class _GrpcClient:
@@ -312,7 +351,14 @@ class _GrpcClient:
         except ImportError as exc:
             raise RuntimeError("continuous transport requires the streaming extra (grpcio, protobuf)") from exc
         self.config = config
-        options = [("grpc.max_receive_message_length", config.width * config.height * 3 + 65536)]
+        # The bridge attaches its optional shared trace before starting frames.
+        # Command/guardian-only clients never allocate or record stream traces.
+        self._capture_trace = None
+        # Complete unary-stream events on the existing receive thread rather
+        # than a second Python callback thread and a condition handoff. Unary
+        # touch RPCs, cancellation and source clock/geometry checks are unchanged.
+        options = [("grpc.max_receive_message_length", config.width * config.height * 3 + 65536),
+                   ("SingleThreadedUnaryStream", 1)]
         if config.tls_root_certificates is None:
             self.channel = grpc.insecure_channel(config.endpoint, options=options)
         else:
@@ -320,9 +366,25 @@ class _GrpcClient:
                 config.endpoint, grpc.ssl_channel_credentials(config.tls_root_certificates), options=options)
         self.metadata = (() if config.authorization is None
                          else (("authorization", config.authorization),))
+
+        def deserialize_image(payload):
+            # This callback must first get to execute Python. Its entry does not
+            # identify network arrival or separate producer from gRPC scheduling.
+            started = time.monotonic()
+            cpu_started = time.thread_time_ns()
+            trace = self._capture_trace
+            if trace is not None:
+                trace.record("deserialize_enter", at=started)
+            message = Image.FromString(payload)
+            cpu = (time.thread_time_ns() - cpu_started) / 1_000_000_000
+            completed = time.monotonic()
+            if trace is not None:
+                trace.record("deserialize_end", message=message, at=completed)
+            return message, started, completed, cpu
+
         self._stream = self.channel.unary_stream(
             SERVICE + "streamScreenshot", request_serializer=ImageFormat.SerializeToString,
-            response_deserializer=Image.FromString)
+            response_deserializer=deserialize_image)
         self._touch = self.channel.unary_unary(
             SERVICE + "sendTouch", request_serializer=TouchEvent.SerializeToString,
             response_deserializer=Empty.FromString)
@@ -339,7 +401,20 @@ class _GrpcClient:
         width, height = ((cfg.height, cfg.width) if cfg.rotate_quarter_turns % 2 else (cfg.width, cfg.height))
         self.call = self._stream(ImageFormat(format=RGB888, width=width, height=height,
                                              display=cfg.display), metadata=self.metadata)
-        yield from self.call
+        iterator = iter(self.call)
+        while True:
+            next_started = time.monotonic()
+            trace = self._capture_trace
+            if trace is not None:
+                trace.record("next_enter", at=next_started)
+            try:
+                message, started, completed, cpu = next(iterator)
+            except StopIteration:
+                return
+            returned = time.monotonic()
+            if trace is not None:
+                trace.record("iterator_return", message=message, at=returned)
+            yield _ReceivedImage(message, started, completed, cpu, next_started, returned)
 
     def touch(self, contacts: list[tuple[int, int, int, int]]):
         from .emulator_proto import TouchEvent
@@ -438,15 +513,193 @@ class HeldPedals:
             self.release()
 
 
+_CAPTURE_TRACE_STAGES = (
+    "next_enter", "deserialize_enter", "deserialize_end", "iterator_return",
+    "decode_enter", "decode_end", "publish_enter", "publish_end", "receive_stopped",
+)
+_CAPTURE_TRACE_CODES = {stage: index for index, stage in enumerate(_CAPTURE_TRACE_STAGES, 1)}
+
+
+class _CaptureTrace:
+    """Opt-in numeric evidence; never wait for a diagnostic writer or reader.
+
+    Storage is separate from pixel/provenance locks and survives worker exit.
+    A busy diagnostic lock drops the event instead of delaying native work.
+    Dropped-event accounting is a lower bound if its own advisory lock is busy.
+    Snapshot only after halt/close: ordinary failure diagnostics use summary().
+    """
+
+    _WIDTH = 9
+
+    def __init__(self, ctx, capacity=65536):
+        # Eight events/frame at 60 Hz: retain about 136 seconds, covering a
+        # whole 60-second native epoch plus startup and cleanup boundaries.
+        if type(capacity) is not int or not 1 <= capacity <= 65536:
+            raise ValueError("capture trace capacity must be in 1..65536")
+        self.capacity = capacity
+        self.lock = ctx.Lock()
+        self.rows = ctx.RawArray("d", capacity * self._WIDTH)
+        self.recorded = ctx.RawValue("Q", 0)
+        self.drop_lock = ctx.Lock()
+        self.dropped = ctx.RawValue("Q", 0)
+        self.drop_count_inexact = ctx.RawValue("b", 0)
+
+    def _drop(self):
+        try:
+            if not self.drop_lock.acquire(block=False):
+                self.drop_count_inexact.value = 1
+                return
+            try:
+                self.dropped.value += 1
+            finally:
+                self.drop_lock.release()
+        except BaseException:
+            # Diagnostic bookkeeping cannot replace a collection exception.
+            self.drop_count_inexact.value = 1
+
+    def record(self, stage, *, message=None, frame=None, at=None):
+        acquired = False
+        try:
+            code = _CAPTURE_TRACE_CODES.get(stage)
+            observed = time.monotonic() if at is None else at
+            if code is None or type(observed) not in (int, float) or not math.isfinite(observed):
+                self._drop()
+                return
+            # Metadata is absent before deserialization; never carry the last
+            # decoded source ID forward to label an unreceived next message.
+            seq, timestamp, captured = math.nan, math.nan, math.nan
+            validated = 0
+            if message is not None:
+                source_seq, source_timestamp = message.seq, message.timestampUs
+                if (type(source_seq) is not int or not 0 <= source_seq <= 2 ** 53
+                        or type(source_timestamp) is not int or not 0 <= source_timestamp <= 2 ** 53):
+                    self._drop()
+                    return
+                seq, timestamp = source_seq, source_timestamp
+            if frame is not None:
+                if (not isinstance(frame, RawFrame) or type(frame.sequence_id) is not int
+                        or not 0 <= frame.sequence_id <= 2 ** 53
+                        or not math.isfinite(frame.captured_at)):
+                    self._drop()
+                    return
+                if message is not None and seq != frame.sequence_id:
+                    self._drop()
+                    return
+                seq, captured, validated = frame.sequence_id, frame.captured_at, 1
+            row = (observed, code, threading.get_native_id(), time.thread_time_ns() / 1e9,
+                   seq, timestamp, captured, validated)
+            acquired = self.lock.acquire(block=False)
+            if not acquired:
+                self._drop()
+                return
+            ordinal = self.recorded.value
+            start = (ordinal % self.capacity) * self._WIDTH
+            self.rows[start:start + self._WIDTH] = (ordinal, *row)
+            self.recorded.value = ordinal + 1
+        except BaseException:
+            self._drop()
+        finally:
+            if acquired:
+                self.lock.release()
+
+    def summary(self):
+        # These are advisory counters. Do not acquire the frame or control lock.
+        count = int(self.recorded.value)
+        return {"enabled": True, "capacity": self.capacity, "recorded_events": count,
+                "retained_events": min(count, self.capacity),
+                "overwritten_events": max(0, count - self.capacity),
+                "dropped_events_lower_bound": int(self.dropped.value),
+                "drop_count_exact": not bool(self.drop_count_inexact.value)}
+
+    def snapshot(self):
+        if not self.lock.acquire(block=False):
+            return {**self.summary(), "available": False, "reason": "trace_lock_busy"}
+        try:
+            count = int(self.recorded.value)
+            retained = min(count, self.capacity)
+            rows = [tuple(self.rows[(ordinal % self.capacity) * self._WIDTH:
+                                    (ordinal % self.capacity + 1) * self._WIDTH])
+                    for ordinal in range(count - retained, count)]
+            summary = self.summary()
+        finally:
+            self.lock.release()
+        entries = []
+        for ordinal, at, code, native_id, cpu, seq, timestamp, captured, validated in rows:
+            entry = {"ordinal": int(ordinal), "stage": _CAPTURE_TRACE_STAGES[int(code) - 1],
+                     "monotonic_at": at, "native_thread_id": int(native_id),
+                     "calling_thread_cpu_seconds": cpu,
+                     "source_metadata_validated": bool(validated)}
+            if math.isfinite(seq):
+                entry["source_sequence_id"] = int(seq)
+            if math.isfinite(timestamp):
+                entry["source_timestamp_us"] = int(timestamp)
+            if math.isfinite(captured):
+                entry["captured_at"] = captured
+            entries.append(entry)
+        return {**summary, "available": True, "schema_version": 1,
+                "scope": "current_transport_epoch_native_receive_boundaries",
+                "clock": "host_monotonic_seconds",
+                "retained_first_monotonic_at": entries[0]["monotonic_at"] if entries else None,
+                "retained_last_monotonic_at": entries[-1]["monotonic_at"] if entries else None,
+                "cpu_scope": "cumulative_calling_thread_cpu; compare_only_same_native_thread_id",
+                "callback_scope": "Python callback entry is not network arrival or producer completion",
+                "entries": entries}
+
+
 class _SharedFrame:
-    def __init__(self, ctx, width, height):
+    def __init__(self, ctx, width, height, *, diagnostic_trace=False):
         self.width, self.height = width, height
         self.data = ctx.RawArray("B", width * height * 3)
         # Capture, receipt, sequence, count, first capture, sequence gaps,
         # decode completion, shared publication, absolute anchor drift.
-        self.meta = ctx.RawArray("d", 9)
+        # Five optional gRPC callback/iterator measurements follow the original
+        # metadata. They share the same coherence lock as pixels and provenance.
+        self.meta = ctx.RawArray("d", 14)
         self.lock = ctx.Lock()
         self.ready = _FrameWakeup(ctx)
+        # Independent, best-effort diagnostics never block frame/control work.
+        self.progress_lock = ctx.Lock()
+        self.progress = ctx.RawArray("d", 10)
+        self.capture_trace = _CaptureTrace(ctx) if diagnostic_trace else None
+
+    def mark_receive(self, stage, frame=None):
+        if not self.progress_lock.acquire(block=False):
+            return
+        try:
+            self.progress[0:2] = stage, time.monotonic()
+            if frame is not None:
+                self.progress[2:9] = (frame.sequence_id, frame.captured_at, frame.received_at,
+                    frame.grpc_deserialize_started_at or math.nan,
+                    frame.grpc_deserialize_completed_at or math.nan,
+                    frame.grpc_iterator_returned_at or math.nan,
+                    frame.decoded_at or math.nan)
+                self.progress[9] = math.nan
+            if stage == 1 and frame is not None:
+                # Atomically identify the frame whose publication just finished,
+                # even when an earlier advisory progress write was skipped.
+                self.progress[9] = self.meta[7]
+        finally:
+            self.progress_lock.release()
+
+    def receive_diagnostics(self):
+        if not self.progress_lock.acquire(block=False):
+            return None
+        try:
+            values = tuple(self.progress)
+        finally:
+            self.progress_lock.release()
+        stages = {1: "receive", 2: "decode", 3: "publish", 4: "stopped"}
+        if int(values[0]) not in stages:
+            return None
+        out = {"stage": stages[int(values[0])], "entered_at": values[1],
+               "observed_at": time.monotonic()}
+        # These describe the last decoded frame, not a still-unreceived frame.
+        if values[2] > 0:
+            out.update({key: value for key, value in zip(("source_sequence_id", "captured_at", "received_at",
+                "grpc_deserialize_started_at", "grpc_deserialize_completed_at", "grpc_iterator_returned_at",
+                "decoded_at", "shared_published_at"), values[2:]) if math.isfinite(value)})
+            out["source_sequence_id"] = int(values[2])
+        return out
 
     def publish(self, frame: RawFrame):
         if not self.lock.acquire(timeout=0.05):
@@ -461,6 +714,11 @@ class _SharedFrame:
             self.meta[6] = frame.decoded_at if frame.decoded_at is not None else math.nan
             self.meta[8] = (frame.clock_offset_drift_seconds
                             if frame.clock_offset_drift_seconds is not None else math.nan)
+            for index, name in enumerate(("grpc_deserialize_started_at", "grpc_deserialize_completed_at",
+                                          "grpc_deserialize_cpu_seconds", "grpc_next_started_at",
+                                          "grpc_iterator_returned_at"), 9):
+                value = getattr(frame, name)
+                self.meta[index] = value if value is not None else math.nan
             self.meta[3] += 1
             self.meta[7] = time.monotonic()
             self.ready.set()
@@ -480,7 +738,11 @@ class _SharedFrame:
             frame = RawFrame(pixels, self.meta[0], self.meta[1], int(self.meta[2]),
                              decoded_at=self.meta[6] if math.isfinite(self.meta[6]) else None,
                              shared_published_at=self.meta[7], shared_taken_at=time.monotonic(),
-                             clock_offset_drift_seconds=self.meta[8] if math.isfinite(self.meta[8]) else None)
+                             clock_offset_drift_seconds=self.meta[8] if math.isfinite(self.meta[8]) else None,
+                             **{name: self.meta[index] if math.isfinite(self.meta[index]) else None
+                                for index, name in enumerate(("grpc_deserialize_started_at", "grpc_deserialize_completed_at",
+                                                              "grpc_deserialize_cpu_seconds", "grpc_next_started_at",
+                                                              "grpc_iterator_returned_at"), 9)})
             self.ready.clear()
             return frame, count
         finally:
@@ -611,6 +873,7 @@ def _bridge(config, command, shared, stop, errors, bridge_beat, guardian_beat, g
     stream_thread = None
     try:
         client = _GrpcClient(config)
+        client._capture_trace = shared.capture_trace
         if not guardian_ready.wait(config.startup_timeout_seconds):
             raise RuntimeError("release guard did not become ready")
         if stop.is_set():
@@ -626,16 +889,29 @@ def _bridge(config, command, shared, stop, errors, bridge_beat, guardian_beat, g
                 _record_thread_qos(qos_diagnostics.get("bridge_receive") if qos_diagnostics is not None else None)
                 decoder = FrameDecoder(config)
                 stage = "receive"
+                shared.mark_receive(1)
                 for message in client.frames():
                     if stop.is_set():
                         break
                     stage = "decode"
+                    shared.mark_receive(2)
+                    trace = shared.capture_trace
+                    if trace is not None:
+                        trace.record("decode_enter", message=message)
                     frame = decoder.decode(message)
+                    if trace is not None:
+                        trace.record("decode_end", message=message, frame=frame, at=frame.decoded_at)
                     with recent_lock:
                         recent.append((frame.sequence_id, frame.captured_at))
                     stage = "publish"
+                    shared.mark_receive(3, frame)
+                    if trace is not None:
+                        trace.record("publish_enter", message=message, frame=frame)
                     shared.publish(frame)
+                    if trace is not None:
+                        trace.record("publish_end", message=message, frame=frame)
                     stage = "receive"
+                    shared.mark_receive(1, frame)
                 if not stop.is_set():
                     _fail(errors, stop, "frame_stream_ended")
             except BaseException as exc:
@@ -645,6 +921,9 @@ def _bridge(config, command, shared, stop, errors, bridge_beat, guardian_beat, g
                     stream_failure.value = json.dumps(_stream_failure_details(stage, exc)).encode("ascii")
                     _fail(errors, stop, "frame_stream_failed")
             finally:
+                if shared.capture_trace is not None:
+                    shared.capture_trace.record("receive_stopped")
+                shared.mark_receive(4)
                 shared.ready.set()
 
         stream_thread = threading.Thread(target=receive, name="emulator-rgb-stream", daemon=True)
@@ -725,7 +1004,8 @@ class EmulatorStreamTransport:
             raise TypeError("config must be EmulatorStreamConfig")
         self.config = config
         ctx = mp.get_context("spawn")
-        self._shared = _SharedFrame(ctx, config.width, config.height)
+        self._shared = _SharedFrame(ctx, config.width, config.height,
+                                    diagnostic_trace=config.diagnostic_trace)
         self._stop = _Flag(ctx)
         self._errors = ctx.RawArray(ctypes.c_char, 128)
         self._stream_failure = ctx.RawArray(ctypes.c_char, _STREAM_FAILURE_BYTES)
@@ -793,7 +1073,10 @@ class EmulatorStreamTransport:
         result = {"failure_code": code, "closed": self._closed, "stop_requested": stopped,
                   "close_requested": self._close_requested,
                   "bridge_alive": bridge_alive, "guardian_alive": guardian_alive,
-                  "thread_qos": self._thread_qos_diagnostics()}
+                  "thread_qos": self._thread_qos_diagnostics(),
+                  "receive_progress": self._shared.receive_diagnostics()}
+        if self._shared.capture_trace is not None:
+            result["capture_trace_summary"] = self._shared.capture_trace.summary()
         if code == "frame_stream_failed":
             try:
                 detail = sanitize_stream_failure(json.loads(self._stream_failure.value))
@@ -802,6 +1085,16 @@ class EmulatorStreamTransport:
             if detail is not None:
                 result["stream_failure"] = detail
         return result
+
+    def capture_trace_snapshot(self) -> dict | None:
+        """Explicit post-halt/close trace export; no RPC, frame, or control lock.
+
+        A trace is evidence only, never used to decide frame validity, leases,
+        or recovery. Native receive callbacks and ordinary diagnostics do not
+        construct this larger snapshot before controls have been released.
+        """
+        trace = self._shared.capture_trace
+        return trace.snapshot() if trace is not None else None
 
     def _thread_qos_diagnostics(self) -> dict:
         result = {}

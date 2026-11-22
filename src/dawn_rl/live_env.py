@@ -82,9 +82,17 @@ class LiveEnvConfig:
     frame_timeout_seconds: float = 0.25
     max_episode_seconds: float = 60.0
     max_initial_distance_m: float = 2.0
+    # Gameplay outcomes must leave room for visual reward and policy work.
+    # The input freshness bound remains an independent upper limit.
+    max_visual_selection_age_seconds: float = 0.020
+    diagnostic_trace: bool = False
 
     def __post_init__(self):
         for name, value in vars(self).items():
+            if name == "diagnostic_trace":
+                if type(value) is not bool:
+                    raise ValueError("diagnostic_trace must be a boolean")
+                continue
             if isinstance(value, bool) or not math.isfinite(value) or value <= 0:
                 raise ValueError(f"{name} must be finite and positive")
 
@@ -118,6 +126,14 @@ class RaceSnapshot:
     preprocessing_started_at: float | None = None
     preprocessing_completed_at: float | None = None
     preprocessing_cpu_seconds: float | None = None
+    preprocessing_submitted_at: float | None = None
+    preprocessing_wait_started_at: float | None = None
+    preprocessing_returned_at: float | None = None
+    grpc_deserialize_started_at: float | None = None
+    grpc_deserialize_completed_at: float | None = None
+    grpc_deserialize_cpu_seconds: float | None = None
+    grpc_next_started_at: float | None = None
+    grpc_iterator_returned_at: float | None = None
 
 
 _MAX_DIAGNOSTIC_FRAME_BYTES = 4 * 1024 * 1024
@@ -155,6 +171,54 @@ def _diagnostic_integer(value):
     return value if type(value) is int and 0 <= value < 2 ** 63 else None
 
 
+_CAPTURE_SOURCE_FIELDS = (
+    "captured_at", "received_at", "decoded_at", "shared_published_at", "shared_taken_at",
+    "grpc_deserialize_started_at", "grpc_deserialize_completed_at", "grpc_deserialize_cpu_seconds",
+    "grpc_next_started_at", "grpc_iterator_returned_at",
+)
+
+
+def _safe_capture_progress(value):
+    if not isinstance(value, dict):
+        return None
+    stages = {"starting", "source_read", "source_idle", "source_frame", "preparation_submit",
+              "recognition", "state_update", "preparation_wait", "history", "publication", "closed"}
+    stage = value.get("stage")
+    result = {
+        "stage": stage if isinstance(stage, str) and stage in stages else "unknown",
+        "entered_at": _diagnostic_number(value.get("entered_at")),
+        "observed_at": _diagnostic_number(value.get("observed_at")),
+        "worker_error": value.get("worker_error") is True,
+        "stop_requested": value.get("stop_requested") is True,
+        "frame": None,
+        "source_progress": None,
+    }
+    frame = value.get("frame")
+    if isinstance(frame, dict):
+        result["frame"] = {"sequence_id": _diagnostic_integer(frame.get("sequence_id")),
+                           **{name: _diagnostic_number(frame.get(name)) for name in _CAPTURE_SOURCE_FIELDS}}
+    source = value.get("source_progress")
+    if isinstance(source, dict):
+        source_stage = source.get("stage")
+        result["source_progress"] = {
+            "stage": source_stage if isinstance(source_stage, str) and source_stage in {"receive", "decode", "publish", "stopped"} else "unknown",
+            "source_sequence_id": _diagnostic_integer(source.get("source_sequence_id")),
+            "frame_scope": "most_recently_decoded_frame; receive/decode may be awaiting a newer frame",
+            **{name: _diagnostic_number(source.get(name)) for name in (
+                "entered_at", "captured_at", "received_at", "decoded_at", "shared_published_at", "observed_at",
+                "grpc_deserialize_started_at", "grpc_deserialize_completed_at", "grpc_iterator_returned_at")},
+        }
+    return result
+
+
+def _pending_capture_metadata(capture):
+    try:
+        pending = getattr(capture, "pending_metadata", None)
+        return pending() if callable(pending) else None
+    except Exception:
+        return None  # Diagnostic acquisition cannot replace the original failure.
+
+
 def _safe_frame_metadata(value):
     if not isinstance(value, dict):
         return None
@@ -170,7 +234,10 @@ def _safe_frame_metadata(value):
                  "decoded_at", "shared_published_at", "shared_taken_at", "recognition_started_at",
                  "recognition_completed_at", "history_completed_at", "clock_offset_drift_seconds",
                  "recognition_cpu_seconds", "history_cpu_seconds", "preprocessing_started_at",
-                 "preprocessing_completed_at", "preprocessing_cpu_seconds"):
+                 "preprocessing_completed_at", "preprocessing_cpu_seconds",
+                 "preprocessing_submitted_at", "preprocessing_wait_started_at", "preprocessing_returned_at",
+                 "grpc_deserialize_started_at", "grpc_deserialize_completed_at", "grpc_deserialize_cpu_seconds",
+                 "grpc_next_started_at", "grpc_iterator_returned_at"):
         result[name] = _diagnostic_number(value.get(name))
     for name in ("sequence_id", "generation", "invalidations", "valid_frames"):
         result[name] = _diagnostic_integer(value.get(name))
@@ -195,7 +262,10 @@ def _snapshot_metadata(sample: RaceSnapshot | None) -> dict | None:
             "decoded_at", "shared_published_at", "shared_taken_at", "recognition_started_at",
             "recognition_completed_at", "history_completed_at", "clock_offset_drift_seconds",
             "recognition_cpu_seconds", "history_cpu_seconds", "preprocessing_started_at",
-            "preprocessing_completed_at", "preprocessing_cpu_seconds")},
+            "preprocessing_completed_at", "preprocessing_cpu_seconds",
+            "preprocessing_submitted_at", "preprocessing_wait_started_at", "preprocessing_returned_at",
+            "grpc_deserialize_started_at", "grpc_deserialize_completed_at", "grpc_deserialize_cpu_seconds",
+            "grpc_next_started_at", "grpc_iterator_returned_at")},
     })
 
 
@@ -209,6 +279,8 @@ def sanitize_environment_diagnostics(value: dict) -> dict:
               "current": _safe_frame_metadata(value.get("current"))}
     if value.get("diagnostics_unavailable") is True:
         result["diagnostics_unavailable"] = True
+    if "capture_progress" in value:
+        result["capture_progress"] = _safe_capture_progress(value["capture_progress"])
     kind = value.get("failure_kind")
     if kind is not None:
         result["failure_kind"] = kind if kind in ("timing", "environment", "external", "stream_renewal", "halt") else "external"
@@ -283,6 +355,7 @@ class _HudPreprocessor:
         self._condition = threading.Condition()
         self._frame = None
         self._future = None
+        self._submitted_at = None
         self._stop = False
         self.qos = {}
         self._thread = threading.Thread(target=self._run, name="dawn-hud-preparation", daemon=True)
@@ -294,6 +367,7 @@ class _HudPreprocessor:
                 raise LiveEnvironmentError("HUD preparation already active or closed")
             self._future = Future()
             self._frame = pixels
+            self._submitted_at = time.monotonic()
             self._condition.notify()
             return self._future
 
@@ -314,14 +388,14 @@ class _HudPreprocessor:
                     self._condition.wait()
                 if self._stop:
                     return
-                pixels, future = self._frame, self._future
+                pixels, future, submitted_at = self._frame, self._future, self._submitted_at
                 self._frame = None
             try:
                 started = time.monotonic()
                 cpu_started = time.thread_time_ns()
                 prepared = self._builder.prepare_frame(pixels)
                 cpu = (time.thread_time_ns() - cpu_started) / 1_000_000_000
-                future.set_result((prepared, started, time.monotonic(), cpu))
+                future.set_result((prepared, started, time.monotonic(), cpu, submitted_at))
             except BaseException as error:
                 future.set_exception(error)
             finally:
@@ -354,7 +428,7 @@ class RaceCapture:
     """
 
     def __init__(self, source, vision, calibration: HudCalibration,
-                 timing: TimingConfig | None = None):
+                 timing: TimingConfig | None = None, *, diagnostic_trace: bool = False):
         self.source, self.vision = source, vision
         self.timing = timing or TimingConfig()
         if self.timing.history_hz is None:
@@ -375,7 +449,10 @@ class RaceCapture:
         self._last_gameplay_capture: float | None = None
         self._metrics = deque(maxlen=18000)
         self._recent_frames = deque(maxlen=32)
+        self._diagnostic_frames = deque(maxlen=8192) if diagnostic_trace else None
+        self._diagnostic_frame_total = 0
         self._thread_qos: dict[str, int] = {}
+        self._progress = ("starting", time.monotonic(), None)
         self._preprocessor = _HudPreprocessor(self.builder)
         self._thread = threading.Thread(target=self._run, name="dawn-race-perception", daemon=True)
         try:
@@ -392,13 +469,18 @@ class RaceCapture:
             self._thread_qos = {"capture_" + key: value
                                 for key, value in request_interactive_thread_qos().items()}
             while not self._stop.is_set():
+                self._progress = ("source_read", time.monotonic(), None)
                 frame = self.source.read_latest(period)
                 now = time.monotonic()
                 if frame is None:
                     # Real transports block awaiting a publication. Also bound
                     # idle polling for adapters that return immediately.
+                    self._progress = ("source_idle", now, None)
                     self._stop.wait(min(0.001, period))
                     continue
+                frame_progress = {"sequence_id": frame.sequence_id,
+                                  **{name: getattr(frame, name, None) for name in _CAPTURE_SOURCE_FIELDS}}
+                self._progress = ("source_frame", now, frame_progress)
                 if (type(frame.sequence_id) is not int or frame.sequence_id <= self._last_sequence
                         or not math.isfinite(frame.captured_at)
                         or not math.isfinite(frame.received_at)
@@ -417,18 +499,22 @@ class RaceCapture:
                 self._last_processed_capture = frame.captured_at
                 # Speculate only after gameplay. Prepared pixels carry no
                 # temporal state and are discarded if recognition changes it.
+                self._progress = ("preparation_submit", time.monotonic(), frame_progress)
                 preparation = self._preprocessor.submit(frame.pixels) if previous_gameplay else None
                 recognition_started = time.monotonic()
+                self._progress = ("recognition", recognition_started, frame_progress)
                 recognition_cpu_started = time.thread_time_ns()
                 reading = self.vision.analyze(frame.pixels)
                 recognition_cpu = (time.thread_time_ns() - recognition_cpu_started) / 1_000_000_000
                 recognition_completed = time.monotonic()
                 previous_gameplay = reading.state == "gameplay"
                 if previous_gameplay and preparation is None:
+                    self._progress = ("preparation_submit", time.monotonic(), frame_progress)
                     preparation = self._preprocessor.submit(frame.pixels)
                 history_cpu_started = time.thread_time_ns()
                 # Only publication/state transitions hold the consumer lock.
                 # The sole capture worker owns the expensive HUD builder.
+                self._progress = ("state_update", time.monotonic(), frame_progress)
                 with self._condition:
                     images, valid_frames = None, 0
                     if source_gap or processed_gap or reading.state not in {"gameplay", "terminal"}:
@@ -451,14 +537,21 @@ class RaceCapture:
                              self._latest.invalidations != self._invalidations)):
                         self._latest = None
                 preprocessing_started = preprocessing_completed = preprocessing_cpu = None
+                preprocessing_submitted = preprocessing_wait_started = preprocessing_returned = None
                 if preparation is not None:
-                    prepared, preprocessing_started, preprocessing_completed, preprocessing_cpu = preparation.result()
+                    preprocessing_wait_started = time.monotonic()
+                    self._progress = ("preparation_wait", preprocessing_wait_started, frame_progress)
+                    (prepared, preprocessing_started, preprocessing_completed,
+                     preprocessing_cpu, preprocessing_submitted) = preparation.result()
+                    preprocessing_returned = time.monotonic()
                 if reading.state == "gameplay":
+                    self._progress = ("history", time.monotonic(), frame_progress)
                     images = operation(prepared, timestamp_seconds=frame.captured_at,
                                        sequence_id=frame.sequence_id)
                     valid_frames = self.builder.valid_frames
                 history_cpu = (time.thread_time_ns() - history_cpu_started) / 1_000_000_000
                 history_completed = time.monotonic()
+                self._progress = ("publication", history_completed, frame_progress)
                 with self._condition:
                     # invalidate() may run while building. Never publish a frame
                     # across that boundary; the next frame resets real history.
@@ -480,16 +573,34 @@ class RaceCapture:
                                                 recognition_started, recognition_completed, history_completed,
                                                 getattr(frame, "clock_offset_drift_seconds", None),
                                                 recognition_cpu, history_cpu,
-                                                preprocessing_started, preprocessing_completed, preprocessing_cpu)
+                                                preprocessing_started, preprocessing_completed, preprocessing_cpu,
+                                                preprocessing_submitted, preprocessing_wait_started, preprocessing_returned,
+                                                getattr(frame, "grpc_deserialize_started_at", None),
+                                                getattr(frame, "grpc_deserialize_completed_at", None),
+                                                getattr(frame, "grpc_deserialize_cpu_seconds", None),
+                                                getattr(frame, "grpc_next_started_at", None),
+                                                getattr(frame, "grpc_iterator_returned_at", None))
                     stages = (frame.received_at, self._latest.decoded_at,
                               self._latest.shared_published_at, self._latest.shared_taken_at,
                               recognition_started, recognition_completed, history_completed, published)
                     self._metrics.append((frame.captured_at, published, reading.state, stages,
                                           (recognition_cpu, history_cpu),
-                                          (preprocessing_started, preprocessing_completed, preprocessing_cpu)))
-                    self._recent_frames.append(_snapshot_metadata(self._latest))
+                                          (preprocessing_started, preprocessing_completed, preprocessing_cpu),
+                                          (preprocessing_submitted, preprocessing_wait_started, preprocessing_returned),
+                                          (self._latest.grpc_deserialize_started_at,
+                                           self._latest.grpc_deserialize_completed_at,
+                                           self._latest.grpc_deserialize_cpu_seconds,
+                                           self._latest.grpc_next_started_at,
+                                           self._latest.grpc_iterator_returned_at)))
+                    metadata = _snapshot_metadata(self._latest)
+                    self._recent_frames.append(metadata)
+                    if self._diagnostic_frames is not None:
+                        self._diagnostic_frames.append(metadata)
+                        self._diagnostic_frame_total += 1
                     self._condition.notify_all()
+            self._progress = ("closed", time.monotonic(), None)
         except BaseException as exc:
+            # Keep the last entered stage and frame when an operation fails.
             with self._condition:
                 self._error = exc
                 self._condition.notify_all()
@@ -565,6 +676,54 @@ class RaceCapture:
                         ("preprocessing_cpu", [cpu*1000 for start, end, cpu in preparation])):
                     result.update({f"{name}_{p}_ms": float(np.percentile(samples, q))
                                    for p, q in (("p50", 50), ("p95", 95), ("p99", 99))})
+            # These boundaries distinguish worker dispatch, actual preparation,
+            # and waiting for its result. Completion-to-return also includes
+            # useful recognition running concurrently; it is not a scheduler
+            # delay measurement or evidence of GIL contention by itself.
+            preparation_stages = [
+                (row[6][0], row[5][0], row[5][1], row[6][1], row[6][2])
+                for row in rows if len(row) > 6 and row[6][0] is not None
+            ]
+            for name, start_index, end_index in (
+                    ("preprocessing_dispatch", 0, 1),
+                    ("preprocessing_future_wait", 3, 4),
+                    ("preprocessing_completion_to_return", 2, 4),
+                    ("preprocessing_submit_to_return", 0, 4)):
+                samples = [(times[end_index] - times[start_index]) * 1000
+                           for times in preparation_stages
+                           if (times[start_index] is not None and times[end_index] is not None
+                               and times[end_index] >= times[start_index])]
+                if samples:
+                    result.update({f"{name}_{p}_ms": float(np.percentile(samples, q))
+                                   for p, q in (("p50", 50), ("p95", 95), ("p99", 99))})
+                    result[f"{name}_max_ms"] = max(samples)
+            # The callback starts only once Python executes it. Its timestamp
+            # is not network arrival and cannot exclude an earlier scheduler
+            # or GIL wait. Source ages retain the original clock mapping.
+            grpc_stages = [
+                (row[0], row[7][0], row[7][1], row[7][4], row[3][0], row[7][3], row[7][2])
+                for row in rows if len(row) > 7
+            ]
+            for name, start_index, end_index in (
+                    ("source_to_grpc_deserialize", 0, 1),
+                    ("grpc_deserialize", 1, 2),
+                    ("grpc_deserialize_to_iterator", 2, 3),
+                    ("grpc_iterator_to_receipt", 3, 4),
+                    ("grpc_next_wait", 5, 3)):
+                samples = [(times[end_index] - times[start_index]) * 1000
+                           for times in grpc_stages
+                           if (times[start_index] is not None and times[end_index] is not None
+                               and times[end_index] >= times[start_index])]
+                if samples:
+                    result.update({f"{name}_{p}_ms": float(np.percentile(samples, q))
+                                   for p, q in (("p50", 50), ("p95", 95), ("p99", 99))})
+                    result[f"{name}_max_ms"] = max(samples)
+            grpc_cpu = [times[6] * 1000 for times in grpc_stages
+                        if times[6] is not None and times[6] >= 0]
+            if grpc_cpu:
+                result.update({f"grpc_deserialize_cpu_{p}_ms": float(np.percentile(grpc_cpu, q))
+                               for p, q in (("p50", 50), ("p95", 95), ("p99", 99))})
+                result["grpc_deserialize_cpu_max_ms"] = max(grpc_cpu)
         return result
 
     def reset_metrics(self):
@@ -579,6 +738,45 @@ class RaceCapture:
             return [_safe_frame_metadata(row) for row in self._recent_frames]
         finally:
             self._condition.release()
+
+    def pending_metadata(self) -> dict:
+        """Current worker stage, including work that has not published a frame.
+
+        The worker replaces one tuple and never mutates its per-frame numeric
+        metadata. Reading that reference needs no perception/producer lock.
+        Transport diagnostics are requested only here, outside the hot path;
+        they contain local worker state rather than a device RPC.
+        """
+        stage, entered_at, frame = self._progress
+        observed_at = time.monotonic()
+        source_progress = None
+        try:
+            diagnostics = getattr(self.source, "diagnostics", None)
+            source = diagnostics() if callable(diagnostics) else None
+            if isinstance(source, dict):
+                source_progress = source.get("receive_progress")
+        except Exception:
+            pass
+        return _safe_capture_progress({
+            "stage": stage, "entered_at": entered_at, "observed_at": observed_at, "frame": frame,
+            "worker_error": self._error is not None, "stop_requested": self._stop.is_set(),
+            "source_progress": source_progress,
+        })
+
+    def diagnostic_trace_snapshot(self):
+        """Full bounded scalar observation trace, for explicit post-halt export."""
+        if self._diagnostic_frames is None:
+            return None
+        if not self._condition.acquire(timeout=0.005):
+            return {"available": False, "reason": "perception_trace_lock_busy"}
+        try:
+            rows = list(self._diagnostic_frames)
+            total = self._diagnostic_frame_total
+        finally:
+            self._condition.release()
+        return {"schema_version": 1, "available": True, "capacity": 8192,
+                "total_recorded": total, "overwritten": max(0, total - len(rows)),
+                "entries": [_safe_frame_metadata(row) for row in rows]}
 
     def close(self):
         self._stop.set()
@@ -612,7 +810,8 @@ class LiveRaceEnv:
         self._vision, self._calibration = vision, calibration
         self.timing, self.config = timing or TimingConfig(), config or LiveEnvConfig()
         self.controls = controls or RaceControls()
-        self.capture = RaceCapture(transport, vision, calibration, self.timing)
+        self.capture = RaceCapture(transport, vision, calibration, self.timing,
+                                   diagnostic_trace=self.config.diagnostic_trace)
         self._decision: RaceSnapshot | None = None
         self._episode = 0
         self._stream_epoch = 0
@@ -633,6 +832,8 @@ class LiveRaceEnv:
         self._failure_diagnostics: dict | None = None
         self._failure_frames = None
         self._diagnostic_export_ready = False
+        self._selection_trace = deque(maxlen=8192) if self.config.diagnostic_trace else None
+        self._selection_trace_total = 0
 
     def _info(self, sample: RaceSnapshot) -> dict:
         return {"episode_id": self._episode, "source_sequence_id": sample.sequence_id,
@@ -921,7 +1122,8 @@ class LiveRaceEnv:
             if time.monotonic() >= deadline:
                 raise LiveEnvironmentError("reset deadline reached during stream creation")
             stage = "capture_create"
-            self.capture = RaceCapture(replacement, self._vision, self._calibration, self.timing)
+            self.capture = RaceCapture(replacement, self._vision, self._calibration, self.timing,
+                                       diagnostic_trace=self.config.diagnostic_trace)
             if retired_on_entry:
                 # Optimization ran without a source clock. A new release ACK
                 # and genuine stopped frame must precede any reset UI action.
@@ -949,7 +1151,8 @@ class LiveRaceEnv:
             record = {"failure_latched": True, "failure_kind": "stream_renewal",
                       "renewal_stage": stage, "failed_at": time.monotonic(),
                       "episode_id": self._episode, "stream_epoch": self._stream_epoch,
-                      "current": _snapshot_metadata(sample), "recent_frames": []}
+                      "current": _snapshot_metadata(sample), "recent_frames": [],
+                      "capture_progress": _pending_capture_metadata(capture)}
             try:
                 record["recent_frames"] = capture.recent_metadata()
             except Exception:
@@ -1044,6 +1247,8 @@ class LiveRaceEnv:
                 sample = self.capture.latest(after_sequence=after_sequence, timeout=remaining)
                 observed_at = time.monotonic()
                 if observed_at >= outcome_deadline:
+                    self._trace_selection(sample, observed_at, accepted_at, outcome_deadline,
+                                          expires_at, "deadline_rejected")
                     raise LiveTimingError("no post-action observation before the control/lease deadline")
                 age = observed_at - sample.captured_at
                 # Visual measurement runs before the collector's unchanged
@@ -1053,7 +1258,7 @@ class LiveRaceEnv:
                 # Terminals skip the estimators and keep the original bound.
                 selection_age = self.timing.max_frame_age_seconds
                 if getattr(self, "visual_reward", None) is not None and sample.reading.state == "gameplay":
-                    selection_age = min(selection_age, 0.020)
+                    selection_age = min(selection_age, self.config.max_visual_selection_age_seconds)
                 if (sample.captured_at > accepted_at
                         and 0 <= age < selection_age):
                     if (sample.reading.state == "gameplay"
@@ -1065,13 +1270,20 @@ class LiveRaceEnv:
                         # A later native head may regain four genuine slots.
                         # Wait only inside the ORIGINAL slot/lease deadline;
                         # do not pad history, extend input, or advance reward.
+                        self._trace_selection(sample, observed_at, accepted_at, outcome_deadline,
+                                              expires_at, "history_wait")
                         after_sequence = sample.sequence_id
                         continue
+                    self._trace_selection(sample, observed_at, accepted_at, outcome_deadline,
+                                          expires_at, "selected")
                     break
                 # A newer sequence can still be in-flight before the command,
                 # or too old at this control boundary. Wait for its successor
                 # within the ORIGINAL slot/lease deadline; never feed it to
                 # inference or extend a held action based on stale pixels.
+                self._trace_selection(sample, observed_at, accepted_at, outcome_deadline,
+                                      expires_at, "before_ack" if sample.captured_at <= accepted_at
+                                      else "negative_age" if age < 0 else "stale")
                 after_sequence = sample.sequence_id
             self._fresh(sample)
             if action != HCRAction.COAST and sample.captured_at >= expires_at:
@@ -1140,6 +1352,7 @@ class LiveRaceEnv:
                 "next_control_tick": self._next_tick,
                 "previous": _snapshot_metadata(previous), "current": _snapshot_metadata(current),
                 "recent_frames": [],
+                "capture_progress": _pending_capture_metadata(self.capture),
             }
             try:
                 record["recent_frames"] = recent() if callable(recent) else []
@@ -1167,7 +1380,42 @@ class LiveRaceEnv:
         return sanitize_environment_diagnostics({
             "failure_latched": False, "previous": _snapshot_metadata(self._decision),
             "recent_frames": self.capture.recent_metadata(),
+            "capture_progress": _pending_capture_metadata(self.capture),
         })
+
+    def _trace_selection(self, sample, observed_at, accepted_at, deadline, expires_at, reason):
+        """Bounded scalar-only evidence; never alter the decision or its deadline."""
+        rows = getattr(self, "_selection_trace", None)
+        if rows is None:
+            return
+        try:
+            limit = self.timing.max_frame_age_seconds
+            if self.visual_reward is not None and sample.reading.state == "gameplay":
+                limit = min(limit, self.config.max_visual_selection_age_seconds)
+            rows.append({
+                "stream_epoch": self._stream_epoch, "episode_id": self._episode,
+                "sequence_id": sample.sequence_id, "captured_at": sample.captured_at,
+                "published_at": sample.published_at, "observed_at": observed_at,
+                "accepted_at": accepted_at, "age_seconds": observed_at - sample.captured_at,
+                "selection_limit_seconds": limit, "outcome_deadline": deadline,
+                "next_control_tick": self._next_tick, "action_expires_at": expires_at,
+                "valid_frames": sample.valid_frames, "reason": reason,
+            })
+            self._selection_trace_total += 1
+        except Exception:
+            pass  # Diagnostic failure cannot change live control behavior.
+
+    def selection_trace_snapshot(self):
+        """Export only after collection has halted; no source pixels or credentials."""
+        rows = getattr(self, "_selection_trace", None)
+        if rows is None:
+            return None
+        if not self._halted and not self._closed:
+            raise LiveEnvironmentError("selection trace export requires halted collection")
+        return {"schema_version": 1, "capacity": rows.maxlen,
+                "total_recorded": self._selection_trace_total,
+                "overwritten": max(0, self._selection_trace_total - len(rows)),
+                "entries": [dict(row) for row in rows]}
 
     def _latch_failure_frames(self, **samples):
         # At most four immutable references; no pixel copies, encoding, device
@@ -1231,6 +1479,7 @@ class LiveRaceEnv:
                 "previous": _snapshot_metadata(previous), "halt_entry": _snapshot_metadata(entry),
                 "current": _snapshot_metadata(current), "halt_menu_frame": _snapshot_metadata(menu_frame),
                 "recent_frames": [],
+                "capture_progress": _pending_capture_metadata(self.capture),
             }
             try:
                 recent = getattr(self.capture, "recent_metadata", None)

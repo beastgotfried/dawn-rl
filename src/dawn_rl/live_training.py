@@ -32,6 +32,7 @@ from .fuel_vision import FULL_TOPUP_MINIMUM_FRACTION, FULL_TOPUP_MINIMUM_INCREAS
 from .live_env import LiveEnvironmentError, LiveTimingError, TerminalBeforeDispatch
 from .ppo import PPOTrainer, RolloutBatch
 from .race_vision import RewardUnavailable
+from .thread_runtime import collection_thread_qos
 
 
 class RaceEnvironment(Protocol):
@@ -348,12 +349,17 @@ def _collection_measurements(rows, inference_times, env, *, environment_metrics=
     return metrics
 
 
-_REWARD_COMPONENTS = ("reward_progress", "reward_terminal", "reward_refuel", "reward_stall")
+_LEGACY_REWARD_COMPONENTS = ("reward_progress", "reward_terminal", "reward_refuel", "reward_stall")
+_REWARD_COMPONENTS = (*_LEGACY_REWARD_COMPONENTS, "reward_topple_risk")
+_TOPPLE_MEASUREMENTS = ("topple_risk_dt_seconds", "topple_risk_sustained_seconds",
+                        "topple_risk_sample_count", "topple_risk_outward_degrees",
+                        "topple_risk_outward_rate_deg_s", "topple_risk_charged_seconds",
+                        "topple_penalty_incident_total", "topple_penalty_episode_total")
 _VISUAL_MEASUREMENTS = ("fuel_fraction", "body_angle_deg", "near_vertical_stall_seconds",
                         "stall_penalty_episode_total", "refuel_events_paid", "visual_measurement_ms",
                         "refuel_event_timestamp", "refuel_minimum_increase", "refuel_confirmation_samples",
                         "refuel_confirmation_seconds", "refuel_source_sequence_id", "refuel_detector_version",
-                        "refuel_baseline_fraction", "refuel_minimum_sustained_fraction")
+                        "refuel_baseline_fraction", "refuel_minimum_sustained_fraction", *_TOPPLE_MEASUREMENTS)
 
 
 def _audit_visual_reward(audit: dict, info: dict, reward: float) -> None:
@@ -361,11 +367,12 @@ def _audit_visual_reward(audit: dict, info: dict, reward: float) -> None:
     if not any(name in info for name in _REWARD_COMPONENTS):
         return
     try:
-        components = {name: _finite(info[name], name) for name in _REWARD_COMPONENTS}
+        components = {name: _finite(info[name], name) for name in _LEGACY_REWARD_COMPONENTS}
+        components["reward_topple_risk"] = _finite(info.get("reward_topple_risk", 0.0), "reward_topple_risk")
     except (KeyError, TypeError, ValueError) as exc:
         raise CollectionError("visual reward component accounting is incomplete") from exc
     if (components["reward_terminal"] > 0 or components["reward_refuel"] < 0
-            or components["reward_stall"] > 0
+            or components["reward_stall"] > 0 or components["reward_topple_risk"] > 0
             or not math.isclose(sum(components.values()), reward, abs_tol=1e-8)):
         raise CollectionError("visual reward components disagree with the transition reward")
     if info.get("reward_deferred") is True and any(components.values()):
@@ -373,9 +380,13 @@ def _audit_visual_reward(audit: dict, info: dict, reward: float) -> None:
     audit.update(components)
     for name in _VISUAL_MEASUREMENTS:
         audit[name] = None if info.get(name) is None else _finite(info[name], name)
-    for name in ("stall_penalty_episode_total", "refuel_events_paid"):
+    for name in ("stall_penalty_episode_total", "refuel_events_paid", *_TOPPLE_MEASUREMENTS):
         if audit.get(name) is not None and audit[name] < 0:
             raise CollectionError("visual reward counters must be nonnegative")
+    confirmed = info.get("topple_risk_confirmed", False)
+    if type(confirmed) is not bool:
+        raise CollectionError("topple risk confirmation must be an explicit boolean")
+    audit["topple_risk_confirmed"] = confirmed
     if audit.get("refuel_events_paid") is not None and audit["refuel_events_paid"] % 1:
         raise CollectionError("paid refuel count must be integral")
     if type(info.get("refuel_detected")) is not bool:
@@ -425,7 +436,8 @@ def _audit_visual_reward(audit: dict, info: dict, reward: float) -> None:
     if suppressed not in (None, "ineligible_frame", "distance_deferred"):
         raise CollectionError("unknown visual reward suppression reason")
     audit["visual_reward_suppressed"] = suppressed
-    if suppressed == "ineligible_frame" and (components["reward_refuel"] or components["reward_stall"]):
+    if suppressed == "ineligible_frame" and any(components[name] for name in
+                                                ("reward_refuel", "reward_stall", "reward_topple_risk")):
         raise CollectionError("ineligible frame cannot pay visual reward")
     if components["reward_stall"] < 0:
         if (audit.get("body_angle_deg") is None or info.get("distance_m") is None
@@ -435,6 +447,23 @@ def _audit_visual_reward(audit: dict, info: dict, reward: float) -> None:
                 or audit["stall_penalty_episode_total"]+1e-9 < -components["reward_stall"]):
             raise CollectionError("stall penalty lacks measured posture/distance/time/cap evidence")
         _finite(info["distance_m"], "stall measured distance")
+    if components["reward_topple_risk"] < 0:
+        if any(audit.get(name) is None for name in _TOPPLE_MEASUREMENTS):
+            raise CollectionError("topple risk penalty lacks confirmed pose/time/cap evidence")
+        dt, sustained, samples, outward, rate, charged, incident, total = (
+            audit[name] for name in _TOPPLE_MEASUREMENTS)
+        angle = audit.get("body_angle_deg")
+        penalty = -components["reward_topple_risk"]
+        if (not confirmed or angle is None or not 65 <= abs(angle) <= 180
+                or not 0 < dt <= .25 or sustained < .15-1e-12
+                or samples != 3 or outward < 14-1e-12 or not 0 < rate <= 360
+                or not 0 < charged <= dt+1e-12
+                or charged > max(0., sustained-.15)+1e-12
+                or incident+1e-9 < penalty or total+1e-9 < incident
+                or info.get("distance_m") is None or info.get("reward_deferred") is True
+                or suppressed is not None):
+            raise CollectionError("topple risk penalty evidence violates confirmation bounds")
+        _finite(info["distance_m"], "topple risk measured distance")
 
 
 def _extend_terminal(row: dict, previous_info: dict, extension: TerminalBeforeDispatch) -> dict:
@@ -473,18 +502,24 @@ def _extend_terminal(row: dict, previous_info: dict, extension: TerminalBeforeDi
     if any(name in info or name in row["audit"] for name in _REWARD_COMPONENTS):
         extension_audit = {}
         _audit_visual_reward(extension_audit, info, reward)
-        if not all(name in row["audit"] and name in extension_audit for name in _REWARD_COMPONENTS):
+        if not all(name in row["audit"] and name in extension_audit for name in _LEGACY_REWARD_COMPONENTS):
             raise CollectionError("late terminal changed reward accounting mode")
+        if extension_audit["reward_topple_risk"]:
+            raise CollectionError("late terminal extension cannot charge topple risk")
         audit["pre_terminal_visual_reward_evidence"] = {
-            name: row["audit"].get(name) for name in (*_REWARD_COMPONENTS, *_VISUAL_MEASUREMENTS,
+            name: row["audit"].get(name, 0.0 if name == "reward_topple_risk" else None)
+            for name in (*_REWARD_COMPONENTS, *_VISUAL_MEASUREMENTS,
                 "distance_m", "refuel_detected", "visual_reward_suppressed", "outcome_observation_captured_at",
-                "refuel_detection_mode",
+                "refuel_detection_mode", "topple_risk_confirmed",
                 "outcome_source_sequence_id", "outcome_stream_epoch", "outcome_observation_generation",
                 "outcome_history_invalidations")}
         audit["terminal_extension_components"] = {name: extension_audit[name] for name in _REWARD_COMPONENTS}
         audit.update(extension_audit)
         for name in _REWARD_COMPONENTS:
-            audit[name] = row["audit"][name] + extension_audit[name]
+            audit[name] = row["audit"].get(name, 0.0) + extension_audit[name]
+        if row["audit"].get("reward_topple_risk", 0.0) < 0:
+            for name in (*_TOPPLE_MEASUREMENTS, "topple_risk_confirmed"):
+                audit[name] = row["audit"].get(name)
         # Preserve an event measured in the preceding gameplay part as well.
         audit["refuel_detected"] = row["audit"].get("refuel_detected", False) or extension_audit["refuel_detected"]
         for name in ("refuel_event_timestamp", "refuel_minimum_increase", "refuel_confirmation_samples",
@@ -504,9 +539,16 @@ def collect_rollout(
     """Collect a complete stopped rollout, retaining every discarded attempt's count."""
     attempt = {"phase": "pre_reset", "completed_partial_steps": 0,
                "termination_reason": None, "halt_confirmed": False, "prior_error": None}
+    qos_evidence = {}
     try:
-        return _collect_rollout(trainer, env, config, deadline=deadline, stop_event=stop_event,
-                                clock=clock, _attempt=attempt)
+        with collection_thread_qos() as qos_evidence:
+            rollout = _collect_rollout(trainer, env, config, deadline=deadline, stop_event=stop_event,
+                                       clock=clock, _attempt=attempt)
+        # Restoration and its readback precede any batch reaching PPO.
+        if qos_evidence.get("qos_restore_attempted") and not qos_evidence.get("qos_restore_verified"):
+            raise CollectionError("collection thread scheduling priority restoration was not verified")
+        rollout.metrics["collection_thread_qos"] = dict(qos_evidence)
+        return rollout
     except BaseException as exc:
         # The wrapper also covers post-halt validation, tensor construction,
         # metrics and GC failures. No partially built batch escapes this boundary.
@@ -519,6 +561,10 @@ def collect_rollout(
             exc.collection_failure = sanitize_collection_failure(context)
             exc.discarded_steps = context["completed_partial_steps"]
             exc.halt_confirmed = context["halt_confirmed"]
+            diagnostics = getattr(exc, "collection_diagnostics", None)
+            diagnostics = dict(diagnostics) if isinstance(diagnostics, dict) else {}
+            diagnostics["collection_thread_qos"] = dict(qos_evidence)
+            exc.collection_diagnostics = diagnostics
         except Exception:
             pass  # Diagnostics cannot replace the actual failure.
         raise

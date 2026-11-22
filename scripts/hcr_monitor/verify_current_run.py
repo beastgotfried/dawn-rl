@@ -41,6 +41,36 @@ def checkpoint_metadata(path):
     return value
 
 
+def timing_guard_configuration(configuration):
+    """Describe the saved run configuration without importing model/device code.
+
+    Defaults match TimingConfig and the legacy fixed 20ms visual-selection
+    limit. This reports configured limits, never measured timing performance.
+    """
+    timing = configuration.get('timing') or {}
+    environment = configuration.get('environment') or {}
+    capture_hz = timing.get('capture_hz', 30.0)
+    control_hz = timing.get('control_hz', 20.0)
+    frame_age = timing.get('max_frame_age_seconds', 0.05)
+    selection_age = environment.get('max_visual_selection_age_seconds', 0.020)
+    visual_enabled = 'visual_reward' in configuration
+    return {
+        'capture_hz': capture_hz,
+        'history_hz': timing.get('history_hz') or capture_hz,
+        'control_hz': control_hz,
+        'control_period_seconds': 1.0 / control_hz,
+        'max_frame_age_seconds': frame_age,
+        'max_visual_selection_age_seconds': selection_age,
+        'effective_visual_selection_age_seconds': min(frame_age, selection_age) if visual_enabled else None,
+        'visual_reward_enabled': visual_enabled,
+        'visual_selection_age_source': ('environment.max_visual_selection_age_seconds'
+                                        if 'max_visual_selection_age_seconds' in environment
+                                        else 'legacy_default'),
+        'max_action_age_seconds': timing.get('max_action_age_seconds', 0.10),
+        'max_history_gap_seconds': timing.get('max_history_gap_seconds', 0.075),
+    }
+
+
 def build_report(manifest):
     run = ROOT / manifest['run_dir']
     now = datetime.datetime.now(datetime.timezone.utc)
@@ -66,11 +96,13 @@ def build_report(manifest):
         out['configuration'] = {'path': str((run/'configuration.json').relative_to(ROOT)),
                                 'sha256': actual, 'expected_launch_sha256': expected,
                                 'matches_launch_identity': actual == expected if expected else None,
-                                'timing': configuration.get('timing')}
+                                'timing': configuration.get('timing'),
+                                'timing_guards': timing_guard_configuration(configuration)}
     if readiness is not None:
         out['readiness'] = {key: readiness.get(key) for key in (
             'configuration_complete', 'live_validated', 'training_started', 'blockers',
-            'calibration_sha256', 'capture_hz_target', 'history_hz_target', 'control_hz_target')}
+            'calibration_sha256', 'capture_hz_target', 'history_hz_target', 'control_hz_target',
+            'timing_guards')}
     if validation is not None:
         out['validation'] = {key: validation.get(key) for key in ('passed','failures','measurements')}
     if error is not None:

@@ -124,6 +124,115 @@ def _atomic_write_manifest(path, manifest):
   if os.path.exists(name):os.unlink(name)
 
 
+def _diagnostic_error_type(error):
+ """Fixed diagnostic categories only; never serialize arbitrary error text."""
+ for kind in (KeyboardInterrupt,SystemExit,MemoryError,TimeoutError,OSError,ValueError,TypeError,RuntimeError):
+  if isinstance(error,kind):return kind.__name__
+ return 'ExternalError'
+
+
+def _atomic_write_diagnostics(path, payload):
+ """Bounded post-halt evidence replaces the previous file atomically."""
+ descriptor,name=tempfile.mkstemp(prefix=path.name+'.',suffix='.tmp',dir=path.parent)
+ try:
+  with os.fdopen(descriptor,'w') as output:
+   json.dump(payload,output,separators=(',',':'),allow_nan=False)
+   output.write('\n');output.flush();os.fsync(output.fileno())
+  os.replace(name,path)
+ finally:
+  if os.path.exists(name):os.unlink(name)
+
+
+def _export_capture_diagnostics(run, env, *, collection_index, passed):
+ """Export current-epoch scalar traces only after confirmed halt or close.
+
+ The collector has already attempted release. If that did not establish the
+ stopped flag, write only an unavailable marker; never snapshot a large ring
+ before control release. Diagnostic errors cannot admit a failed collection.
+ """
+ errors={}
+ payload={'schema_version':1,'kind':'post_collection_capture_diagnostics',
+          'collection_index':collection_index,'passed':passed,'available':False,
+          'observed_at_utc':datetime.datetime.now(datetime.timezone.utc).isoformat(),
+          'observed_at_monotonic':time.monotonic()}
+ status={'available':False,'diagnostic_error_types':errors}
+ try:
+  transport=getattr(env,'transport',None)
+  native=getattr(transport,'transport',transport)
+  native_enabled=getattr(getattr(native,'config',None),'diagnostic_trace',False) is True
+  perception_enabled=getattr(getattr(env,'config',None),'diagnostic_trace',False) is True
+  halted=getattr(env,'_halted',False) is True
+  closed=getattr(env,'_closed',False) is True
+  epoch=getattr(env,'_stream_epoch',None)
+  payload.update(stream_epoch=epoch if type(epoch) is int else None,
+                 halted=halted,closed=closed,
+                 trace_configuration={'native':native_enabled,'perception':perception_enabled})
+  if not native_enabled and not perception_enabled:
+   payload['reason']='trace_disabled'
+  elif not halted and not closed:
+   payload['reason']='halt_or_close_unconfirmed'
+  else:
+   fields=[]
+   if native_enabled:
+    fields.append(('capture_trace',native,'capture_trace_snapshot'))
+   if perception_enabled:
+    fields.extend((('perception_trace',getattr(env,'capture',None),'diagnostic_trace_snapshot'),
+                   ('selection_trace',env,'selection_trace_snapshot')))
+   complete=True
+   for field,owner,method in fields:
+    try:
+     operation=getattr(owner,method,None)
+     value=operation() if callable(operation) else None
+     if not isinstance(value,dict):value={'available':False,'reason':'trace_unavailable'}
+     payload[field]=value
+     complete=complete and value.get('available') is not False
+    except BaseException as error:
+     errors[field]=_diagnostic_error_type(error)
+     payload[field]={'available':False,'reason':'trace_export_failed'}
+     complete=False
+   payload['available']=complete
+  status.update(available=payload['available'],reason=payload.get('reason'),stream_epoch=payload.get('stream_epoch'))
+ except BaseException as error:
+  errors['capture_export']=_diagnostic_error_type(error)
+  payload['reason']='trace_export_failed'
+ payload['diagnostic_error_types']=dict(errors)
+ targets=[('latest_file',run/'capture-diagnostics-latest.json')]
+ if not passed:targets.append(('failure_file',run/'capture-diagnostics-failure.json'))
+ for key,path in targets:
+  try:
+   if key=='failure_file' and path.exists():
+    status[key]=path.name;status['existing_failure_preserved']=True
+    continue
+   _atomic_write_diagnostics(path,payload)
+   status[key]=path.name
+  except BaseException as error:
+   errors[key]=_diagnostic_error_type(error)
+   status['available']=False
+   status['reason']='trace_write_failed'
+ return status
+
+
+def _record_collection_profile(run, env, record, *, gc_events, inference, image_copy, collections, diagnostic_errors):
+ """Never replace a collector result/error with a post-halt reporting failure."""
+ try:
+  record['capture_diagnostics']=_export_capture_diagnostics(
+      run,env,collection_index=len(collections),passed=record['passed'])
+ except BaseException as error:
+  record['capture_diagnostics']={'available':False,'diagnostic_error_types':{'export':_diagnostic_error_type(error)}}
+ try:
+  collections.append(record)
+  payload={'automatic_gc_enabled':gc.isenabled(),'gc':list(gc_events),
+           'inference':list(inference),'image_copy':list(image_copy),'collections':collections,
+           'diagnostic_write_errors':list(diagnostic_errors)}
+  _atomic_write_diagnostics(run/'runtime-profile.json',payload)
+ except BaseException as error:
+  # Retain a fixed category for the next successful profile write. A failing
+  # filesystem cannot itself guarantee a durable report of its own failure.
+  try:diagnostic_errors.append({'collection_index':len(collections)-1,'operation':'runtime_profile_write',
+                                'error_type':_diagnostic_error_type(error)})
+  except BaseException:pass
+
+
 def _validate_post_failure_cleanup(manifest, previous_state, resume, old_command, *, new_window):
  """Require fresh, independently collected release/stopped-state evidence.
 
@@ -303,6 +412,335 @@ def _startup_failure_predecessor(manifest, previous, resume, old_command, *, new
                                   'scope':'unchanged learner resumed before failed startup validation'}}
 
 
+def _checkpoint_artifact_path(value, label, *, directory=False):
+ """Resolve proof inputs inside this repository's existing artifact tree."""
+ _require(isinstance(value,(str,Path)) and str(value).strip(),label+' path is missing')
+ path=Path(value)
+ _require('..' not in path.parts,label+' path contains traversal')
+ root=Path.cwd().resolve();artifacts=root/'artifacts';resolved=path.resolve()
+ _require(artifacts.is_dir() and artifacts.resolve()==artifacts
+          and resolved!=artifacts and artifacts in resolved.parents,
+          label+' must resolve beneath repository artifacts')
+ _require(resolved.is_dir() if directory else resolved.is_file(),label+' path is missing')
+ return resolved
+
+
+def _checkpoint_events(path):
+ raw=path.read_bytes()
+ _require(raw.endswith(b'\n'),'checkpoint provenance contains an unfinished event')
+ rows=[json.loads(line) for line in raw.splitlines() if line.strip()]
+ _require(rows and all(isinstance(row,dict) for row in rows),'checkpoint provenance contains invalid events')
+ return rows
+
+
+def _validate_completed_checkpoint_chain(manifest, previous, previous_state, resume, evidence):
+ """Prove a bounded chain of untrained initial checkpoints from completed learning.
+
+ Older edges are reconstructed hash/equality proofs, not invented launch
+ telemetry. The final edge is additionally anchored to the current manifest.
+ Failed status, partial rows and the completed origin are never rewritten.
+ """
+ counter_names=('policy_version','optimizer_steps','rollouts_processed','transitions_processed')
+ _require(type(evidence.get('schema_version')) is int and evidence['schema_version']==2,
+          'unsupported inherited-checkpoint chain schema')
+ _require(evidence.get('from_run_dir')==str(previous),'checkpoint chain is for another failure')
+ current=_checkpoint_artifact_path(previous,'current failed run',directory=True)
+ origin=_checkpoint_artifact_path(evidence.get('origin_run_dir'),'completed origin',directory=True)
+ _require(origin!=current,'checkpoint chain origin cannot be its failed successor')
+ chain=evidence.get('inheritance_chain')
+ _require(isinstance(chain,list) and 1<=len(chain)<=32,'checkpoint chain must contain1..32failed successors')
+ bound={}
+ def bind(path,digest,label):
+  path=_checkpoint_artifact_path(path,label)
+  _require(isinstance(digest,str) and len(digest)==64 and digest==_sha256(path),
+           'checkpoint chain evidence changed: '+label)
+  _require(path not in bound or bound[path]==digest,'conflicting checkpoint evidence hashes')
+  bound[path]=digest
+  return path
+ def record(run,filename,digest):
+  value=json.loads(bind(run/filename,digest,str(run/filename)).read_text())
+  _require(isinstance(value,dict),'checkpoint record must be an object')
+  return value
+ def same_counters(value):
+  return (isinstance(value,dict) and value.keys()==counters.keys()
+          and all(type(value.get(k)) is int and value[k]==counters[k] for k in counter_names))
+ original=record(origin,'status.json',evidence.get('origin_status_sha256'))
+ origin_events=_checkpoint_events(bind(origin/'events.jsonl',evidence.get('origin_events_sha256'),'origin events'))
+ _require(type(original.get('updates_completed')) is int and original['updates_completed']>0,
+          'checkpoint chain origin has no completed update')
+ origin_durable=original.get('durable_checkpoint') or {}
+ counters=origin_durable.get('learner_counters')
+ _require(isinstance(counters,dict) and set(counters)==set(counter_names)
+          and all(type(counters[k]) is int and counters[k]>=0 for k in counter_names),
+          'completed origin counters are incomplete')
+ _require(same_counters(original.get('learner_counters')),'completed origin status counters differ')
+ origin_checkpoint=bind(original.get('last_checkpoint'),evidence.get('origin_checkpoint_sha256'),'completed origin checkpoint')
+ _require(_checkpoint_artifact_path(origin_durable.get('path'),'origin durable checkpoint')==origin_checkpoint
+          and origin_durable.get('sha256')==bound[origin_checkpoint],
+          'completed origin checkpoint identity disagrees with status')
+ updates=[row for row in origin_events if row.get('event')=='update_completed']
+ _require(len(updates)==original['updates_completed'] and updates[-1].get('updated') is True
+          and updates[-1].get('policy_version')==counters['policy_version']
+          and updates[-1].get('total_optimizer_steps')==counters['optimizer_steps'],
+          'completed origin update events disagree with durable learning')
+ _require(origin_events[-1].get('event')=='run_finished'
+          and origin_events[-1].get('status')==original.get('status')
+          and origin_events[-1].get('updates_completed')==original['updates_completed']
+          and origin_events[-1].get('durable_checkpoint')==origin_durable,
+          'completed origin lacks a matching final event')
+ predecessor,predecessor_checkpoint,predecessor_durable=origin,origin_checkpoint,origin_durable
+ seen={origin};nodes=[]
+ for index,node in enumerate(chain):
+  _require(isinstance(node,dict),'checkpoint chain node must be an object')
+  run=_checkpoint_artifact_path(node.get('run_dir'),'chain run',directory=True)
+  _require(run not in seen,'checkpoint chain repeats a run or contains a cycle')
+  seen.add(run)
+  _require(_checkpoint_artifact_path(node.get('predecessor_run_dir'),'chain predecessor',directory=True)==predecessor,
+           'checkpoint chain predecessor is out of order')
+  loaded=bind(node.get('resumed_checkpoint'),node.get('resumed_checkpoint_sha256'),'resumed predecessor checkpoint')
+  _require(bound[loaded]==bound[predecessor_checkpoint],'checkpoint chain edge differs from predecessor durable bytes')
+  state=record(run,'status.json',node.get('status_sha256'))
+  validation=record(run,'validation.json',node.get('validation_sha256'))
+  readiness=record(run,'readiness.json',node.get('readiness_sha256'))
+  configuration=record(run,'configuration.json',node.get('configuration_sha256'))
+  events=_checkpoint_events(bind(run/'events.jsonl',node.get('events_sha256'),'failed successor events'))
+  initial=bind(run/'checkpoint-initial.pt',node.get('initial_checkpoint_sha256'),'failed successor initial checkpoint')
+  _require(not (run/'checkpoint-latest.pt').exists(),'untrained successor unexpectedly has a later checkpoint')
+  _require(state.get('status')=='failed' and state.get('training_started') is False
+           and type(state.get('updates_completed')) is int and state['updates_completed']==0
+           and type(state.get('transitions_collected')) is int and state['transitions_collected']==0
+           and type(state.get('collection_retries')) is int and state['collection_retries']==0
+           and type(state.get('limits',{}).get('max_collection_retries')) is int
+           and state['limits']['max_collection_retries']==0,
+           'checkpoint chain successor is not an untrained zero-retry failure')
+  durable=state.get('durable_checkpoint') or {}
+  _require(all(same_counters(value) for value in
+               (state.get('initial_counters'),state.get('learner_counters'),durable.get('learner_counters'))),
+           'checkpoint chain successor counters differ from completed origin')
+  _require(_checkpoint_artifact_path(state.get('last_checkpoint'),'successor last checkpoint')==initial
+           and _checkpoint_artifact_path(durable.get('path'),'successor durable checkpoint')==initial
+           and durable.get('sha256')==bound[initial],
+           'checkpoint chain successor last durable is not its initial checkpoint')
+  _require(validation.get('passed') is True and type(validation.get('optimizer_updates')) is int
+           and validation['optimizer_updates']==0,'successor lacks passed no-learning startup validation')
+  _require(readiness.get('training_started') is False and readiness.get('configuration_complete') is True,
+           'successor readiness does not prove untrained configured startup')
+  _require(sum(row.get('event')=='run_started' and same_counters(row.get('initial_counters')) for row in events)==1
+           and not any(row.get('event') in {'transition','rollout_collected','update_completed'} for row in events),
+           'zero-update successor contains completed collection or learning events')
+  final=events[-1]
+  _require(final.get('event')=='run_finished' and final.get('status')=='failed'
+           and type(final.get('updates_completed')) is int and final['updates_completed']==0
+           and type(final.get('transitions_collected')) is int and final['transitions_collected']==0
+           and final.get('durable_checkpoint')==durable,
+           'zero-update successor lacks a matching final durable event')
+  _require(_timestamp(predecessor_durable.get('saved_at_utc'))<=_timestamp(state.get('started_at_utc'))
+           <=_timestamp(durable.get('saved_at_utc')),'checkpoint chain is not chronological')
+  if index==len(chain)-1:
+   _require(run==current and state==previous_state,'checkpoint chain does not end at the current failed run')
+   _require(_checkpoint_artifact_path(manifest.get('last_predecessor_run'),'manifest predecessor',directory=True)==predecessor,
+            'last checkpoint chain edge differs from manifest predecessor')
+   _require(_checkpoint_artifact_path(manifest.get('resume_checkpoint'),'manifest resume checkpoint')==loaded,
+            'last checkpoint chain edge differs from recorded resume path')
+   target=bind(resume,bound[initial],'requested recovery checkpoint')
+   _require(bound[target]==durable['sha256'],'recovery checkpoint differs from failed durable initial')
+  nodes.append((run,initial,readiness,configuration))
+  predecessor,predecessor_checkpoint,predecessor_durable=run,initial,durable
+ # Import/read tensors only when this explicit proof is invoked at preflight.
+ # No model, optimizer, transport, or RNG restoration is constructed.
+ import torch
+ def load(path):
+  value=torch.load(path,map_location='cpu',weights_only=True)
+  _require(isinstance(value,dict) and value.get('format_version')==1
+           and value.get('checkpoint_type')=='hud_ppo_learner','unsupported chain checkpoint payload')
+  _require(all(type(value.get(k)) is int and value[k]==counters[k] for k in counter_names),
+           'actual chain checkpoint counters differ from completed learning')
+  for key in ('shuffle_rng_state','torch_cpu_rng_state'):
+   state=value.get(key)
+   _require(isinstance(state,torch.Tensor) and state.dtype==torch.uint8 and state.ndim==1,
+            'invalid chain checkpoint RNG state')
+  mps=value.get('torch_mps_rng_state')
+  _require(mps is None or (isinstance(mps,torch.Tensor) and mps.dtype==torch.uint8 and mps.ndim==1),
+           'invalid chain checkpoint MPS RNG state')
+  return value
+ def same(left,right):
+  if isinstance(left,torch.Tensor):
+   return (isinstance(right,torch.Tensor) and left.dtype==right.dtype and left.shape==right.shape
+           and torch.equal(left,right) and (not left.is_floating_point() or bool(torch.isfinite(left).all())))
+  if type(left) is not type(right):return False
+  if isinstance(left,dict):return left.keys()==right.keys() and all(same(left[k],right[k]) for k in left)
+  if isinstance(left,(list,tuple)):return len(left)==len(right) and all(same(a,b) for a,b in zip(left,right))
+  if isinstance(left,float) and not math.isfinite(left):return False
+  return left==right
+ completed=load(origin_checkpoint);prior=completed;migrations=[]
+ invariant_fields=('model_type','model_config','action_names','source_device','model_state','optimizer_state','shuffle_rng_state')
+ for run,initial,readiness,configuration in nodes:
+  inherited=load(initial)
+  _require(completed.keys()==inherited.keys()
+           and all(k in completed for k in invariant_fields)
+           and all(same(completed[k],inherited[k]) for k in completed
+                   if k not in {'ppo_config','torch_cpu_rng_state','torch_mps_rng_state'}),
+           'actual inherited model, optimizer, or shuffle state differs from completed origin')
+  old_ppo,new_ppo=prior.get('ppo_config'),inherited.get('ppo_config')
+  learner=readiness.get('learner_configuration') or {}
+  _require(isinstance(old_ppo,dict) and isinstance(new_ppo,dict) and old_ppo.keys()==new_ppo.keys(),
+           'checkpoint PPO configuration fields differ')
+  changes={k:{'previous':old_ppo[k],'effective':new_ppo[k]} for k in old_ppo if not same(old_ppo[k],new_ppo[k])}
+  _require(set(changes)<={'gamma','gae_lambda'},'checkpoint chain changed non-discount PPO configuration')
+  _require(all(type(new_ppo.get(k)) in (int,float) and math.isfinite(new_ppo[k]) and 0<=new_ppo[k]<=1
+               for k in ('gamma','gae_lambda')),'checkpoint discount is invalid')
+  _require(learner.get('resumed') is True
+           and same(learner.get('checkpoint_ppo'),old_ppo)
+           and same(learner.get('effective_ppo'),new_ppo)
+           and same(configuration.get('ppo'),new_ppo)
+           and same(learner.get('discount_overrides'),changes),
+           'checkpoint discounts differ from saved configuration or explicit readiness migration')
+  _require(type(learner.get('discount_override_requested')) is bool
+           and (not changes or learner['discount_override_requested'] is True),
+           'changed checkpoint discounts lack recorded explicit override')
+  if changes:migrations.append({'run_dir':str(run.relative_to(Path.cwd().resolve())),'discount_overrides':changes})
+  prior=inherited
+ for path,digest in bound.items():
+  _require(_sha256(path)==digest,'checkpoint chain evidence changed during verification: '+str(path))
+ return {'schema_version':2,'origin_run_dir':str(origin.relative_to(Path.cwd().resolve())),
+         'learner_counters':dict(counters),'origin_checkpoint_sha256':bound[origin_checkpoint],
+         'initial_checkpoint_sha256':bound[nodes[-1][1]],'inherited_zero_update_runs':len(nodes),
+         'model_optimizer_and_shuffle_state_equal':True,'discount_migrations':migrations,
+         'failed_run_completed_updates':0,
+         'provenance_scope':'Older edges reconstructed from hash-bound checkpoints and records; final edge additionally matches manifest predecessor and resume path.',
+         'rng_scope':'Action RNG may advance during no-learning validation; each saved initial action RNG is retained. Shuffle RNG is unchanged.'}
+
+
+def _validate_completed_initial_checkpoint(manifest, previous, previous_state, resume):
+ """Admit unchanged completed learning inherited before a failed first rollout.
+
+ A post-validation zero-update run is not a startup failure. Its initial
+ checkpoint may reserialize the completed predecessor and advance action RNG
+ during validation, but must retain exactly the completed model/optimizer.
+ This check returns provenance only; no historical counters/status are changed.
+ """
+ evidence=manifest.get('recovery_validation',{}).get('completed_checkpoint_origin')
+ if isinstance(evidence,dict) and evidence.get('schema_version')==2:
+  return _validate_completed_checkpoint_chain(manifest,previous,previous_state,resume,evidence)
+ _require(isinstance(evidence,dict) and evidence.get('schema_version')==1,
+          'zero-update failure needs explicit completed-checkpoint provenance')
+ _require(previous_state.get('status')=='failed'
+          and type(previous_state.get('updates_completed')) is int and previous_state['updates_completed']==0
+          and type(previous_state.get('transitions_collected')) is int and previous_state['transitions_collected']==0,
+          'inherited checkpoint admission requires a zero-update failed run')
+ _require(previous_state.get('collection_retries')==0
+          and previous_state.get('limits',{}).get('max_collection_retries')==0,
+          'inherited checkpoint predecessor used collection retries')
+ _require(evidence.get('from_run_dir')==str(previous),'completed-checkpoint provenance is for another failure')
+ origin=Path(evidence.get('origin_run_dir','missing'))
+ _require(origin.resolve()!=previous.resolve()
+          and origin.resolve()==Path(manifest.get('last_predecessor_run','missing')).resolve(),
+          'completed-checkpoint origin differs from the recorded predecessor')
+ initial=previous/'checkpoint-initial.pt'
+ paths={
+  'failed_status_sha256':previous/'status.json',
+  'failed_events_sha256':previous/'events.jsonl',
+  'validation_sha256':previous/'validation.json',
+  'initial_checkpoint_sha256':initial,
+  'origin_status_sha256':origin/'status.json',
+  'origin_events_sha256':origin/'events.jsonl',
+ }
+ for key,path in paths.items():
+  _require(path.is_file() and evidence.get(key)==_sha256(path),'completed-checkpoint evidence changed: '+key)
+ _require(not (previous/'checkpoint-latest.pt').exists(),'zero-update failure unexpectedly has a later checkpoint')
+ original=json.loads(paths['origin_status_sha256'].read_text())
+ validation=json.loads(paths['validation_sha256'].read_text())
+ _require(validation.get('passed') is True and validation.get('optimizer_updates')==0,
+          'zero-update failure lacks successful no-learning startup validation')
+ _require(type(original.get('updates_completed')) is int and original['updates_completed']>0,
+          'checkpoint origin has no completed update')
+ durable=previous_state.get('durable_checkpoint') or {}
+ origin_durable=original.get('durable_checkpoint') or {}
+ counters=durable.get('learner_counters')
+ counter_names=('policy_version','optimizer_steps','rollouts_processed','transitions_processed')
+ _require(isinstance(counters,dict) and all(type(counters.get(key)) is int and counters[key]>=0 for key in counter_names),
+          'inherited durable learner counters are incomplete')
+ _require(counters==previous_state.get('initial_counters')==previous_state.get('learner_counters')
+          ==origin_durable.get('learner_counters'),
+          'inherited counters differ from the completed predecessor')
+ _require(Path(previous_state.get('last_checkpoint','missing')).resolve()==initial.resolve()
+          ==Path(durable.get('path','missing')).resolve(),
+          'zero-update last durable checkpoint is not its original initial checkpoint')
+ _require(durable.get('sha256')==evidence['initial_checkpoint_sha256']==_sha256(resume),
+          'resume differs from the preserved durable initial checkpoint')
+ origin_checkpoint=Path(original.get('last_checkpoint','missing'))
+ _require(origin_checkpoint.is_file()
+          and origin_checkpoint.resolve()==Path(origin_durable.get('path','missing')).resolve(),
+          'completed origin durable checkpoint is missing or inconsistent')
+ paths['origin_checkpoint_sha256']=origin_checkpoint
+ _require(evidence.get('origin_checkpoint_sha256')==origin_durable.get('sha256')==_sha256(origin_checkpoint),
+          'completed origin checkpoint identity changed')
+ loaded_from=Path(manifest.get('resume_checkpoint','missing'))
+ _require(loaded_from.is_file() and _sha256(loaded_from)==evidence['origin_checkpoint_sha256'],
+          'failed run was not recorded as resuming the completed origin checkpoint')
+ _require(_timestamp(origin_durable.get('saved_at_utc'))<=_timestamp(previous_state.get('started_at_utc'))
+          <=_timestamp(durable.get('saved_at_utc')),
+          'completed checkpoint provenance is not chronological')
+ def events(path):
+  raw=path.read_bytes()
+  _require(raw.endswith(b'\n'),'checkpoint provenance contains an unfinished event')
+  rows=[json.loads(line) for line in raw.splitlines() if line.strip()]
+  _require(all(isinstance(row,dict) for row in rows),'checkpoint provenance contains invalid events')
+  return rows
+ failed_events=events(paths['failed_events_sha256'])
+ origin_events=events(paths['origin_events_sha256'])
+ _require(sum(row.get('event')=='run_started' and row.get('initial_counters')==counters for row in failed_events)==1
+          and not any(row.get('event') in {'transition','rollout_collected','update_completed'} for row in failed_events),
+          'zero-update failure contains completed collection or learning evidence')
+ _require(failed_events and failed_events[-1].get('event')=='run_finished'
+          and failed_events[-1].get('status')=='failed'
+          and failed_events[-1].get('updates_completed')==0
+          and failed_events[-1].get('transitions_collected')==0
+          and failed_events[-1].get('durable_checkpoint')==durable,
+          'zero-update failure lacks a matching final durable record')
+ updates=[row for row in origin_events if row.get('event')=='update_completed']
+ _require(len(updates)==original['updates_completed'] and updates[-1].get('updated') is True
+          and updates[-1].get('policy_version')==counters['policy_version']
+          and updates[-1].get('total_optimizer_steps')==counters['optimizer_steps'],
+          'completed origin update publication does not match inherited learning')
+ _require(origin_events and origin_events[-1].get('event')=='run_finished'
+          and origin_events[-1].get('durable_checkpoint')==origin_durable,
+          'completed origin lacks a matching final durable record')
+ # Restricted deserialization reads tensors/primitive containers only. No model,
+ # optimizer, native transport, device interface, or RNG restoration is created.
+ import torch
+ inherited=torch.load(initial,map_location='cpu',weights_only=True)
+ completed=torch.load(origin_checkpoint,map_location='cpu',weights_only=True)
+ _require(isinstance(inherited,dict) and isinstance(completed,dict)
+          and inherited.get('format_version')==completed.get('format_version')==1
+          and inherited.get('checkpoint_type')==completed.get('checkpoint_type')=='hud_ppo_learner',
+          'unsupported completed-checkpoint payload')
+ _require(all(type(inherited.get(key)) is int and type(completed.get(key)) is int
+              and inherited[key]==completed[key]==counters[key] for key in counter_names),
+          'actual checkpoint counters differ from retained completed counters')
+ def same(left,right):
+  if isinstance(left,torch.Tensor):
+   return (isinstance(right,torch.Tensor) and left.dtype==right.dtype and left.shape==right.shape
+           and torch.equal(left,right)
+           and (not left.is_floating_point() or bool(torch.isfinite(left).all())))
+  if type(left) is not type(right):return False
+  if isinstance(left,dict):return left.keys()==right.keys() and all(same(left[key],right[key]) for key in left)
+  if isinstance(left,(list,tuple)):return len(left)==len(right) and all(same(a,b) for a,b in zip(left,right))
+  return left==right
+ fields=('model_type','model_config','ppo_config','action_names','source_device',
+         'model_state','optimizer_state','shuffle_rng_state')
+ _require(all(key in inherited and key in completed and same(inherited[key],completed[key]) for key in fields),
+          'initial model, optimizer, configuration, or shuffle state differs from completed learning')
+ for key,path in paths.items():
+  _require(evidence.get(key)==_sha256(path),'checkpoint evidence changed during verification: '+key)
+ _require(_sha256(resume)==evidence['initial_checkpoint_sha256'],'resume changed during checkpoint verification')
+ return {'origin_run_dir':str(origin),'learner_counters':dict(counters),
+         'initial_checkpoint_sha256':evidence['initial_checkpoint_sha256'],
+         'origin_checkpoint_sha256':evidence['origin_checkpoint_sha256'],
+         'model_optimizer_and_configuration_equal':True,'failed_run_completed_updates':0,
+         'rng_scope':'Action RNG may advance during no-learning startup validation; saved initial RNG is preserved.'}
+
+
 def _preflight(manifest, run, resume, *, new_window):
  old_command=subprocess.run(['ps','-p',str(manifest['pid']),'-o','command='],capture_output=True,text=True).stdout
  if manifest['process_command_marker'] in old_command:raise RuntimeError('Existing trainer still active')
@@ -331,7 +769,7 @@ def _preflight(manifest, run, resume, *, new_window):
  if new_window or not previous_state.get('environment_closed'):
   _validate_post_failure_cleanup(manifest,previous_state,resume,old_command,new_window=new_window)
  if not previous_state.get('updates_completed') and not previous_state.get('startup_failure'):
-  raise RuntimeError('Previous run has no completed update')
+  _validate_completed_initial_checkpoint(manifest,previous,previous_state,resume)
  if resume.read_bytes()!=Path(previous_state['last_checkpoint']).read_bytes():raise RuntimeError('Resume checkpoint is not the last completed policy')
  expected_calibration=manifest['calibration_sha256']
  config_path=Path(manifest['config'])
@@ -356,6 +794,9 @@ def main():
  manifest_path=Path('artifacts/native-session-002/active-monitor.json')
  manifest=json.loads(manifest_path.read_text())
  run,resume=Path(options.run_dir),Path(options.resume)
+ # The narrow inherited-checkpoint check may deserialize tensors during
+ # --check, so configure CPU runtime before any possible Torch import.
+ os.environ.update(_runtime_settings(manifest)['cpu_runtime_environment'])
  _preflight(manifest,run,resume,new_window=options.new_window)
  if options.check:
   print('Recovery preflight passed; no device connection or training started')
@@ -365,7 +806,7 @@ def main():
  import dawn_rl.live_training as training
  from dawn_rl.live_cli import main as live_main
  # Serialize actual launches and repeat all checks against the current manifest.
- # --check reaches neither this lock nor any manifest write or training import.
+ # --check reaches neither this lock nor any manifest write or trainer creation.
  with manifest_path.with_suffix('.lock').open('a') as lock:
   fcntl.flock(lock.fileno(),fcntl.LOCK_EX)
   manifest=json.loads(manifest_path.read_text())
@@ -393,6 +834,7 @@ def main():
   manifest['launch_configuration_identity']={'path':manifest['config'],'sha256':config_hash,'validated_at_utc':now.isoformat()}
   _atomic_write_manifest(manifest_path,manifest)
  gc_events=deque(maxlen=2000);inference=deque(maxlen=2000);image_copy=deque(maxlen=2000);collections=[]
+ diagnostic_errors=deque(maxlen=32)
  gc_starts={}
  def record_gc(phase,info):
   now=time.monotonic();generation=info['generation']
@@ -410,12 +852,17 @@ def main():
   try:
    result=original_collect(*args,**kwargs);passed=True;return result
   finally:
-   collections.append({'start':before,'end':time.monotonic(),'passed':passed})
    # Original collector has already attempted halt/release. No I/O in callbacks
    # or in the live action/perception loop.
-   if run.exists():
-    payload={'automatic_gc_enabled':gc.isenabled(),'gc':list(gc_events),'inference':list(inference),'image_copy':list(image_copy),'collections':collections}
-    (run/'runtime-profile.json').write_text(json.dumps(payload,separators=(',',':'))+'\n')
+   try:
+    env=args[1] if len(args)>1 else kwargs.get('env')
+    _record_collection_profile(run,env,{'start':before,'end':time.monotonic(),'passed':passed},
+       gc_events=gc_events,inference=inference,image_copy=image_copy,collections=collections,
+       diagnostic_errors=diagnostic_errors)
+   except BaseException:
+    # Last-resort diagnostic failures must not replace the original collector
+    # outcome, including an exception raised before halt could be confirmed.
+    pass
  training._sample=profile_function(training._sample,inference)
  training._images=profile_function(training._images,image_copy)
  training.collect_rollout=collect

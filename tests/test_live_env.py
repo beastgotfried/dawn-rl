@@ -131,7 +131,8 @@ class Vision:
     def analyze(self, pixels):
         state = {1: "menu", 2: "gameplay", 3: "paused", 4: "terminal", 5: "unknown"}[int(pixels[0, 0, 0])]
         return SimpleNamespace(state=state, distance_m=float(pixels[0, 0, 1]) if state == "gameplay" else None,
-                               confidence=1.0, terminal_reason="crash" if state == "terminal" else None)
+                               confidence=1.0, state_confidence=1.0,
+                               terminal_reason="crash" if state == "terminal" else None)
 
 
 class Reward:
@@ -240,6 +241,34 @@ def test_continuous_capture_and_held_action_transition(live):
     assert env.metrics()["observations_processed"] >= 3
 
 
+def test_opt_in_perception_trace_retains_full_collection_after_clean_halt():
+    transport = Transport()
+    env = LiveRaceEnv(transport, Vision(), Reward(), CALIBRATION,
+                      timing=TimingConfig(capture_hz=60, history_hz=30, control_hz=10,
+                                          max_frame_age_seconds=.06, max_action_age_seconds=.2),
+                      config=LiveEnvConfig(diagnostic_trace=True))
+    try:
+        env.reset()
+        for _ in range(8):
+            env.step(HCRAction.COAST)
+        env.halt()
+        assert transport.state == "paused" and transport.action == HCRAction.COAST
+        trace = env.capture.diagnostic_trace_snapshot()
+        assert trace['available'] and trace['total_recorded'] > 32
+        assert trace['overwritten'] == 0
+        assert len(trace['entries']) == trace['total_recorded']
+        assert len(env.capture.recent_metadata()) == 32
+        sequences = [row['sequence_id'] for row in trace['entries']]
+        assert sequences == sorted(set(sequences))
+        assert all('diagnostic_pixels' not in row and 'images' not in row for row in trace['entries'])
+        json.dumps(trace, allow_nan=False)
+        env.capture.reset_metrics()
+        assert env.capture.diagnostic_trace_snapshot()['entries'][:len(sequences)] == trace['entries']
+        assert len(env.selection_trace_snapshot()['entries']) == 8
+    finally:
+        env.close()
+
+
 def test_rejected_sampled_action_aborts_and_releases(live):
     env, transport = live
     env.reset()
@@ -345,7 +374,9 @@ def clocked_env(monkeypatch):
     env._decision = env.capture.sample
     env.reward.reset(env._decision.reading, env._decision.captured_at)
     env._episode, env._episode_started, env._next_tick = 1, 100.0, 100.05
-    env._halted = env._closed = False
+    env._halted = env._closed = env._closing = False
+    env._stream_retired = False
+    env._clock_renewal_pending = False
     env._held_action, env._held_until, env._lease_expirations = HCRAction.COAST, 0.0, None
     env._actions = deque()
     return env, now, snapshot
@@ -797,6 +828,64 @@ def test_stale_post_action_frame_waits_for_fresh_successor_within_original_lease
     assert len(env.transport.applied) == 1 and env.transport.releases == 0
 
 
+@pytest.mark.parametrize("selection_limit,input_limit,age,expected_sequence", [
+    (.020, .060, .0364, 3),  # The original selection budget still rejects it.
+    (.040, .060, .0364, 2),  # Explicit additional headroom admits this frame.
+    (.040, .060, .0410, 3),  # The new selection bound remains enforced.
+    (.040, .030, .0364, 3),  # Input freshness remains an independent upper bound.
+])
+def test_configured_visual_selection_preserves_slot_and_lease(
+        clocked_env, selection_limit, input_limit, age, expected_sequence):
+    env, now, snapshot = clocked_env
+    env.config = replace(env.config, max_visual_selection_age_seconds=selection_limit,
+                         diagnostic_trace=True)
+    env._selection_trace, env._selection_trace_total = deque(maxlen=1024), 0
+    env.timing = TimingConfig(capture_hz=60, history_hz=30, control_hz=20,
+                              max_frame_age_seconds=input_limit, max_action_age_seconds=.2)
+    env.visual_reward = SimpleNamespace(observe=lambda *args, **kwargs: 0.0, last_info={})
+    original_latest = env.capture.latest
+    waits = []
+
+    def latest(*, after_sequence=-1, timeout=.25):
+        if after_sequence < 0:
+            return original_latest(after_sequence=after_sequence, timeout=timeout)
+        waits.append((after_sequence, timeout))
+        now[0] = 100.065 if len(waits) == 1 else 100.075
+        return snapshot(after_sequence+1, now[0]-(age if len(waits) == 1 else .005))
+
+    env.capture.latest = latest
+    _, _, _, _, info = env.step(HCRAction.ACCELERATE)
+    assert info["source_sequence_id"] == expected_sequence
+    assert info["action_lease_expires_at"] == pytest.approx(100.180)
+    assert env._next_tick == pytest.approx(100.100)
+    assert waits[0][1] == pytest.approx(.050)
+    if len(waits) == 2:
+        assert waits[1][1] == pytest.approx(.035)
+    assert len(env.transport.applied) == 1 and env.transport.releases == 0
+    assert [row['reason'] for row in env._selection_trace] == (
+        ['selected'] if expected_sequence == 2 else ['stale', 'selected'])
+    assert env._selection_trace[0]['observed_at'] == pytest.approx(100.065)
+    assert env._selection_trace[0]['age_seconds'] == pytest.approx(age)
+    assert env._selection_trace[0]['selection_limit_seconds'] == min(selection_limit, input_limit)
+    assert env._selection_trace[0]['outcome_deadline'] == pytest.approx(100.100)
+    with pytest.raises(LiveEnvironmentError, match='halted'):
+        env.selection_trace_snapshot()
+    env._halted = True
+    assert env.selection_trace_snapshot()['entries'] == list(env._selection_trace)
+
+
+@pytest.mark.parametrize("value", [0, -1, float("nan"), float("inf"), True])
+def test_visual_selection_age_must_be_finite_and_positive(value):
+    with pytest.raises(ValueError, match="max_visual_selection_age_seconds"):
+        LiveEnvConfig(max_visual_selection_age_seconds=value)
+
+
+@pytest.mark.parametrize('value', [0, 1, None, 'true'])
+def test_diagnostic_trace_requires_actual_boolean(value):
+    with pytest.raises(ValueError, match='diagnostic_trace'):
+        LiveEnvConfig(diagnostic_trace=value)
+
+
 def test_unknown_screen_is_never_tapped_or_given_reward():
     transport = Transport("unknown")
     env = LiveRaceEnv(transport, Vision(), Reward(), CALIBRATION,
@@ -1001,7 +1090,7 @@ def scripted_stopped_boundary(clocked_env, monkeypatch, states, *, stale=False, 
 
     capture.latest = latest
     env._transport_factory = factory
-    monkeypatch.setattr(module, "RaceCapture", lambda *args: SimpleNamespace())
+    monkeypatch.setattr(module, "RaceCapture", lambda *args, **kwargs: SimpleNamespace())
     return env, now, reads, events, old, replacement
 
 

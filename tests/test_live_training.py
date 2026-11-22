@@ -683,14 +683,15 @@ def test_invalid_rewards_discard_rollout(trainer, reward):
     assert env.halted
 
 
-def test_source_age_is_checked_before_inference(trainer, monkeypatch):
+@pytest.mark.parametrize("maximum,age", [(.05, 1.0), (.06, .061)])
+def test_source_age_is_checked_before_inference(trainer, monkeypatch, maximum, age):
     env = FakeRace(trainer)
     reset = env.reset
 
     def stale():
         obs, info = reset()
-        info.update(observation_captured_at=time.monotonic() - 1,
-                    max_frame_age_seconds=0.05, history_valid_frames=4)
+        info.update(observation_captured_at=time.monotonic() - age,
+                    max_frame_age_seconds=maximum, history_valid_frames=4)
         return obs, info
 
     env.reset = stale

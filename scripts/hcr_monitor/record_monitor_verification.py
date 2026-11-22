@@ -23,7 +23,24 @@ def save_json(path, value):
     os.replace(temporary, path)
 
 
+def verified_manifest_state(current, run_status):
+    """Keep explicit operator disposition separate from observed run status."""
+    state = current.get('state')
+    if isinstance(state, str) and (state == 'parked' or state.startswith('parked_')):
+        return state
+    stopped = current.get('user_stop')
+    if stopped is True or (isinstance(stopped, dict)
+                           and stopped.get('recovery_and_relaunch_permitted') is False):
+        return 'parked_user_stop'
+    return run_status
+
+
 COMPONENTS = ('reward_progress', 'reward_terminal', 'reward_refuel', 'reward_stall')
+TOPPLE_COMPONENT = 'reward_topple_risk'
+ALL_COMPONENTS = (*COMPONENTS, TOPPLE_COMPONENT)
+TOPPLE_FIELDS = ('topple_risk_dt_seconds', 'topple_risk_sustained_seconds',
+    'topple_risk_sample_count', 'topple_risk_outward_degrees', 'topple_risk_outward_rate_deg_s',
+    'topple_risk_charged_seconds', 'topple_penalty_incident_total', 'topple_penalty_episode_total')
 REFUEL_FIELDS = ('refuel_event_timestamp', 'refuel_minimum_increase',
                  'refuel_confirmation_samples', 'refuel_confirmation_seconds',
                  'refuel_source_sequence_id')
@@ -31,7 +48,9 @@ STREAM_FIELDS = ('outcome_stream_epoch', 'outcome_observation_generation',
                  'outcome_history_invalidations')
 VISUAL_DEFAULTS = dict(refuel_bonus=1.0, stall_cost_per_second=0.05,
     stall_grace_seconds=3.0, stall_episode_cap=2.0, near_vertical_degrees=80.0,
-    max_sample_gap_seconds=0.25, pending_refuel_seconds=4.0)
+    max_sample_gap_seconds=0.25, pending_refuel_seconds=4.0,
+    topple_cost_per_second=0.0, topple_tilt_degrees=65.0, topple_sustain_seconds=0.15,
+    topple_min_rotation_degrees=14.0, topple_incident_cap=0.5, topple_episode_cap=1.0)
 
 
 def _number(value):
@@ -98,6 +117,71 @@ class _FuelEvidence:
         return expected
 
 
+class _ToppleEvidence:
+    """Independent replay from recorded accepted angles and source continuity."""
+    def __init__(self):
+        self.samples = []
+        self.start = None
+        self.incident_paid = 0.0
+        self.episode_paid = 0.0
+
+    def clear(self):
+        self.samples = []
+        self.start = None
+        self.incident_paid = 0.0
+
+    def update(self, record, contiguous, cfg):
+        angle, stamp = record.get('body_angle_deg'), record.get('outcome_observation_captured_at')
+        valid = (_number(angle) and -180 <= angle <= 180 and _number(stamp) and stamp >= 0
+                 and _integer(record.get('outcome_source_sequence_id'))
+                 and all(_integer(record.get(k)) for k in STREAM_FIELDS)
+                 and _number(record.get('distance_m')) and not record.get('reward_deferred')
+                 and not record.get('terminated') and record.get('visual_reward_suppressed') is None)
+        result = {name: 0.0 for name in TOPPLE_FIELDS}
+        result.update(reward_topple_risk=0.0, topple_risk_confirmed=False, topple_risk_sample_count=0)
+        if not contiguous:
+            self.clear()
+        if not valid or cfg['topple_cost_per_second'] == 0 or abs(angle) < cfg['topple_tilt_degrees']:
+            self.clear()
+        else:
+            step = 0.0
+            if self.samples:
+                prior_time, prior_angle = self.samples[-1]
+                step = stamp-prior_time
+                rotation = (angle-prior_angle+180) % 360-180
+                advances = (0 < step <= cfg['max_sample_gap_seconds']
+                            and abs(angle) > abs(prior_angle)
+                            and abs(rotation) <= 45 and abs(rotation)/step <= 360)
+                if not advances:
+                    self.clear()
+                    step = 0.0
+            if not self.samples:
+                self.start = stamp
+            self.samples = (self.samples+[(stamp, angle)])[-3:]
+            duration = stamp-self.start
+            span = stamp-self.samples[0][0]
+            outward = abs(angle)-abs(self.samples[0][1])
+            confirmed = (len(self.samples) == 3 and span >= cfg['topple_sustain_seconds']
+                         and outward >= cfg['topple_min_rotation_degrees'])
+            # Intersect only this observed interval with time after grace;
+            # earlier unconfirmed intervals are never billed retrospectively.
+            charge = min(step, max(0.0, duration-cfg['topple_sustain_seconds'])
+                         - max(0.0, duration-step-cfg['topple_sustain_seconds'])) if confirmed else 0.0
+            cost = min(charge*cfg['topple_cost_per_second'],
+                       max(0.0, cfg['topple_incident_cap']-self.incident_paid),
+                       max(0.0, cfg['topple_episode_cap']-self.episode_paid))
+            self.incident_paid += cost
+            self.episode_paid += cost
+            result.update(reward_topple_risk=-cost, topple_risk_confirmed=confirmed,
+                          topple_risk_dt_seconds=step, topple_risk_sustained_seconds=duration,
+                          topple_risk_sample_count=len(self.samples), topple_risk_outward_degrees=outward,
+                          topple_risk_outward_rate_deg_s=outward/span if span > 0 else 0.0,
+                          topple_risk_charged_seconds=charge)
+        result.update(topple_penalty_incident_total=self.incident_paid,
+                      topple_penalty_episode_total=self.episode_paid)
+        return result
+
+
 def audit_rewards(events, configuration):
     """Pure audit of recorded transitions; no trainer, device or filesystem calls.
 
@@ -112,12 +196,18 @@ def audit_rewards(events, configuration):
     if (not _number(scale) or scale < 0 or not _number(terminal_penalty) or terminal_penalty > 0
             or any(not _number(value) or value < 0 for value in cfg.values())):
         raise ValueError('Reward audit requires finite configured reward parameters')
+    if (not 0 < cfg['topple_tilt_degrees'] < 180 or cfg['topple_sustain_seconds'] <= 0
+            or not 0 < cfg['topple_min_rotation_degrees'] <= 90 or cfg['max_sample_gap_seconds'] <= 0):
+        raise ValueError('Reward audit requires valid topple confirmation bounds')
+    topple_enabled = enabled and cfg['topple_cost_per_second'] > 0
     previous = {}
     states = {}
     checked = mismatches = transitions = shaped = deferred_count = detected_count = paid_count = 0
-    totals = {name: 0.0 for name in COMPONENTS}
+    totals = {name: 0.0 for name in ALL_COMPONENTS}
     total_reward = 0.0
     max_episode_stall = 0.0
+    max_episode_topple = max_incident_topple = 0.0
+    topple_checked = topple_confirmed = 0
     excluded = dict(first_measurements=0, terminal_transitions=0, missing_distance_observations=0)
     errors, examples = Counter(), []
     coverage = Counter()
@@ -176,7 +266,7 @@ def audit_rewards(events, configuration):
             continue
         transitions += 1
         rollout, distance = event['rollout_index'], event.get('distance_m')
-        has_components = any(name in event for name in COMPONENTS)
+        has_components = any(name in event for name in ALL_COMPONENTS)
         progress = event.get('reward_progress') if has_components or enabled else event.get('reward')
         if event.get('late_terminal'):
             before, extension = event.get('pre_terminal_visual_reward_evidence'), event.get('terminal_extension_components')
@@ -196,17 +286,23 @@ def audit_rewards(events, configuration):
         shaped += 1
         if not enabled:
             error(event, 'shaping_components_without_configuration')
-        if not all(_number(event.get(name)) for name in COMPONENTS) or not _number(event.get('reward')):
+        if (not all(_number(event.get(name)) for name in COMPONENTS)
+                or not _number(event.get(TOPPLE_COMPONENT, 0.0)) or not _number(event.get('reward'))):
             error(event, 'components_or_total_not_finite')
             continue
-        components = {name: event[name] for name in COMPONENTS}
+        if topple_enabled and TOPPLE_COMPONENT not in event:
+            error(event, 'configured_topple_component_missing')
+        components = {name: event.get(name, 0.0) for name in ALL_COMPONENTS}
         for name, value in components.items():
             totals[name] += value
         total_reward += event['reward']
         if not _close(sum(components.values()), event['reward']):
             error(event, 'component_sum_mismatch')
-        if components['reward_terminal'] > 0 or components['reward_refuel'] < 0 or components['reward_stall'] > 0:
+        if (components['reward_terminal'] > 0 or components['reward_refuel'] < 0
+                or components['reward_stall'] > 0 or components[TOPPLE_COMPONENT] > 0):
             error(event, 'component_sign_violation')
+        if not topple_enabled and components[TOPPLE_COMPONENT]:
+            error(event, 'topple_penalty_without_enabled_configuration')
         if not _close(components['reward_terminal'], terminal_penalty if event.get('terminated') else 0):
             error(event, 'terminal_component_mismatch')
         if event.get('reward_deferred') is True:
@@ -221,20 +317,24 @@ def audit_rewards(events, configuration):
             before = event.get('pre_terminal_visual_reward_evidence')
             extension = event.get('terminal_extension_components')
             if (not isinstance(before, dict) or not isinstance(extension, dict)
-                    or not all(_number(before.get(k)) and _number(extension.get(k)) for k in COMPONENTS)):
+                    or not all(_number(before.get(k)) and _number(extension.get(k)) for k in COMPONENTS)
+                    or not _number(before.get(TOPPLE_COMPONENT, 0.0))
+                    or not _number(extension.get(TOPPLE_COMPONENT, 0.0))):
                 error(event, 'late_terminal_component_evidence_missing')
                 continue
-            if any(not _close(before[k]+extension[k], components[k]) for k in COMPONENTS):
+            if topple_enabled and (TOPPLE_COMPONENT not in before or TOPPLE_COMPONENT not in extension):
+                error(event, 'late_terminal_topple_component_missing')
+            if any(not _close(before.get(k, 0.0)+extension.get(k, 0.0), components[k]) for k in ALL_COMPONENTS):
                 error(event, 'late_terminal_component_sum_mismatch')
-            if extension['reward_refuel'] or extension['reward_stall']:
+            if extension['reward_refuel'] or extension['reward_stall'] or extension.get(TOPPLE_COMPONENT, 0.0):
                 error(event, 'late_terminal_extension_paid_visual_reward')
             record = {**event, **before, 'terminated': False,
                       'reward_deferred': event.get('pre_terminal_reward_deferred', False)}
-            components = {name: before[name] for name in COMPONENTS}
+            components = {name: before.get(name, 0.0) for name in ALL_COMPONENTS}
             if record['reward_deferred'] and any(components.values()):
                 error(event, 'pre_terminal_deferred_reward_not_zero')
 
-        state = states.setdefault(rollout, {'paid': 0, 'stall': 0.0, 'last': None, 'pending': {}, 'seen': set(), 'stall_started': None, 'fuel': _FuelEvidence(), 'version': None})
+        state = states.setdefault(rollout, {'paid': 0, 'stall': 0.0, 'last': None, 'pending': {}, 'seen': set(), 'stall_started': None, 'fuel': _FuelEvidence(), 'topple': _ToppleEvidence(), 'version': None})
         last = state['last']
         stamp = record.get('outcome_observation_captured_at')
         sequence = record.get('outcome_source_sequence_id')
@@ -252,10 +352,10 @@ def audit_rewards(events, configuration):
             error(event, 'unknown_suppression_reason')
         if suppressed == 'ineligible_frame':
             state['pending'].clear()
-            if components['reward_refuel'] or components['reward_stall']:
+            if components['reward_refuel'] or components['reward_stall'] or components[TOPPLE_COMPONENT]:
                 error(event, 'ineligible_frame_paid_visual_reward')
         if record.get('reward_deferred') or suppressed == 'distance_deferred':
-            if components['reward_refuel'] or components['reward_stall']:
+            if components['reward_refuel'] or components['reward_stall'] or components[TOPPLE_COMPONENT]:
                 error(event, 'deferred_frame_paid_visual_reward')
         for name in ('fuel_fraction', 'body_angle_deg', 'near_vertical_stall_seconds',
                      'stall_penalty_episode_total', 'refuel_events_paid', 'visual_measurement_ms', *REFUEL_FIELDS):
@@ -267,6 +367,30 @@ def audit_rewards(events, configuration):
             error(event, 'fuel_fraction_out_of_bounds')
         if angle is not None and (not _number(angle) or not -180 <= angle <= 180):
             error(event, 'body_angle_out_of_bounds')
+        has_topple_evidence = (topple_enabled or any(name in record for name in TOPPLE_FIELDS)
+                              or 'topple_risk_confirmed' in record)
+        expected_topple = state['topple'].update(record, contiguous, cfg)
+        if has_topple_evidence:
+            topple_checked += 1
+            if (not _number(stamp) or stamp < 0 or not _integer(sequence)
+                    or not all(_integer(value) for value in context)):
+                error(event, 'topple_source_provenance_invalid')
+            confirmed = record.get('topple_risk_confirmed')
+            if type(confirmed) is not bool or confirmed is not expected_topple['topple_risk_confirmed']:
+                error(event, 'topple_confirmation_not_supported_by_observations')
+            topple_confirmed += expected_topple['topple_risk_confirmed']
+            for name in TOPPLE_FIELDS:
+                value = record.get(name)
+                if not _number(value) or value < 0:
+                    error(event, 'topple_provenance_invalid:'+name)
+                elif not _close(value, expected_topple[name]):
+                    error(event, 'topple_provenance_disagrees_with_observations:'+name)
+            if not _integer(record.get('topple_risk_sample_count')) or record.get('topple_risk_sample_count', 0) > 3:
+                error(event, 'topple_sample_count_invalid')
+        if not _close(components[TOPPLE_COMPONENT], expected_topple[TOPPLE_COMPONENT]):
+            error(event, 'topple_penalty_rate_or_cap_mismatch')
+        max_episode_topple = max(max_episode_topple, expected_topple['topple_penalty_episode_total'])
+        max_incident_topple = max(max_incident_topple, expected_topple['topple_penalty_incident_total'])
         version = record.get('refuel_detector_version', 1)
         if version not in (1, 2) or (state['version'] is not None and version != state['version']):
             error(event, 'refuel_detector_version_invalid_or_changed')
@@ -368,12 +492,17 @@ def audit_rewards(events, configuration):
         'component_totals': totals, 'recorded_total_reward': total_reward,
         'refuel_events_detected': detected_count, 'refuel_events_paid': paid_count,
         'refuel_reward_total': totals['reward_refuel'], 'stall_penalty_total': -totals['reward_stall'],
+        'topple_risk_enabled': topple_enabled, 'topple_penalty_total': -totals[TOPPLE_COMPONENT],
+        'topple_charges_checked': topple_checked, 'topple_confirmations_reconstructed': topple_confirmed,
+        'maximum_episode_topple_penalty': max_episode_topple,
+        'maximum_incident_topple_penalty': max_incident_topple,
+        'episode_topple_cap': cfg['topple_episode_cap'], 'incident_topple_cap': cfg['topple_incident_cap'],
         'maximum_episode_stall_penalty': max_episode_stall, 'episode_stall_cap': cfg['stall_episode_cap'],
         'deferred_transitions': deferred_count, 'evidence_errors': sum(errors.values()),
         'evidence_error_counts': dict(errors), 'evidence_error_examples': examples,
         'passed': not errors, 'stall_charges_checked': shaped,
         'fuel_detections_reconstructed_from_samples': True,
-        'scope': 'Independent reconstruction from retained fuel fractions, posture, distance and timestamps; every stall charge including zeros. Not independent source-pixel ground truth. Rollout boundaries are episode resets.',
+        'scope': 'Independent reconstruction from retained fuel fractions, posture, distance and timestamps; every stall/topple charge including zeros, with source continuity and separate incident/episode topple caps. Not independent source-pixel ground truth. Rollout boundaries are episode resets.',
     }
     return dict(snapshot_transitions=transitions, rollouts=len(previous), checked_deltas=checked,
         mismatches=mismatches, exclusions=excluded, distance_scale=scale,
@@ -405,6 +534,14 @@ def main():
             'collection_retries': None, 'discarded_rollouts': None,
             'failed_collection_attempts': None, 'discarded_completed_steps': None,
         }
+    saved_configuration = v.get('configuration') or {}
+    v['guard_configuration'].update(
+        timing_configuration_available=bool(saved_configuration),
+        timing_guards=saved_configuration.get('timing_guards'),
+        configuration_file=saved_configuration.get('path'),
+        configuration_sha256=saved_configuration.get('sha256'),
+        configuration_matches_launch_identity=saved_configuration.get('matches_launch_identity'),
+    )
     configuration_path = r / 'configuration.json'
     events_path = r / 'events.jsonl'
     if configuration_path.exists() and events_path.exists() and v['audit'].get('available'):
@@ -453,12 +590,14 @@ def main():
         report_path = r / 'monitor-verification.json'
         save_json(report_path, v)
         current.update(
-            state=v['status'], last_verified_at_utc=v['verified_at_utc'],
+            state=verified_manifest_state(current, v['status']),
+            verified_run_status=v['status'], last_verified_at_utc=v['verified_at_utc'],
             process_alive=v['process_matches'],
             updates_completed=v['updates_completed'], transitions_collected=v['transitions_collected'],
             verification_file=str(report_path.relative_to(ROOT)),
             last_audit=v['audit'], last_reward_delta_audit=v['reward_delta_audit'],
             last_reward_component_audit=v['reward_component_audit'],
+            last_guard_configuration=v['guard_configuration'],
         )
         if s is not None:
             durable = s.get('durable_checkpoint') or {}
@@ -492,6 +631,7 @@ def main():
         'checkpoint', 'guard_configuration', 'audit', 'reward_delta_audit', 'reward_component_audit',
         'deadline_guard', 'caffeinate', 'deadline_guard_report_exists', 'absolute_stop', 'error')}
     summary['latest_measurements'] = current['latest_measurements']
+    summary['manifest_state'] = current['state']
     print(json.dumps(summary, indent=2))
 
 

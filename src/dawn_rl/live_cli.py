@@ -71,6 +71,27 @@ def read_configuration(path: Path) -> dict:
 def check_configuration(payload: dict) -> dict:
     blockers = []
     timing = TimingConfig(**payload["timing"])
+    # Report the effective guards alongside rate targets. These are configured
+    # limits, not native validation or measured timing claims.
+    environment = payload["environment"]
+    selection_age = environment.get("max_visual_selection_age_seconds", 0.020)
+    visual_enabled = "visual_reward" in payload
+    timing_guards = {
+        "capture_hz": timing.capture_hz,
+        "history_hz": timing.history_hz or timing.capture_hz,
+        "control_hz": timing.control_hz,
+        "control_period_seconds": 1.0 / timing.control_hz,
+        "max_frame_age_seconds": timing.max_frame_age_seconds,
+        "max_visual_selection_age_seconds": selection_age,
+        "effective_visual_selection_age_seconds": (
+            min(timing.max_frame_age_seconds, selection_age) if visual_enabled else None),
+        "visual_reward_enabled": visual_enabled,
+        "visual_selection_age_source": ("environment.max_visual_selection_age_seconds"
+                                        if "max_visual_selection_age_seconds" in environment
+                                        else "legacy_default"),
+        "max_action_age_seconds": timing.max_action_age_seconds,
+        "max_history_gap_seconds": timing.max_history_gap_seconds,
+    }
     vision_path = Path(payload["race_calibration"]).expanduser()
     calibration = None
     if not vision_path.is_file():
@@ -105,6 +126,7 @@ def check_configuration(payload: dict) -> dict:
             "capture_hz_target": timing.capture_hz,
             "history_hz_target": timing.history_hz or timing.capture_hz,
             "control_hz_target": timing.control_hz,
+            "timing_guards": timing_guards,
             "integration_requirement": "An explicitly configured session-owned streaming/control endpoint; no device-interface bypass is performed by check."}
 
 
@@ -168,6 +190,15 @@ def _transport_diagnostics(transport) -> dict | None:
     for name in ("closed", "stop_requested", "bridge_alive", "guardian_alive"):
         if type(raw.get(name)) is bool:
             result[name] = raw[name]
+    progress = raw.get("receive_progress")
+    if isinstance(progress, dict) and progress.get("stage") in {"receive", "decode", "publish", "stopped"}:
+        result["receive_progress"] = {"stage": progress["stage"]}
+        for name in ("entered_at", "observed_at", "source_sequence_id", "captured_at", "received_at",
+                     "decoded_at", "shared_published_at", "grpc_deserialize_started_at",
+                     "grpc_deserialize_completed_at", "grpc_iterator_returned_at"):
+            value = progress.get(name)
+            if not isinstance(value, bool) and isinstance(value, (int, float)) and math.isfinite(value):
+                result["receive_progress"][name] = value
     if result["failure_code"] == "frame_stream_failed":
         detail = sanitize_stream_failure(raw.get("stream_failure"))
         if detail is not None:

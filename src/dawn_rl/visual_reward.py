@@ -1,12 +1,13 @@
 """Conservative, optional HCR visual reward terms with explicit provenance.
 
-Body angle is never scored against zero. The posture term is a bounded cost
-only for continuously measured, prolonged near-vertical/inverted stagnation.
+Body angle is never scored against zero. Optional bounded posture costs require
+prolonged measured stagnation or sustained high tilt rotating toward inversion.
 Missing evidence contributes no new reward and breaks its temporal streak.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
+from collections import deque
 import math
 import time
 
@@ -20,6 +21,12 @@ class VisualRewardConfig:
     near_vertical_degrees: float = 80.0
     max_sample_gap_seconds: float = 0.25
     pending_refuel_seconds: float = 4.0
+    topple_cost_per_second: float = 0.0
+    topple_tilt_degrees: float = 65.0
+    topple_sustain_seconds: float = 0.15
+    topple_min_rotation_degrees: float = 14.0
+    topple_incident_cap: float = 0.5
+    topple_episode_cap: float = 1.0
 
     def __post_init__(self):
         for name, value in vars(self).items():
@@ -29,6 +36,80 @@ class VisualRewardConfig:
             raise ValueError("near_vertical_degrees must be in (0, 180]")
         if self.max_sample_gap_seconds <= 0 or self.pending_refuel_seconds <= 0:
             raise ValueError("visual reward time bounds must be positive")
+        if not 0 < self.topple_tilt_degrees < 180:
+            raise ValueError("topple tilt must be in (0, 180)")
+        if self.topple_sustain_seconds <= 0 or not 0 < self.topple_min_rotation_degrees <= 90:
+            raise ValueError("topple confirmation needs positive duration and rotation")
+
+
+class ToppleRiskTracker:
+    """Small source-time cost; accepted image poses are not contact estimates.
+
+    Three consecutive accepted high-tilt poses must rotate outward by at least
+    the configured deadband. Wrapped jumps above45 degrees or360deg/s abstain.
+    The latter bounds reject ambiguous pose flips; they are not physical limits.
+    No unobserved interval or past confirmation interval is charged later.
+    """
+
+    def __init__(self, config: VisualRewardConfig):
+        self.config = config
+        self.reset()
+
+    def reset(self):
+        self.episode_paid = 0.0
+        self.break_streak()
+
+    def break_streak(self):
+        self.samples = deque(maxlen=3)
+        self.started = None
+        self.incident_paid = 0.0
+
+    def observe(self, angle, timestamp, *, contiguous, eligible):
+        info = dict(reward_topple_risk=0.0, topple_risk_confirmed=False,
+                    topple_risk_dt_seconds=0.0, topple_risk_sustained_seconds=0.0,
+                    topple_risk_sample_count=0, topple_risk_outward_degrees=0.0,
+                    topple_risk_outward_rate_deg_s=0.0, topple_risk_charged_seconds=0.0)
+        cfg = self.config
+        if not contiguous:
+            self.break_streak()
+        if (not eligible or angle is None or cfg.topple_cost_per_second == 0
+                or abs(angle) < cfg.topple_tilt_degrees):
+            self.break_streak()
+        else:
+            dt = timestamp-self.samples[-1][0] if self.samples else 0.0
+            if self.samples:
+                previous = self.samples[-1][1]
+                wrapped = (angle-previous+180.0) % 360.0-180.0
+                if (dt <= 0 or dt > cfg.max_sample_gap_seconds
+                        or abs(angle) <= abs(previous)
+                        or abs(wrapped) > 45.0 or abs(wrapped)/dt > 360.0):
+                    self.break_streak()
+                    dt = 0.0
+            if not self.samples:
+                self.started = timestamp
+            self.samples.append((timestamp, angle))
+            duration = timestamp-self.started
+            span = timestamp-self.samples[0][0]
+            rotation = abs(angle)-abs(self.samples[0][1])
+            confirmed = (len(self.samples) == 3 and span >= cfg.topple_sustain_seconds
+                         and rotation >= cfg.topple_min_rotation_degrees)
+            charged = (min(dt, max(0.0, duration-cfg.topple_sustain_seconds)
+                           - max(0.0, duration-dt-cfg.topple_sustain_seconds))
+                       if confirmed else 0.0)
+            cost = min(charged*cfg.topple_cost_per_second,
+                       max(0.0, cfg.topple_incident_cap-self.incident_paid),
+                       max(0.0, cfg.topple_episode_cap-self.episode_paid))
+            self.incident_paid += cost
+            self.episode_paid += cost
+            info.update(reward_topple_risk=-cost, topple_risk_confirmed=confirmed,
+                        topple_risk_dt_seconds=dt, topple_risk_sustained_seconds=duration,
+                        topple_risk_sample_count=len(self.samples),
+                        topple_risk_outward_degrees=rotation,
+                        topple_risk_outward_rate_deg_s=rotation/span if span > 0 else 0.0,
+                        topple_risk_charged_seconds=charged)
+        info.update(topple_penalty_incident_total=self.incident_paid,
+                    topple_penalty_episode_total=self.episode_paid)
+        return info
 
 
 class VisualRewardShaper:
@@ -68,6 +149,7 @@ the separately validated, versioned estimators; the UI gate stays external.
         self._stall_paid = 0.0
         self._pending_refuels = []
         self._paid_events = 0
+        self._topple = ToppleRiskTracker(self.config)
         self.last_info = {}
 
     def _break_stall(self):
@@ -107,6 +189,8 @@ the separately validated, versioned estimators; the UI gate stays external.
                 "refuel_detection_mode": None, "refuel_baseline_fraction": None,
                 "refuel_minimum_sustained_fraction": None,
                 "visual_reward_suppressed": None}
+        angle = None
+        trusted_distance = False
         eligible = state == "gameplay" and state_confident and valid_time and pixels is not None
         if not eligible:
             self.refuel_tracker.reset()
@@ -179,8 +263,10 @@ the separately validated, versioned estimators; the UI gate stays external.
                 self._stall_paid += cost
                 self._stall_last_time = timestamp
                 info["near_vertical_stall_seconds"] = elapsed
+        info.update(self._topple.observe(angle, timestamp, contiguous=contiguous,
+                                        eligible=eligible and trusted_distance))
         info.update(stall_penalty_episode_total=self._stall_paid,
                     refuel_events_paid=self._paid_events,
                     visual_measurement_ms=(time.perf_counter()-started)*1000)
         self.last_info = info
-        return info["reward_refuel"]+info["reward_stall"]
+        return info["reward_refuel"]+info["reward_stall"]+info["reward_topple_risk"]

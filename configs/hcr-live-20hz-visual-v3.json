@@ -25,7 +25,7 @@
     "capture_hz": 60.0,
     "history_hz": 30.0,
     "control_hz": 20.0,
-    "max_frame_age_seconds": 0.04,
+    "max_frame_age_seconds": 0.06,
     "max_action_age_seconds": 0.2,
     "max_history_gap_seconds": 0.075
   },
@@ -81,7 +81,8 @@
     "pause_timeout_seconds": 3.0,
     "frame_timeout_seconds": 0.25,
     "max_episode_seconds": 60.0,
-    "max_initial_distance_m": 2.0
+    "max_initial_distance_m": 2.0,
+    "max_visual_selection_age_seconds": 0.04
   },
   "reward": {
     "distance_scale": 0.1,

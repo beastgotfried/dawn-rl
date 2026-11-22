@@ -1,0 +1,284 @@
+{
+  "schema_version": 1,
+  "passed": true,
+  "checks": [
+    {
+      "name": "actual_021_022_legacy_schema1",
+      "status": "passed",
+      "scope": "retained completed checkpoint provenance",
+      "result": {
+        "origin_run_dir": "artifacts/hcr-20hz-021",
+        "learner_counters": {
+          "policy_version": 167,
+          "optimizer_steps": 5922,
+          "rollouts_processed": 167,
+          "transitions_processed": 63486
+        },
+        "initial_checkpoint_sha256": "98965fa797a22de5c5f65151c273efeb7d02ca9168476fff8c61f5694f496f7c",
+        "origin_checkpoint_sha256": "8a6dd3ce0a5dd0a3760ca00fb9466fe6957619cb234406b578bf820bb51bd4d3",
+        "model_optimizer_and_configuration_equal": true,
+        "failed_run_completed_updates": 0,
+        "rng_scope": "Action RNG may advance during no-learning startup validation; saved initial RNG is preserved."
+      }
+    },
+    {
+      "name": "actual_021_022_schema2",
+      "status": "passed",
+      "scope": "retained completed checkpoint provenance",
+      "result": {
+        "schema_version": 2,
+        "origin_run_dir": "artifacts/hcr-20hz-021",
+        "learner_counters": {
+          "policy_version": 167,
+          "optimizer_steps": 5922,
+          "rollouts_processed": 167,
+          "transitions_processed": 63486
+        },
+        "origin_checkpoint_sha256": "8a6dd3ce0a5dd0a3760ca00fb9466fe6957619cb234406b578bf820bb51bd4d3",
+        "initial_checkpoint_sha256": "98965fa797a22de5c5f65151c273efeb7d02ca9168476fff8c61f5694f496f7c",
+        "inherited_zero_update_runs": 1,
+        "model_optimizer_and_shuffle_state_equal": true,
+        "discount_migrations": [],
+        "failed_run_completed_updates": 0,
+        "provenance_scope": "Older edges reconstructed from hash-bound checkpoints and records; final edge additionally matches manifest predecessor and resume path.",
+        "rng_scope": "Action RNG may advance during no-learning validation; each saved initial action RNG is retained. Shuffle RNG is unchanged."
+      }
+    },
+    {
+      "name": "synthetic_transitive_exact_discount_migration",
+      "status": "passed",
+      "expected": "accepted",
+      "scope": "synthetic offline fixture only",
+      "result": {
+        "schema_version": 2,
+        "origin_run_dir": "artifacts/pipeline-repair-20261122/checkpoint-chain-proof/synthetic-5nduby3w/origin",
+        "learner_counters": {
+          "policy_version": 167,
+          "optimizer_steps": 5922,
+          "rollouts_processed": 167,
+          "transitions_processed": 63486
+        },
+        "origin_checkpoint_sha256": "a4165a5b9f15ae10a634e34448ea9405b407f81abcf66ca7bc2e3208f6890d51",
+        "initial_checkpoint_sha256": "3f613012fd5b1d030df058ed9b8357ff1254c61505279501f09afd79854f489a",
+        "inherited_zero_update_runs": 2,
+        "model_optimizer_and_shuffle_state_equal": true,
+        "discount_migrations": [
+          {
+            "run_dir": "artifacts/pipeline-repair-20261122/checkpoint-chain-proof/synthetic-5nduby3w/second_untrained",
+            "discount_overrides": {
+              "gamma": {
+                "previous": 0.99,
+                "effective": 0.9801
+              },
+              "gae_lambda": {
+                "previous": 0.95,
+                "effective": 0.9025
+              }
+            }
+          }
+        ],
+        "failed_run_completed_updates": 0,
+        "provenance_scope": "Older edges reconstructed from hash-bound checkpoints and records; final edge additionally matches manifest predecessor and resume path.",
+        "rng_scope": "Action RNG may advance during no-learning validation; each saved initial action RNG is retained. Shuffle RNG is unchanged."
+      }
+    },
+    {
+      "name": "model_changed",
+      "status": "passed",
+      "expected": "rejected",
+      "scope": "synthetic offline fixture only",
+      "reason": "Post-failure cleanup evidence rejected: actual inherited model, optimizer, or shuffle state differs from completed origin"
+    },
+    {
+      "name": "optimizer_changed",
+      "status": "passed",
+      "expected": "rejected",
+      "scope": "synthetic offline fixture only",
+      "reason": "Post-failure cleanup evidence rejected: actual inherited model, optimizer, or shuffle state differs from completed origin"
+    },
+    {
+      "name": "shuffle_rng_changed",
+      "status": "passed",
+      "expected": "rejected",
+      "scope": "synthetic offline fixture only",
+      "reason": "Post-failure cleanup evidence rejected: actual inherited model, optimizer, or shuffle state differs from completed origin"
+    },
+    {
+      "name": "counter_changed",
+      "status": "passed",
+      "expected": "rejected",
+      "scope": "synthetic offline fixture only",
+      "reason": "Post-failure cleanup evidence rejected: actual chain checkpoint counters differ from completed learning"
+    },
+    {
+      "name": "non_discount_changed_even_if_recorded",
+      "status": "passed",
+      "expected": "rejected",
+      "scope": "synthetic offline fixture only",
+      "reason": "Post-failure cleanup evidence rejected: checkpoint chain changed non-discount PPO configuration"
+    },
+    {
+      "name": "override_missing",
+      "status": "passed",
+      "expected": "rejected",
+      "scope": "synthetic offline fixture only",
+      "reason": "Post-failure cleanup evidence rejected: changed checkpoint discounts lack recorded explicit override"
+    },
+    {
+      "name": "migration_dictionary_missing",
+      "status": "passed",
+      "expected": "rejected",
+      "scope": "synthetic offline fixture only",
+      "reason": "Post-failure cleanup evidence rejected: checkpoint discounts differ from saved configuration or explicit readiness migration"
+    },
+    {
+      "name": "readiness_checkpoint_config_wrong",
+      "status": "passed",
+      "expected": "rejected",
+      "scope": "synthetic offline fixture only",
+      "reason": "Post-failure cleanup evidence rejected: checkpoint discounts differ from saved configuration or explicit readiness migration"
+    },
+    {
+      "name": "saved_configuration_wrong",
+      "status": "passed",
+      "expected": "rejected",
+      "scope": "synthetic offline fixture only",
+      "reason": "Post-failure cleanup evidence rejected: checkpoint discounts differ from saved configuration or explicit readiness migration"
+    },
+    {
+      "name": "validation_failed",
+      "status": "passed",
+      "expected": "rejected",
+      "scope": "synthetic offline fixture only",
+      "reason": "Post-failure cleanup evidence rejected: successor lacks passed no-learning startup validation"
+    },
+    {
+      "name": "completed_update_claimed",
+      "status": "passed",
+      "expected": "rejected",
+      "scope": "synthetic offline fixture only",
+      "reason": "Post-failure cleanup evidence rejected: checkpoint chain successor is not an untrained zero-retry failure"
+    },
+    {
+      "name": "retry_used",
+      "status": "passed",
+      "expected": "rejected",
+      "scope": "synthetic offline fixture only",
+      "reason": "Post-failure cleanup evidence rejected: checkpoint chain successor is not an untrained zero-retry failure"
+    },
+    {
+      "name": "later_checkpoint_present",
+      "status": "passed",
+      "expected": "rejected",
+      "scope": "synthetic offline fixture only",
+      "reason": "Post-failure cleanup evidence rejected: untrained successor unexpectedly has a later checkpoint"
+    },
+    {
+      "name": "readiness_not_resumed",
+      "status": "passed",
+      "expected": "rejected",
+      "scope": "synthetic offline fixture only",
+      "reason": "Post-failure cleanup evidence rejected: checkpoint discounts differ from saved configuration or explicit readiness migration"
+    },
+    {
+      "name": "partial_learning_event",
+      "status": "passed",
+      "expected": "rejected",
+      "scope": "synthetic offline fixture only",
+      "reason": "Post-failure cleanup evidence rejected: zero-update successor contains completed collection or learning events"
+    },
+    {
+      "name": "origin_no_completed_update",
+      "status": "passed",
+      "expected": "rejected",
+      "scope": "synthetic offline fixture only",
+      "reason": "Post-failure cleanup evidence rejected: checkpoint chain origin has no completed update"
+    },
+    {
+      "name": "invalid_action_rng_structure",
+      "status": "passed",
+      "expected": "rejected",
+      "scope": "synthetic offline fixture only",
+      "reason": "Post-failure cleanup evidence rejected: invalid chain checkpoint RNG state"
+    },
+    {
+      "name": "stale_hash",
+      "status": "passed",
+      "expected": "rejected",
+      "scope": "synthetic offline fixture only",
+      "reason": "Post-failure cleanup evidence rejected: checkpoint chain evidence changed: /Users/beastgotfried/.t3/projects/dawn-rl/artifacts/pipeline-repair-20261122/checkpoint-chain-proof/synthetic-8npkrti9/second_untrained/readiness.json"
+    },
+    {
+      "name": "cycle_repeated_run",
+      "status": "passed",
+      "expected": "rejected",
+      "scope": "synthetic offline fixture only",
+      "reason": "Post-failure cleanup evidence rejected: checkpoint chain repeats a run or contains a cycle"
+    },
+    {
+      "name": "chain_exceeds32",
+      "status": "passed",
+      "expected": "rejected",
+      "scope": "synthetic offline fixture only",
+      "reason": "Post-failure cleanup evidence rejected: checkpoint chain must contain1..32failed successors"
+    },
+    {
+      "name": "empty_chain",
+      "status": "passed",
+      "expected": "rejected",
+      "scope": "synthetic offline fixture only",
+      "reason": "Post-failure cleanup evidence rejected: checkpoint chain must contain1..32failed successors"
+    },
+    {
+      "name": "traversal_path",
+      "status": "passed",
+      "expected": "rejected",
+      "scope": "synthetic offline fixture only",
+      "reason": "Post-failure cleanup evidence rejected: chain run path contains traversal"
+    },
+    {
+      "name": "outside_artifacts",
+      "status": "passed",
+      "expected": "rejected",
+      "scope": "synthetic offline fixture only",
+      "reason": "Post-failure cleanup evidence rejected: completed origin must resolve beneath repository artifacts"
+    },
+    {
+      "name": "predecessor_reordered",
+      "status": "passed",
+      "expected": "rejected",
+      "scope": "synthetic offline fixture only",
+      "reason": "Post-failure cleanup evidence rejected: checkpoint chain predecessor is out of order"
+    },
+    {
+      "name": "wrong_manifest_predecessor",
+      "status": "passed",
+      "expected": "rejected",
+      "scope": "synthetic offline fixture only",
+      "reason": "Post-failure cleanup evidence rejected: last checkpoint chain edge differs from manifest predecessor"
+    },
+    {
+      "name": "wrong_manifest_resume",
+      "status": "passed",
+      "expected": "rejected",
+      "scope": "synthetic offline fixture only",
+      "reason": "Post-failure cleanup evidence rejected: last checkpoint chain edge differs from recorded resume path"
+    },
+    {
+      "name": "wrong_edge_checkpoint",
+      "status": "passed",
+      "expected": "rejected",
+      "scope": "synthetic offline fixture only",
+      "reason": "Post-failure cleanup evidence rejected: checkpoint chain edge differs from predecessor durable bytes"
+    }
+  ],
+  "source_sha256": {
+    "scripts/hcr_monitor/launch_recovered_training.py": "67e846e06fc6a5ed7257b156d0177aac52aaf2ee5e947d8399252bb45c6a3716",
+    "artifacts/pipeline-repair-20261122/checkpoint-chain-proof/check_proof.py": "766abea475b4ff7e3863760617c5df1ec813e72f8aa3a60af68ee728af096f10"
+  },
+  "limitations": [
+    "Synthetic fixtures establish rejection logic, not native measurements or completed training.",
+    "Actual run021/run022 files were read only; no historical record or checkpoint was changed.",
+    "This report alone is not full source/config-bound main-run admission evidence."
+  ]
+}

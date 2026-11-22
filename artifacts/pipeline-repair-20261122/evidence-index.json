@@ -1,0 +1,97 @@
+{
+  "created_at_utc": "2026-11-22T10:59:55.023600+00:00",
+  "source_commit": "fc157d8",
+  "window_id": "20261122T105805447206Z",
+  "run_dir": "artifacts/hcr-10hz-023",
+  "cutoff_utc": "2026-11-22T12:58:05.447206+00:00",
+  "status": "training_window_started_not_yet_complete",
+  "artifacts": [
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-10hz-topple-003/summary.json",
+      "sha256": "119c69a68ebe950f88e82ab64d2ef58d8f6d5abd0f241ac5f1c6cc1ea08a198e",
+      "bytes": 18671
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-10hz-topple-003/independent-reward-audit.json",
+      "sha256": "ca6db5023ca5c95fea2d528850f14925fbe0c9ec780028beec13cbe099c8cfca",
+      "bytes": 2177
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-10hz-topple-001/diagnosis.json",
+      "sha256": "e7de1dab663111e9099966e2974c3f72b4b19121cdad541900827f57cc59842f",
+      "bytes": 1560
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-10hz-topple-001/headroom-repair.json",
+      "sha256": "2526fd2e8995668082ae974b754ab3e689697bfec6ec0453f3c91eebcf4d54df",
+      "bytes": 911
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-10hz-topple-001/control-budget-arithmetic.json",
+      "sha256": "6fa68687388598f37c413ec5bb5f652fa763c2aff5b9b69b831aa051d1877595",
+      "bytes": 2663
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-10hz-topple-002/diagnosis.json",
+      "sha256": "36f5cbe0761fe7ebd3f4a33f33762eb8dd3c3bb3d5448a426cb06a901a9adbf4",
+      "bytes": 881
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-10hz-topple-002/host-clock-movement-audit.json",
+      "sha256": "59b79897aaf8250d0483a833ee07dbf1457ad35dc0ef7fe7e0eb62a229ec61f7",
+      "bytes": 6101
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/result-recognition-v5/summary.json",
+      "sha256": "86a4f873e5a471664f7d5196cc41d11b575515c083b6a996c31e36116eb50fe9",
+      "bytes": 2727
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/result-recognition-v5/reset-near-best-distance.json",
+      "sha256": "019bb53c7a9a5b39d74096c98c0adfb0507c4f596caa59203de7d9f5023f04a3",
+      "bytes": 1626
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/ocr-one-width-repair/summary.json",
+      "sha256": "6925761315354b05bed1e55ec081987d3ee22124dc1957572def2f3ba3af5a5c",
+      "bytes": 4599
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/reward-analysis-410m/topple-replay.json",
+      "sha256": "07dc7d7a804b7f39339bc073170acec24a92fc020bc637a1b5fcacc34361e9c2",
+      "bytes": 18407
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/timing-headroom/topple-visual-integration-review-fixed-checks.xml",
+      "sha256": "3a19ec2e8a057e9b56d4d4d8e013fff0a78e24d3d624e910346ccac34f79b7b0",
+      "bytes": 38837
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/timing-headroom/authorized-80ms-headroom-checks.xml",
+      "sha256": "2b15a4b978956b9dde7bd393acef26bf3d81ae771a915ac12c1ef7110712488e",
+      "bytes": 2884
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/topple-monitor-audit-checks.xml",
+      "sha256": "603db8fe8fb9d5ac3c13e677096e436f6291aa4b10cf3483924178e3b3123f35",
+      "bytes": 5587
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/checkpoint-chain-proof/focused-checks.json",
+      "sha256": "66d3214aa7d2a484a46c9c2afba25861e64b3534427ca9f416916c411225cd8a",
+      "bytes": 11911
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/timing-headroom/main-capture-export-checks.json",
+      "sha256": "97cf13ab58544b550bbde7659bfb26c31a6749764e717136b0b6edaf95fda779",
+      "bytes": 1453
+    }
+  ],
+  "notes": [
+    "Canaries had zero optimizerupdates. Failednative reports retained locally and never treatedaspassed.",
+    "The newreward is experimental shaping; successfulcanary is not evidenceofpolicyimprovement.",
+    "60ms\u219280msinputheadroom explicitlyauthorized; otherlease/history/state/clockcontrols retained.",
+    "Userpreview remainsopen.",
+    "Rawframes/capturetraces/checkpoints andprivateauthorization contents are not committed."
+  ]
+}

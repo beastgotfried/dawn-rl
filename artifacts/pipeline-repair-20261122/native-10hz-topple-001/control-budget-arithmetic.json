@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "kind": "offline_control_budget_arithmetic",
+  "failed_run": "artifacts/pipeline-repair-20261122/native-10hz-topple-001",
+  "source_evidence_sha256": {
+    "report.json": "0ff6031bcb9a23fc95f12be5caa129d51a78fc56891186cec65b94c0d7d43264",
+    "runtime-profile.json": "ac115380cfed8a74242e8128db79a4a648f17d1a3dce24d49469ce54e5ca54c6",
+    "selection-trace.json": "931195822969ae287686e04b316c7a57ca546b476a660a03f31eda60d4eeed10",
+    "perception-trace-01.json": "eeac8dd8f8c27060853b8e1507f78a556f9bd34e4bc920785947f3fc64ad0797",
+    "configuration.json": "3a9e704d5b4f4ddca52078be6f643310c621622cbd690887636cce180ffdbe9d",
+    "independent-reward-audit.json": "514e0d86a7051f94a335bfd568d89ae159aad01355733abc0d179763979a5dd6"
+  },
+  "observed": {
+    "source_sequence_id": 2589,
+    "captured_at": 138359.36954683875,
+    "selected_at": 138359.396076625,
+    "age_at_selection_ms": 26.529786264291033,
+    "visual_work_started_at": 138359.3960875,
+    "visual_work_ended_at": 138359.428879458,
+    "visual_work_wall_ms": 32.79195798677392,
+    "visual_work_thread_cpu_ms": 5.813959,
+    "failure_latched_at": 138359.429753041,
+    "age_at_latch_ms": 60.20620226627216,
+    "freshness_limit_ms": 60,
+    "lease_deadline": 138359.46955766296,
+    "next_control_tick": 138359.49602296023,
+    "lease_remaining_at_latch_ms": 39.804621948860586,
+    "slot_remaining_at_latch_ms": 66.26991921802983,
+    "gc_intervals_overlapping_visual_to_failure": [],
+    "last_successful_inference_ms": 3.250458015827462,
+    "last_successful_inference_to_ack_ms": 1.1306249944027513
+  },
+  "candidate_80ms_freshness": {
+    "passes_original_preinference_check_using_latch_upper_bound": true,
+    "headroom_at_latch_ms": 19.793797733727843,
+    "projected_next_ack_if_previous_inference_and_ack_costs_repeat": 138359.43413412402,
+    "projected_ack_before_existing_lease_ms": 35.42353893863037,
+    "projected_ack_before_existing_slot_ms": 61.88883620779961,
+    "projected_source_age_at_ack_ms": 64.58728527650237,
+    "status": "arithmetic_only_not_native_validation",
+    "limitations": [
+      "Exact freshness-check timestamp was not retained; failure latch is a slightly later upper bound.",
+      "No inference was executed on rejected outcome. Projected inference/ACK timings reuse the preceding successful timings as an explicit assumption.",
+      "Higher bound addresses observed remaining budget only; does not identify underlying source, scheduler, or runtime spike cause or guarantee future stability.",
+      "Candidate admits up to80ms input age and retains independent history, lease, source clock and action-slot guards."
+    ]
+  }
+}

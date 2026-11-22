@@ -1,0 +1,17 @@
+{
+  "kind": "explicitly_authorized_10hz_processing_headroom",
+  "created_at_utc": "2026-11-22T10:45:19.054238+00:00",
+  "failed_report_sha256": "0ff6031bcb9a23fc95f12be5caa129d51a78fc56891186cec65b94c0d7d43264",
+  "candidate_config_sha256": "bd1f38e9fa761751fd88045748b0174d41597624285793e74fd5b4d66ffd304b",
+  "old_input_age_seconds": 0.06,
+  "new_input_age_seconds": 0.08,
+  "retained_selection_seconds": 0.04,
+  "retained_history_gap_seconds": 0.075,
+  "retained_action_lease_seconds": 0.2,
+  "retained_control_hz": 10.0,
+  "observed_failure_input_age_seconds": 0.06020620226627216,
+  "observed_selected_age_seconds": 0.026529786264291033,
+  "observed_visual_seconds": 0.032791958,
+  "scope": "Timing budget mitigation under explicit user permission to relax thresholds slightly; cause of concurrent application-stage slowdown unresolved; no new native pass claimed.",
+  "native_validation_required": true
+}

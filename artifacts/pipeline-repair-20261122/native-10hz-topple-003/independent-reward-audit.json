@@ -1,0 +1,54 @@
+{
+  "snapshot_transitions": 1391,
+  "rollouts": 3,
+  "checked_deltas": 1391,
+  "mismatches": 0,
+  "exclusions": {
+    "first_measurements": 0,
+    "terminal_transitions": 0,
+    "missing_distance_observations": 3
+  },
+  "distance_scale": 0.1,
+  "passed": true,
+  "component_audit": {
+    "enabled_by_configuration": true,
+    "shaped_transitions": 1391,
+    "component_totals": {
+      "reward_progress": 110.49999999999848,
+      "reward_terminal": -15.0,
+      "reward_refuel": 11.0,
+      "reward_stall": -0.22412694692611698,
+      "reward_topple_risk": -0.48348623514175415
+    },
+    "recorded_total_reward": 105.79238681793056,
+    "refuel_events_detected": 11,
+    "refuel_events_paid": 11,
+    "refuel_reward_total": 11.0,
+    "stall_penalty_total": 0.22412694692611698,
+    "topple_risk_enabled": true,
+    "topple_penalty_total": 0.48348623514175415,
+    "topple_charges_checked": 1391,
+    "topple_confirmations_reconstructed": 22,
+    "maximum_episode_topple_penalty": 0.18758828639984132,
+    "maximum_incident_topple_penalty": 0.13751574754714965,
+    "episode_topple_cap": 1.0,
+    "incident_topple_cap": 0.5,
+    "maximum_episode_stall_penalty": 0.13497079610824583,
+    "episode_stall_cap": 2.0,
+    "deferred_transitions": 0,
+    "evidence_errors": 0,
+    "evidence_error_counts": {},
+    "evidence_error_examples": [],
+    "passed": true,
+    "stall_charges_checked": 1391,
+    "fuel_detections_reconstructed_from_samples": true,
+    "scope": "Independent reconstruction from retained fuel fractions, posture, distance and timestamps; every stall/topple charge including zeros, with source continuity and separate incident/episode topple caps. Not independent source-pixel ground truth. Rollout boundaries are episode resets."
+  },
+  "coverage": {
+    "terminal_distance_unavailable": 3,
+    "terminal_progress_checked": 3
+  },
+  "coverage_complete": true,
+  "fully_verified": true,
+  "scope": "All measurable progress including terminal and missing-distance zero terms, plus first rows with explicit reset baselines. Legacy missing baselines remain unverified; passed only describes checked evidence, fully_verified requires complete baseline coverage."
+}

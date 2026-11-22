@@ -1,0 +1,289 @@
+{
+  "schema_version": 1,
+  "created_at_utc": "2026-11-22T10:56:45.515502+00:00",
+  "kind": "user_steered_10hz_visual_v5_and_input_headroom",
+  "config_sha256": "bd1f38e9fa761751fd88045748b0174d41597624285793e74fd5b4d66ffd304b",
+  "source_sha256": {
+    "artifacts/native-session-002/launch_recovered_training.py": "e1085a2d5de5800479bf19bd630d8454425976d3cce0bc4e55c24cc26880768e",
+    "artifacts/native-session-002/record_monitor_verification.py": "e93da30af2d9f207ecc2af43396b999cc43a2aa083a5a386a3767667621dbaba",
+    "artifacts/native-session-002/verify_current_run.py": "92171998b26b5519d76f6d39de8b4739ccf0f9c1bec2bd9d265afcf507048e95",
+    "artifacts/native-session-002/watch_training_deadline.py": "40065fb026cf90c32bb908a28bdc81ecff483c33f81e00444a9a632e547300b6",
+    "artifacts/pipeline-repair-20261122/prepare_10hz_admission.py": "079de8ad524e319f05633b270e654da71477721af30faed355d606f31bfc430f",
+    "configs/calibrations/hcr1-1200x540-v5.json": "0da771724b84ccb1c2b6bc9f845f196e56684bd8462c9d92fbdc32a21432a92e",
+    "scripts/hcr_host_activity.py": "24a8d37ac00a08920ddffff9724822d995c92480eb840611d6473eedf0736145",
+    "scripts/hcr_monitor/launch_recovered_training.py": "67e846e06fc6a5ed7257b156d0177aac52aaf2ee5e947d8399252bb45c6a3716",
+    "scripts/hcr_monitor/record_monitor_verification.py": "374cd81bf4fabae59711733e5bbb284441e2f26aa03924adc60e63ca23a601ba",
+    "scripts/hcr_monitor/verify_current_run.py": "f506ff7a8378247cace144cf02213680b9e3770c94b51c2de6a678cef7f0d4b4",
+    "scripts/hcr_monitor/verify_post_failure_cleanup.py": "43525c93a10aa96f2e2b76dc5b9a3a82f9fd5456a7e1f9731c9725b6a648e67b",
+    "scripts/hcr_monitor/watch_training_deadline.py": "18043e6180a925493455700251ea071fc391274551c43903a58670d53df5d7a1",
+    "scripts/native_pipeline_probe.py": "4d18a93de3f7c42756d13ddbe03f3dacc42ad79ddd39da33c67db539ef3bf4d4",
+    "src/dawn_rl/__init__.py": "7e22751be982956509f0ee08900640ed8013483619b31ee88392d2759adb1ec7",
+    "src/dawn_rl/android.py": "a089b0093cc94df916242ee2fc60edd473bab7932d43f2834d8e78cc755229e2",
+    "src/dawn_rl/dashboard.py": "e47089ea5eca69cf697e45737c50ff6609259be4c129747b3a1ad9312e75e69a",
+    "src/dawn_rl/dashboard_sample.py": "924dbda759cd9a22e951b1df41005a510dcc4b7b78cbcb43ac1412b54711e4f9",
+    "src/dawn_rl/emulator_proto/__init__.py": "dfc53133ce608b130b97ddb8e9d2f9a5ff0a2a646b309a406e2a54b17fefb557",
+    "src/dawn_rl/emulator_stream.py": "9c4aacbfb5d04e3c94df93f98446ecceff0446c461665a8d8844d0968f45a90f",
+    "src/dawn_rl/env.py": "ad93af5e024300f9661540993a600879420d4dc3310e3baec69e785b308dd1a4",
+    "src/dawn_rl/episode_review.py": "5e16ccf9c9a30bbd41781b4339216baa7dd127fc7725f416440ba94c692eb9a3",
+    "src/dawn_rl/fuel_vision.py": "7383435b34179be3fd66c0a675f1f5b48afcdc396842ce363a022c31e7522cd6",
+    "src/dawn_rl/hcr.py": "c2bd00bab4fc6ee5051bbbdea5344a3fc7651246e69e4b80a2a928596ecd8b70",
+    "src/dawn_rl/hcr_device.py": "2fc73beaeb42048f8db30b855b6f356a2a67c0d33bd3ef3ee9804b119e85ec7c",
+    "src/dawn_rl/hcr_parsewave.py": "520478d6ca2c9a34f23d72af30bef61f4d052e1954f5645a64381ebdb6cdb1ab",
+    "src/dawn_rl/hud_observations.py": "b3056fa1d8590df5f264b031f7e6a4edf438917b4bb161aa93d369f936d0d26a",
+    "src/dawn_rl/hud_policy.py": "d61b0230bfe6d2af3f642a80863a4e61f0cf2429d13a21242a35a7a07ab3d3e1",
+    "src/dawn_rl/live_cli.py": "2d80f6cd36a291c3f415f2b8ba2d12d87a7e673b968a1be7518adc765d1e684c",
+    "src/dawn_rl/live_env.py": "7728700922f50bdf09c20d9769e070961cc55b6bfc1a691de5cef8390f599473",
+    "src/dawn_rl/live_training.py": "88e1c88226a45254a578563e21731950f45ea634e07c4aac63b76aacc8b46657",
+    "src/dawn_rl/menu_controls.py": "c9c5ea74e3a4fd1fd89fd133eaae8c763e70ba0c1bf49b846e676fd6f05df457",
+    "src/dawn_rl/network_telemetry.py": "cb5b3c42863a42cc4be4a49870634c160d6dcec337ab66a352f2841c5f54444a",
+    "src/dawn_rl/neuron_graph.py": "5e1965482f4a43b5fca57f7e9a0d3754e5fd60dcfe3e375513ff99a1f67f2063",
+    "src/dawn_rl/observations.py": "2c2328b276e5c23fdaee4bfe2c539751a06793fe497330bc1b457e5935af1868",
+    "src/dawn_rl/parsewave.py": "206acf39b40bef1b77adcbdbba0ae35857ea95dbf8ad3abce6a1e84f422f67ca",
+    "src/dawn_rl/policy.py": "4aab1efb72072b28164520a9fbb70dc0f0f572522386e186710a54d9f858127d",
+    "src/dawn_rl/policy_check.py": "560b14e447bb36fe05a1c796c14819632e0b5484de160c41cb7edee41eb3b57a",
+    "src/dawn_rl/pose_vision.py": "d5bcd8374e0a8e1208bf073d806a5a5e4858c0eefc65a0347e304c9d968487f2",
+    "src/dawn_rl/ppo.py": "2fbeee7c7282331eb37d1605e9fc3b3fdc0048a3ad0da101aebc3bc1615157c8",
+    "src/dawn_rl/preflight.py": "8242c9ec934ba09ad78f07ff8591359acf8370dcfbaf4fcc1bd70e584a75aeee",
+    "src/dawn_rl/race_vision.py": "1e875907544eba01fbd1a6ac3b1cdc1b890b192107809b8fa767e79d94b519c5",
+    "src/dawn_rl/realtime.py": "0794ba19a1e34d6aeefaefbc718b8b746e20b68cbe83fdfc9ebfddfaa18bbc30",
+    "src/dawn_rl/realtime_check.py": "6c753f9e392edf8c6da692ce769eef9e0dfa91b10dd91fb2d1a2e385b77e5ba5",
+    "src/dawn_rl/stream_frames.py": "33e8a298ceb8de71e096afc4db3e955971186ccc4642464d1b47cd278d9d1c08",
+    "src/dawn_rl/thread_runtime.py": "2df994041340ec9d3be7edc36f42ca7a48a6407d1ad68948426ad2caecc2ab39",
+    "src/dawn_rl/training.py": "bfef2c174b2550e8da123d02da47f922f506680acac1d4256bbf88b509ceba10",
+    "src/dawn_rl/trajectory.py": "86a37f506f124ad9fa9c5518c7a9bc633ffe0a2fbafebd568ab4e4c018894c73",
+    "src/dawn_rl/visual_reward.py": "1fd78792174548407ebb9c40408d73814d77ab04e02572d0ae1c7fa314aea50b"
+  },
+  "native_evidence": {
+    "path": "artifacts/pipeline-repair-20261122/native-10hz-topple-003/report.json",
+    "sha256": "158f49e8ad044c93d349be02172e1ed2807550cf500cdfffdc96d1af922c9a85"
+  },
+  "independent_reward_audit": {
+    "path": "artifacts/pipeline-repair-20261122/native-10hz-topple-003/independent-reward-audit.json",
+    "sha256": "ca6db5023ca5c95fea2d528850f14925fbe0c9ec780028beec13cbe099c8cfca"
+  },
+  "completed_checkpoint_origin": {
+    "schema_version": 1,
+    "from_run_dir": "artifacts/hcr-20hz-022",
+    "origin_run_dir": "artifacts/hcr-20hz-021",
+    "failed_status_sha256": "ea415d32432fc572f8a74278ea445775c9945ab27a930537620dbc8d8163150a",
+    "failed_events_sha256": "6c6b50ab327995802693da3a030ab77d05957e7acae20e277741436f25b1f062",
+    "validation_sha256": "1a90d2e9f51eb005c6116aad3d92a510e3333a14800602a9de0e0de67d9fbfb5",
+    "initial_checkpoint_sha256": "98965fa797a22de5c5f65151c273efeb7d02ca9168476fff8c61f5694f496f7c",
+    "origin_status_sha256": "654de322120aede906f219128118e6011e3ae7177861cc0766c4b46585ac1de6",
+    "origin_events_sha256": "c1009f0ec393045292d0f90ab709e81817ffb925e158c389c220469eace1d1b4",
+    "origin_checkpoint_sha256": "8a6dd3ce0a5dd0a3760ca00fb9466fe6957619cb234406b578bf820bb51bd4d3"
+  },
+  "focused_evidence": [
+    {
+      "path": "artifacts/pipeline-repair-20261122/timing-headroom/topple-visual-integration-review-fixed-checks.xml",
+      "sha256": "3a19ec2e8a057e9b56d4d4d8e013fff0a78e24d3d624e910346ccac34f79b7b0",
+      "passed_checks": 260,
+      "scope": "retained focused report; not rerun by this admission builder"
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/topple-monitor-audit-checks.xml",
+      "sha256": "603db8fe8fb9d5ac3c13e677096e436f6291aa4b10cf3483924178e3b3123f35",
+      "passed_checks": 37,
+      "scope": "retained focused report; not rerun by this admission builder"
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/timing-headroom/authorized-80ms-headroom-checks.xml",
+      "sha256": "2b15a4b978956b9dde7bd393acef26bf3d81ae771a915ac12c1ef7110712488e",
+      "passed_checks": 16,
+      "scope": "retained focused report; not rerun by this admission builder"
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/checkpoint-chain-proof/focused-checks.json",
+      "sha256": "66d3214aa7d2a484a46c9c2afba25861e64b3534427ca9f416916c411225cd8a",
+      "passed_checks": 30
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/timing-headroom/main-capture-export-checks.json",
+      "sha256": "97cf13ab58544b550bbde7659bfb26c31a6749764e717136b0b6edaf95fda779",
+      "passed_checks": 10
+    }
+  ],
+  "historical_failures": [
+    {
+      "path": "artifacts/hcr-20hz-022/launch-error.json",
+      "sha256": "b98580168b01942a6f6a39b05c7b76a892874854090ea3897d3ee34eef78c4bf",
+      "retained_status": "failed",
+      "known_discarded_partial_steps": 1130,
+      "learning_updates": 0
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-10hz-headroom-001/report.json",
+      "sha256": "48abb1ff908a14ed238f48dab19c16cfe0dbde7bdcff79e5f71bf0ddbcc1562b",
+      "retained_status": "failed",
+      "known_discarded_partial_steps": 400,
+      "optimizer_updates": 0
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-10hz-stability-001/report.json",
+      "sha256": "f7aba6a34a11f5ef0f5fe8fca0c0342d8d3c8d67d17f8f71867c273f9a157e13",
+      "retained_status": "failed",
+      "known_discarded_partial_steps": 522,
+      "optimizer_updates": 0
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-10hz-topple-001/report.json",
+      "sha256": "0ff6031bcb9a23fc95f12be5caa129d51a78fc56891186cec65b94c0d7d43264",
+      "retained_status": "failed",
+      "known_discarded_partial_steps": 382,
+      "optimizer_updates": 0
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-10hz-topple-002/report.json",
+      "sha256": "5b05a5bbd40bf208791dc79ee6b8dd16273a531aeb7cd45ef883c80c07035a09",
+      "retained_status": "failed",
+      "known_discarded_partial_steps": null,
+      "optimizer_updates": 0
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-10hz-trace-001/report.json",
+      "sha256": "22588f75da515cb47bfe278033abcbe461cb93e9943b00449d89bab1f2aad967",
+      "retained_status": "failed",
+      "known_discarded_partial_steps": 574,
+      "optimizer_updates": 0
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-20hz-001/report.json",
+      "sha256": "fdf180fc88c660ccfcaf4c2904e497acfe744cac1a22152d1ba1367f76c695f3",
+      "retained_status": "failed",
+      "known_discarded_partial_steps": 0,
+      "optimizer_updates": 0
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-20hz-002/report.json",
+      "sha256": "d313ec7d56c8ff76185a9316dcc9b5ec44a6facce6a66a079e579b01b845702e",
+      "retained_status": "failed",
+      "known_discarded_partial_steps": 120,
+      "optimizer_updates": 0
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-20hz-004/report.json",
+      "sha256": "6e1b7776c312f3d02bd63f73aec47a6c8065c0344e154051c8ba29ad08e81e55",
+      "retained_status": "failed",
+      "known_discarded_partial_steps": 571,
+      "optimizer_updates": 0
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-20hz-005/report.json",
+      "sha256": "9775c6049361fd19a7e404ee1afa385db4edbea44ff8227d46940c3e83eaba52",
+      "retained_status": "failed",
+      "known_discarded_partial_steps": 238,
+      "optimizer_updates": 0
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-20hz-006/report.json",
+      "sha256": "beb7e882ecaecd19e1dc269d43244cd4255e6381a014ce131796f0c8a36cf66a",
+      "retained_status": "failed",
+      "known_discarded_partial_steps": 187,
+      "optimizer_updates": 0
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-20hz-007/report.json",
+      "sha256": "ebe36e90473c570c02456aa9a77b0f74dc6b3f1cb4ddb4a46763c0a55e45bc5b",
+      "retained_status": "failed",
+      "known_discarded_partial_steps": 142,
+      "optimizer_updates": 0
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-20hz-008/report.json",
+      "sha256": "0fc504ab26366010dc200567c4b95a51abe2a19d218ebe8933041acb213112d6",
+      "retained_status": "failed",
+      "known_discarded_partial_steps": 172,
+      "optimizer_updates": 0
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-20hz-009/report.json",
+      "sha256": "0057d9d1ec2d6c984846be52d5ac897317935a76fc88704dec95f8a354e4c5af",
+      "retained_status": "failed",
+      "known_discarded_partial_steps": 73,
+      "optimizer_updates": 0
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-latency-headroom-001/report.json",
+      "sha256": "838814c1be05131f2426d289175a10cef2a24f3695ead50979be56e49bd1e0bf",
+      "retained_status": "failed",
+      "known_discarded_partial_steps": 458,
+      "optimizer_updates": 0
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-latency-no-preview-001/report.json",
+      "sha256": "e33f2d9682071ae9c0e35de5d7e8597213b355eca9c86652094d7300da747647",
+      "retained_status": "failed",
+      "known_discarded_partial_steps": null,
+      "optimizer_updates": 0
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-latency-no-preview-002/report.json",
+      "sha256": "f8de63c1731a7e35471b46ca525776a7c6abda1df70f9b69a43114adc9129660",
+      "retained_status": "failed",
+      "known_discarded_partial_steps": 389,
+      "optimizer_updates": 0
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-latency-no-vulkan-001/report.json",
+      "sha256": "cb82f155f845f0f0e5decd9a003bf3bf9f11acca369dd5e40bc047d19d33ed63",
+      "retained_status": "failed",
+      "known_discarded_partial_steps": 292,
+      "optimizer_updates": 0
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-latency-pending-diagnostic-001/report.json",
+      "sha256": "1337bfd28e249f709ebb18d7ab56a81b53f203eb5beaf0f67dc42a9fb511b765",
+      "retained_status": "failed",
+      "known_discarded_partial_steps": 187,
+      "optimizer_updates": 0
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-latency-qos-diagnostic-001/report.json",
+      "sha256": "0ac33b22c9b7c0ec9402e6813cee67fb8f252e7b33c45420e2a349f88a1d4e3c",
+      "retained_status": "failed",
+      "known_discarded_partial_steps": 269,
+      "optimizer_updates": 0
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-latency-repair-loaded-001/report.json",
+      "sha256": "c54cc07d21980d030f9ddaa521a53730e2a35d687db2c1a81ad64099198ffc96",
+      "retained_status": "failed",
+      "known_discarded_partial_steps": 279,
+      "optimizer_updates": 0
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-latency-repair-short-001/report.json",
+      "sha256": "f59f9abf537e73d79cb8970222c35235ac85bfc96ccee90f07d6ec64f4e32e64",
+      "retained_status": "failed",
+      "known_discarded_partial_steps": 0,
+      "optimizer_updates": 0
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-latency-single-thread-001/report.json",
+      "sha256": "f96052a88d1a35674c2ce196ea143fe563ea04ea21848ac44e4f4e3736b3e17b",
+      "retained_status": "failed",
+      "known_discarded_partial_steps": 451,
+      "optimizer_updates": 0
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-latency-software-001/report.json",
+      "sha256": "28c4bdec34643c2857cc288bab29a99154430e47bb49feb41fd7480650cabc86",
+      "retained_status": "failed",
+      "known_discarded_partial_steps": 151,
+      "optimizer_updates": 0
+    }
+  ],
+  "changes": [
+    "10Hz action timing with gamma .9801 / lambda .9025 physical-time conversion",
+    "80ms input freshness and 40ms outcome selection, within unchanged 100ms slots and 200ms leases",
+    "v5 results recognition and reviewed OCR glyph addition",
+    "Bounded visual topple term and independent component audit",
+    "Main capture-path diagnostics and inherited checkpoint provenance"
+  ],
+  "retained": "60Hz source / 30Hz history, 75ms history gap, 2ms source uncertainty, zero retries, preserved completed policy167, preview open",
+  "limitations": [
+    "Native canary success does not establish a successful two-hour run or eliminate future latency faults.",
+    "Synthetic and recorded checks are not additional native collections.",
+    "Fresh cleanup certificate and generic tensor-level preflight are still required before launch."
+  ]
+}

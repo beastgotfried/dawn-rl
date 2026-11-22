@@ -1,0 +1,81 @@
+{
+  "schema_version": 1,
+  "kind": "offline_conjunctive_result_recognition",
+  "base": "configs/calibrations/hcr1-1200x540-v4.json",
+  "base_sha256": "564d30af825145e9d2601f7f0634d02b7b4da8acc73b45c12d77912cd93c2eee",
+  "candidate": "configs/calibrations/hcr1-1200x540-v5.json",
+  "candidate_sha256": "0da771724b84ccb1c2b6bc9f845f196e56684bd8462c9d92fbdc32a21432a92e",
+  "source": "artifacts/pipeline-repair-20261122/native-10hz-stability-001/failure-frames/current.png",
+  "source_sha256": "52a0b354c5eb4fbcec8684e7b0d57a6e3d43d5f853faedb534d99784ed235ab1",
+  "vision_source_sha256": "1e875907544eba01fbd1a6ac3b1cdc1b890b192107809b8fa767e79d94b519c5",
+  "old_template_count": 14,
+  "new_template_count": 15,
+  "reused_existing_anchor_pixels": true,
+  "max_error_unchanged": 0.055,
+  "failure_before": {
+    "state": "unknown",
+    "distance_m": null,
+    "confidence": 0.0,
+    "terminal_reason": null,
+    "detail": "no unique calibrated screen state",
+    "state_confidence": 0.0
+  },
+  "failure_after": {
+    "state": "terminal",
+    "distance_m": null,
+    "confidence": 0.0,
+    "terminal_reason": "terminal",
+    "detail": "travelled-distance glyph segmentation failed",
+    "state_confidence": 1.0
+  },
+  "candidate_failure_score": {
+    "patch_errors": [
+      0.0,
+      0.0
+    ],
+    "max_error": 0.0,
+    "threshold": 0.055,
+    "matches": true
+  },
+  "frames_compared": 1471,
+  "geometry_skipped": 408,
+  "states_before": {
+    "gameplay": 971,
+    "terminal": 327,
+    "paused": 10,
+    "menu": 45,
+    "unknown": 82,
+    "promotion": 32,
+    "bonus": 4
+  },
+  "states_after": {
+    "gameplay": 971,
+    "terminal": 329,
+    "paused": 10,
+    "menu": 45,
+    "unknown": 80,
+    "promotion": 32,
+    "bonus": 4
+  },
+  "known_state_regressions": [],
+  "distance_regressions": [],
+  "terminal_reason_regressions": [],
+  "limitations": [
+    "The current421m frame selected this conjunction; it is diagnosis/fitting evidence, not held-out accuracy.",
+    "Archive comparisons preserve observed classifications, not all unseen-screen accuracy.",
+    "Native stopped-state and reset validation are still required. No controls or deadlines are changed.",
+    "No new pixels are fitted: both independent anchors exactly reuse existing calibration data."
+  ],
+  "original_states_unchanged": true,
+  "other_calibration_unchanged": true,
+  "old_labels_preserved": true,
+  "negative_controls_reject_conjunction": true,
+  "negative_classifications_preserved": true,
+  "passed": true,
+  "changed_state_count": 2,
+  "changed_state_groups": {
+    "artifacts/hcr-long-10hz-017/stopped-state-diagnosis": 1,
+    "artifacts/pipeline-repair-20261122/native-10hz-stability-001/failure-frames": 1
+  },
+  "negative_control_count": 17
+}

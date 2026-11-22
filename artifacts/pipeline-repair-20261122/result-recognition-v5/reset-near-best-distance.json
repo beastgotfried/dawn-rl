@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "run": "artifacts/pipeline-repair-20261122/native-10hz-stability-001",
+  "report_sha256": "f7aba6a34a11f5ef0f5fe8fca0c0342d8d3c8d67d17f8f71867c273f9a157e13",
+  "transition_file": "artifacts/pipeline-repair-20261122/native-10hz-stability-001/transitions-07.jsonl",
+  "transition_sha256": "11f09279677e773f23a6a2d947ba3fb88fe2823995a4ed952accd24c7ff1ce42",
+  "perception_file": "artifacts/pipeline-repair-20261122/native-10hz-stability-001/perception-trace-07.json",
+  "perception_sha256": "9f7f2a30af4a865e81414d170a040f3bb0225d0328f501f155c33848ac0b2cfa",
+  "episode_index": 7,
+  "completed_transitions": 600,
+  "termination_reason": "environment_truncation",
+  "episode_seconds": 60.00528412498534,
+  "configured_episode_seconds": 60.0,
+  "last_transition": {
+    "distance_m": 505.0,
+    "terminated": false,
+    "truncated": true,
+    "reward_terminal": 0.0,
+    "clock_offset_drift_seconds": 0.0005557537078857422,
+    "body_angle_deg": 2.7420174392670633
+  },
+  "halt_confirmed": true,
+  "post_cutoff_gameplay_max_distance_m": 507.0,
+  "post_cutoff_distance_scope": "Observed during pause transition, not included as training/progress rows.",
+  "paused_frames_after_cutoff": 3,
+  "max_post_cutoff_clock_drift_seconds": 0.0005598068237304688,
+  "conclusion": "The near-best-distance reset was planned environment episode-time truncation at60s, not crash/latency failure. Last completed collection measured505m; pause transition briefly observed507m. No515m current-distance measurement exists in these saved completed transition rows;515m is displayed as historical best in result postcards."
+}

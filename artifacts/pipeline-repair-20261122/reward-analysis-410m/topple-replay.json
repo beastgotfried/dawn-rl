@@ -1,0 +1,607 @@
+{
+  "kind": "offline_new_reward_scalar_replay",
+  "config_sha256": "3a9e704d5b4f4ddca52078be6f643310c621622cbd690887636cce180ffdbe9d",
+  "visual_reward_sha256": "1fd78792174548407ebb9c40408d73814d77ab04e02572d0ae1c7fa314aea50b",
+  "scope": "Retained accepted scalar angles/timestamps only; no independent pixel validation, no learning or native controls. Hypothetical new costs do not alter recorded old returns.",
+  "results": [
+    {
+      "file": "artifacts/pipeline-repair-20261122/native-10hz-stability-001/transitions-00.jsonl",
+      "sha256": "0fbb41d7028a4c236d17d71ee7e464c4e1c03698dd98b877c0554b53c4b8e09d",
+      "rows": 231,
+      "maximum_measured_distance_m": 172.0,
+      "total_new_cost": -0.14983028173446655,
+      "charges": [
+        {
+          "index": 152,
+          "distance_m": 156.0,
+          "timestamp": 137018.08650655363,
+          "angle": 89.98431229667848,
+          "cost": -0.024866998195648193,
+          "confirmed": true
+        },
+        {
+          "index": 153,
+          "distance_m": 157.0,
+          "timestamp": 137018.18668956374,
+          "angle": 98.63475064653832,
+          "cost": -0.02504575252532959,
+          "confirmed": true
+        },
+        {
+          "index": 154,
+          "distance_m": 158.0,
+          "timestamp": 137018.28641862486,
+          "angle": 105.24526603593192,
+          "cost": -0.024932265281677246,
+          "confirmed": true
+        },
+        {
+          "index": 188,
+          "distance_m": 172.0,
+          "timestamp": 137021.6862797222,
+          "angle": 154.1021040639275,
+          "cost": -0.02494955062866211,
+          "confirmed": true
+        },
+        {
+          "index": 189,
+          "distance_m": 172.0,
+          "timestamp": 137021.78651852225,
+          "angle": 163.32014784605133,
+          "cost": -0.02505970001220703,
+          "confirmed": true
+        },
+        {
+          "index": 190,
+          "distance_m": 172.0,
+          "timestamp": 137021.8864225826,
+          "angle": 176.04391790667447,
+          "cost": -0.024976015090942383,
+          "confirmed": true
+        }
+      ],
+      "crossing_390_430_cost": 0
+    },
+    {
+      "file": "artifacts/pipeline-repair-20261122/native-10hz-stability-001/transitions-01.jsonl",
+      "sha256": "704a1cb70add22030181606e3ea79251c7123f0bfa265ba845eca328f5ad0926",
+      "rows": 514,
+      "maximum_measured_distance_m": 410.0,
+      "total_new_cost": -0.11250325441360473,
+      "charges": [
+        {
+          "index": 464,
+          "distance_m": 408.0,
+          "timestamp": 137078.51959342574,
+          "angle": 117.44960865837021,
+          "cost": -0.008357489109039308,
+          "confirmed": true
+        },
+        {
+          "index": 465,
+          "distance_m": 409.0,
+          "timestamp": 137078.6360876045,
+          "angle": 129.51856568332516,
+          "cost": -0.029123544692993164,
+          "confirmed": true
+        },
+        {
+          "index": 466,
+          "distance_m": 409.0,
+          "timestamp": 137078.71956462477,
+          "angle": 141.86463187037947,
+          "cost": -0.02086925506591797,
+          "confirmed": true
+        },
+        {
+          "index": 467,
+          "distance_m": 409.0,
+          "timestamp": 137078.8194734535,
+          "angle": 151.33908354134002,
+          "cost": -0.024977207183837884,
+          "confirmed": true
+        },
+        {
+          "index": 468,
+          "distance_m": 410.0,
+          "timestamp": 137078.93617648695,
+          "angle": 157.84704520621975,
+          "cost": -0.029175758361816406,
+          "confirmed": true
+        }
+      ],
+      "crossing_390_430_cost": -0.11250325441360473
+    },
+    {
+      "file": "artifacts/pipeline-repair-20261122/native-10hz-stability-001/transitions-02.jsonl",
+      "sha256": "ee9b93fa702d49f1d20894da6cb2553bea2eb5bce092f9e8b33f29e0bdff3607",
+      "rows": 396,
+      "maximum_measured_distance_m": 306.0,
+      "total_new_cost": -0.154229998588562,
+      "charges": [
+        {
+          "index": 305,
+          "distance_m": 295.0,
+          "timestamp": 137120.15304798697,
+          "angle": 86.01842446241155,
+          "cost": -0.025018215179443352,
+          "confirmed": true
+        },
+        {
+          "index": 341,
+          "distance_m": 306.0,
+          "timestamp": 137123.7362100563,
+          "angle": 106.97225293066488,
+          "cost": -0.02500098943710327,
+          "confirmed": true
+        },
+        {
+          "index": 342,
+          "distance_m": 306.0,
+          "timestamp": 137123.85317606543,
+          "angle": 115.18768607167634,
+          "cost": -0.029241502285003662,
+          "confirmed": true
+        },
+        {
+          "index": 355,
+          "distance_m": 306.0,
+          "timestamp": 137125.136171051,
+          "angle": 156.540161897793,
+          "cost": -0.0249747633934021,
+          "confirmed": true
+        },
+        {
+          "index": 356,
+          "distance_m": 306.0,
+          "timestamp": 137125.23617000197,
+          "angle": 166.92781042999877,
+          "cost": -0.02499973773956299,
+          "confirmed": true
+        },
+        {
+          "index": 357,
+          "distance_m": 306.0,
+          "timestamp": 137125.33614916418,
+          "angle": 176.89440368309297,
+          "cost": -0.02499479055404663,
+          "confirmed": true
+        }
+      ],
+      "crossing_390_430_cost": 0
+    },
+    {
+      "file": "artifacts/pipeline-repair-20261122/native-10hz-stability-001/transitions-03.jsonl",
+      "sha256": "68d6608e5563bd3c5b8fa6e4c6317f1326a1b0764f076212002b7682ebdd030c",
+      "rows": 514,
+      "maximum_measured_distance_m": 412.0,
+      "total_new_cost": -0.09997307062149048,
+      "charges": [
+        {
+          "index": 379,
+          "distance_m": 365.0,
+          "timestamp": 137173.36942762946,
+          "angle": 82.5115029048316,
+          "cost": -0.012453997135162355,
+          "confirmed": true
+        },
+        {
+          "index": 380,
+          "distance_m": 366.0,
+          "timestamp": 137173.4530326805,
+          "angle": 88.19516946786152,
+          "cost": -0.020901262760162354,
+          "confirmed": true
+        },
+        {
+          "index": 443,
+          "distance_m": 408.0,
+          "timestamp": 137179.7693836174,
+          "angle": 93.07398075964129,
+          "cost": -0.012485289573669435,
+          "confirmed": true
+        },
+        {
+          "index": 471,
+          "distance_m": 412.0,
+          "timestamp": 137182.55283660506,
+          "angle": 158.34263509898466,
+          "cost": -0.024995028972625732,
+          "confirmed": true
+        },
+        {
+          "index": 472,
+          "distance_m": 412.0,
+          "timestamp": 137182.66938657378,
+          "angle": 171.72786544226736,
+          "cost": -0.029137492179870605,
+          "confirmed": true
+        }
+      ],
+      "crossing_390_430_cost": -0.06661781072616577
+    },
+    {
+      "file": "artifacts/pipeline-repair-20261122/native-10hz-stability-001/transitions-04.jsonl",
+      "sha256": "cb3b2982adca45a06aaa2542506cbb21a75c6144429715b04149ddcd63898dc9",
+      "rows": 513,
+      "maximum_measured_distance_m": 410.0,
+      "total_new_cost": -0.1875605821609497,
+      "charges": [
+        {
+          "index": 454,
+          "distance_m": 407.0,
+          "timestamp": 137238.53638596152,
+          "angle": 82.56720560634021,
+          "cost": -0.008395755290985109,
+          "confirmed": true
+        },
+        {
+          "index": 455,
+          "distance_m": 408.0,
+          "timestamp": 137238.65284390067,
+          "angle": 103.81030922488276,
+          "cost": -0.029114484786987305,
+          "confirmed": true
+        },
+        {
+          "index": 456,
+          "distance_m": 408.0,
+          "timestamp": 137238.73609180067,
+          "angle": 114.52192637141427,
+          "cost": -0.02081197500228882,
+          "confirmed": true
+        },
+        {
+          "index": 457,
+          "distance_m": 409.0,
+          "timestamp": 137238.83607000922,
+          "angle": 119.4797886674548,
+          "cost": -0.024994552135467522,
+          "confirmed": true
+        },
+        {
+          "index": 470,
+          "distance_m": 410.0,
+          "timestamp": 137240.13602680777,
+          "angle": 153.30725016830414,
+          "cost": -0.024999499320983887,
+          "confirmed": true
+        },
+        {
+          "index": 471,
+          "distance_m": 410.0,
+          "timestamp": 137240.25271601294,
+          "angle": 164.925841201182,
+          "cost": -0.029172301292419434,
+          "confirmed": true
+        },
+        {
+          "index": 472,
+          "distance_m": 410.0,
+          "timestamp": 137240.3529009304,
+          "angle": 177.6621145299357,
+          "cost": -0.025046229362487793,
+          "confirmed": true
+        },
+        {
+          "index": 489,
+          "distance_m": 410.0,
+          "timestamp": 137242.03614301299,
+          "angle": -156.42442069865768,
+          "cost": -0.025025784969329834,
+          "confirmed": true
+        }
+      ],
+      "crossing_390_430_cost": -0.1875605821609497
+    },
+    {
+      "file": "artifacts/pipeline-repair-20261122/native-10hz-stability-001/transitions-05.jsonl",
+      "sha256": "8646a8200a93ca4bf3f42a5a849a1df0d50a48f03755b94e73a4b8da867038de",
+      "rows": 600,
+      "maximum_measured_distance_m": 404.0,
+      "total_new_cost": -0.012476766109466554,
+      "charges": [
+        {
+          "index": 451,
+          "distance_m": 360.0,
+          "timestamp": 137295.8528277359,
+          "angle": 89.33824989778108,
+          "cost": -0.012476766109466554,
+          "confirmed": true
+        }
+      ],
+      "crossing_390_430_cost": 0
+    },
+    {
+      "file": "artifacts/pipeline-repair-20261122/native-10hz-stability-001/transitions-06.jsonl",
+      "sha256": "a95139d4f24709253b861dd9acb8c744d83b9569b1ee15b8ab6b44074729547a",
+      "rows": 408,
+      "maximum_measured_distance_m": 360.0,
+      "total_new_cost": -0.12510626316070556,
+      "charges": [
+        {
+          "index": 365,
+          "distance_m": 359.0,
+          "timestamp": 137348.93614263152,
+          "angle": -98.5577832616666,
+          "cost": -0.012490773200988771,
+          "confirmed": true
+        },
+        {
+          "index": 366,
+          "distance_m": 360.0,
+          "timestamp": 137349.0528976402,
+          "angle": -120.34774648488249,
+          "cost": -0.02918875217437744,
+          "confirmed": true
+        },
+        {
+          "index": 367,
+          "distance_m": 360.0,
+          "timestamp": 137349.13629860495,
+          "angle": -123.65352493095084,
+          "cost": -0.020850241184234612,
+          "confirmed": true
+        },
+        {
+          "index": 368,
+          "distance_m": 360.0,
+          "timestamp": 137349.25299067114,
+          "angle": -147.46735711199335,
+          "cost": -0.02917301654815674,
+          "confirmed": true
+        },
+        {
+          "index": 369,
+          "distance_m": 360.0,
+          "timestamp": 137349.33671850775,
+          "angle": -151.94662426018297,
+          "cost": -0.02093195915222168,
+          "confirmed": true
+        },
+        {
+          "index": 387,
+          "distance_m": 360.0,
+          "timestamp": 137351.1527685604,
+          "angle": -152.56629186628035,
+          "cost": -0.01247152090072632,
+          "confirmed": true
+        }
+      ],
+      "crossing_390_430_cost": 0
+    },
+    {
+      "file": "artifacts/pipeline-repair-20261122/native-10hz-stability-001/transitions-07.jsonl",
+      "sha256": "11f09279677e773f23a6a2d947ba3fb88fe2823995a4ed952accd24c7ff1ce42",
+      "rows": 600,
+      "maximum_measured_distance_m": 505.0,
+      "total_new_cost": 0,
+      "charges": [],
+      "crossing_390_430_cost": 0
+    },
+    {
+      "file": "artifacts/pipeline-repair-20261122/native-10hz-trace-001/transitions-00.jsonl",
+      "sha256": "9167d58b2842e3681fd56a48b745a7d4c49313cbde51943caaf91c9b96bf7924",
+      "rows": 556,
+      "maximum_measured_distance_m": 452.0,
+      "total_new_cost": -0.07514171600341796,
+      "charges": [
+        {
+          "index": 507,
+          "distance_m": 447.0,
+          "timestamp": 135754.11956257437,
+          "angle": 91.87168623648557,
+          "cost": -0.012473487854003908,
+          "confirmed": true
+        },
+        {
+          "index": 508,
+          "distance_m": 448.0,
+          "timestamp": 135754.21953458403,
+          "angle": 110.66469665201211,
+          "cost": -0.02499300241470337,
+          "confirmed": true
+        },
+        {
+          "index": 509,
+          "distance_m": 449.0,
+          "timestamp": 135754.32037467574,
+          "angle": 118.9502221507274,
+          "cost": -0.02521002292633056,
+          "confirmed": true
+        },
+        {
+          "index": 523,
+          "distance_m": 452.0,
+          "timestamp": 135755.71945256804,
+          "angle": 175.15603972842706,
+          "cost": -0.012465202808380128,
+          "confirmed": true
+        }
+      ],
+      "crossing_390_430_cost": 0
+    },
+    {
+      "file": "artifacts/pipeline-repair-20261122/native-10hz-trace-002/transitions-00.jsonl",
+      "sha256": "626eecb491b9505edb87f04f89b199527acc4816951ddb29c0b2f2d7c41f54dc",
+      "rows": 524,
+      "maximum_measured_distance_m": 360.0,
+      "total_new_cost": -0.14164122343063354,
+      "charges": [
+        {
+          "index": 472,
+          "distance_m": 360.0,
+          "timestamp": 136507.25277132605,
+          "angle": 93.61086165169783,
+          "cost": -0.012451016902923585,
+          "confirmed": true
+        },
+        {
+          "index": 473,
+          "distance_m": 360.0,
+          "timestamp": 136507.35275835608,
+          "angle": 107.89132058826586,
+          "cost": -0.02499675750732422,
+          "confirmed": true
+        },
+        {
+          "index": 474,
+          "distance_m": 360.0,
+          "timestamp": 136507.43629045103,
+          "angle": 120.13668275002756,
+          "cost": -0.020883023738861084,
+          "confirmed": true
+        },
+        {
+          "index": 475,
+          "distance_m": 360.0,
+          "timestamp": 136507.55298823927,
+          "angle": 129.63303396409196,
+          "cost": -0.02917444705963134,
+          "confirmed": true
+        },
+        {
+          "index": 481,
+          "distance_m": 360.0,
+          "timestamp": 136508.15295023535,
+          "angle": 163.9271650191921,
+          "cost": -0.02915370464324951,
+          "confirmed": true
+        },
+        {
+          "index": 482,
+          "distance_m": 360.0,
+          "timestamp": 136508.25287932967,
+          "angle": 176.03101603068927,
+          "cost": -0.0249822735786438,
+          "confirmed": true
+        }
+      ],
+      "crossing_390_430_cost": 0
+    },
+    {
+      "file": "artifacts/pipeline-repair-20261122/native-10hz-trace-002/transitions-01.jsonl",
+      "sha256": "6819445758892186784122b290e90dbb88e89684d3faf090437b37dcebb9a520",
+      "rows": 391,
+      "maximum_measured_distance_m": 346.0,
+      "total_new_cost": -0.18747200965881347,
+      "charges": [
+        {
+          "index": 346,
+          "distance_m": 341.0,
+          "timestamp": 136553.26961965178,
+          "angle": -95.94729579340772,
+          "cost": -0.012498521804809572,
+          "confirmed": true
+        },
+        {
+          "index": 347,
+          "distance_m": 342.0,
+          "timestamp": 136553.36941952322,
+          "angle": -111.00159592084579,
+          "cost": -0.024949967861175537,
+          "confirmed": true
+        },
+        {
+          "index": 348,
+          "distance_m": 342.0,
+          "timestamp": 136553.46956557845,
+          "angle": -127.70388511282749,
+          "cost": -0.025036513805389404,
+          "confirmed": true
+        },
+        {
+          "index": 349,
+          "distance_m": 343.0,
+          "timestamp": 136553.5696966133,
+          "angle": -139.83365755778817,
+          "cost": -0.025032758712768548,
+          "confirmed": true
+        },
+        {
+          "index": 350,
+          "distance_m": 343.0,
+          "timestamp": 136553.65297073935,
+          "angle": -146.38243926371862,
+          "cost": -0.02081853151321411,
+          "confirmed": true
+        },
+        {
+          "index": 351,
+          "distance_m": 344.0,
+          "timestamp": 136553.76949472044,
+          "angle": -155.00507354482903,
+          "cost": -0.029130995273590088,
+          "confirmed": true
+        },
+        {
+          "index": 352,
+          "distance_m": 345.0,
+          "timestamp": 136553.86959571455,
+          "angle": -171.3526170174245,
+          "cost": -0.025025248527526855,
+          "confirmed": true
+        },
+        {
+          "index": 353,
+          "distance_m": 345.0,
+          "timestamp": 136553.9695136032,
+          "angle": -179.73478496714338,
+          "cost": -0.024979472160339355,
+          "confirmed": true
+        }
+      ],
+      "crossing_390_430_cost": 0
+    },
+    {
+      "file": "artifacts/pipeline-repair-20261122/native-10hz-trace-002/transitions-02.jsonl",
+      "sha256": "966c1f1c126c38880ec427e62c34784e8f11a63eee43155134f3e18f6aad949e",
+      "rows": 446,
+      "maximum_measured_distance_m": 360.0,
+      "total_new_cost": -0.10845651626586914,
+      "charges": [
+        {
+          "index": 403,
+          "distance_m": 359.0,
+          "timestamp": 136604.28656477545,
+          "angle": -101.44385389050021,
+          "cost": -0.012600028514862062,
+          "confirmed": true
+        },
+        {
+          "index": 404,
+          "distance_m": 359.0,
+          "timestamp": 136604.36952681158,
+          "angle": -116.13606448413903,
+          "cost": -0.020740509033203125,
+          "confirmed": true
+        },
+        {
+          "index": 405,
+          "distance_m": 360.0,
+          "timestamp": 136604.48646063422,
+          "angle": -137.42484416673813,
+          "cost": -0.029233455657958977,
+          "confirmed": true
+        },
+        {
+          "index": 406,
+          "distance_m": 360.0,
+          "timestamp": 136604.56992477988,
+          "angle": -142.36711527726925,
+          "cost": -0.020866036415100098,
+          "confirmed": true
+        },
+        {
+          "index": 426,
+          "distance_m": 360.0,
+          "timestamp": 136606.58629364584,
+          "angle": -156.11653208244653,
+          "cost": -0.025016486644744873,
+          "confirmed": true
+        }
+      ],
+      "crossing_390_430_cost": 0
+    }
+  ]
+}

@@ -1,0 +1,215 @@
+{
+  "recorded_at_utc": "2026-11-22T11:00:34.973775+00:00",
+  "window_id": "20261122T105805447206Z",
+  "run_dir": "artifacts/hcr-10hz-023",
+  "cutoff_utc": "2026-11-22T12:58:05.447206+00:00",
+  "source_commit": "fc157d837397eada4f8cf060856d4159ed1c6e78",
+  "process_identity": {
+    "pid": 96820,
+    "started_at": "Sun Nov 22 16:28:04 2026",
+    "command": ".venv/bin/python artifacts/native-session-002/launch_recovered_training.py --run-dir artifacts/hcr-10hz-023 --resume artifacts/hcr-20hz-022/checkpoint-preserved-policy-167.pt --new-window",
+    "argv": [
+      ".venv/bin/python",
+      "artifacts/native-session-002/launch_recovered_training.py",
+      "--run-dir",
+      "artifacts/hcr-10hz-023",
+      "--resume",
+      "artifacts/hcr-20hz-022/checkpoint-preserved-policy-167.pt",
+      "--new-window"
+    ]
+  },
+  "status": "collecting",
+  "updates_completed": 2,
+  "transitions_collected": 826,
+  "learner_counters": {
+    "policy_version": 169,
+    "optimizer_steps": 5953,
+    "rollouts_processed": 169,
+    "transitions_processed": 64312
+  },
+  "last_checkpoint": "/Users/beastgotfried/.t3/projects/dawn-rl/artifacts/hcr-10hz-023/checkpoint-latest.pt",
+  "durable_checkpoint": {
+    "path": "/Users/beastgotfried/.t3/projects/dawn-rl/artifacts/hcr-10hz-023/checkpoint-latest.pt",
+    "sha256": "b1822d485a080022d3b871c495a9083f5408443141bab9d0d90dc9b19e4a390a",
+    "learner_counters": {
+      "policy_version": 169,
+      "optimizer_steps": 5953,
+      "rollouts_processed": 169,
+      "transitions_processed": 64312
+    },
+    "saved_at_utc": "2026-11-22T11:00:17.144857+00:00"
+  },
+  "last_update": {
+    "loss": 0.0596338005983724,
+    "policy_loss": 0.0199644015162392,
+    "value_loss": 0.08763134447874221,
+    "entropy": 0.41462731493257843,
+    "approx_kl": 0.0028900841691951572,
+    "clip_fraction": 0.023008849557522124,
+    "grad_norm_before_clip": 1.6939103160284261,
+    "rollout_steps": 405,
+    "optimizer_steps": 18,
+    "total_optimizer_steps": 5953,
+    "epochs_started": 2,
+    "epochs_completed": 1,
+    "optimizer_exposures": 565,
+    "mean_optimizer_exposures_per_row": 1.3950617283950617,
+    "unique_rows_optimized": 405,
+    "unique_row_coverage": 1.0,
+    "unoptimized_rows": 0,
+    "early_stop_minibatch": {
+      "epoch": 1,
+      "minibatch": 5,
+      "row_indices": [
+        368,
+        132,
+        308,
+        200,
+        244,
+        269,
+        402,
+        279,
+        347,
+        26,
+        206,
+        355,
+        326,
+        120,
+        306,
+        62,
+        318,
+        384,
+        135,
+        331,
+        134,
+        237,
+        176,
+        292,
+        92,
+        152,
+        209,
+        143,
+        15,
+        270,
+        16,
+        54
+      ],
+      "samples": 32,
+      "approx_kl": 0.031413495540618896
+    },
+    "final_full_batch_approx_kl": 0.023323253643365554,
+    "final_full_batch_clip_fraction": 0.14320987654320988,
+    "final_full_batch_max_abs_log_ratio": 1.3988537788391113,
+    "final_full_batch_diagnostic_seconds": 1.438388832990313,
+    "early_stop_kl": 0.031413495540618896,
+    "updated": true,
+    "policy_version": 169,
+    "advantage_mean_before_normalization": 0.27013859152793884,
+    "explained_variance_before_update": 0.9767521753078883
+  },
+  "last_reward_component_audit": {
+    "enabled_by_configuration": true,
+    "shaped_transitions": 421,
+    "component_totals": {
+      "reward_progress": 35.20000000000022,
+      "reward_terminal": -5.0,
+      "reward_refuel": 3.0,
+      "reward_stall": -0.004191648960113525,
+      "reward_topple_risk": -0.1541914939880371
+    },
+    "recorded_total_reward": 33.041616857052084,
+    "refuel_events_detected": 3,
+    "refuel_events_paid": 3,
+    "refuel_reward_total": 3.0,
+    "stall_penalty_total": 0.004191648960113525,
+    "topple_risk_enabled": true,
+    "topple_penalty_total": 0.1541914939880371,
+    "topple_charges_checked": 421,
+    "topple_confirmations_reconstructed": 6,
+    "maximum_episode_topple_penalty": 0.1541914939880371,
+    "maximum_incident_topple_penalty": 0.1541914939880371,
+    "episode_topple_cap": 1.0,
+    "incident_topple_cap": 0.5,
+    "maximum_episode_stall_penalty": 0.004191648960113525,
+    "episode_stall_cap": 2.0,
+    "deferred_transitions": 0,
+    "evidence_errors": 0,
+    "evidence_error_counts": {},
+    "evidence_error_examples": [],
+    "passed": true,
+    "stall_charges_checked": 421,
+    "fuel_detections_reconstructed_from_samples": true,
+    "scope": "Independent reconstruction from retained fuel fractions, posture, distance and timestamps; every stall/topple charge including zeros, with source continuity and separate incident/episode topple caps. Not independent source-pixel ground truth. Rollout boundaries are episode resets."
+  },
+  "last_audit": {
+    "available": true,
+    "transitions": 421,
+    "invalid_decision_histories": 0,
+    "invalid_nonterminal_outcomes": 0,
+    "max_lease_expirations": 0,
+    "crossed_stream_epochs": 0,
+    "stream_epochs": [
+      1
+    ],
+    "terminal_transitions": 1,
+    "rewards_finite": true,
+    "measured_rewards": 33.04161685705185,
+    "max_measured_distance": 352.0
+  },
+  "validation_passed": true,
+  "process_matches": true,
+  "guardian": {
+    "pid": 96901,
+    "started_at": "Sun Nov 22 16:28:27 2026",
+    "command": "python3 artifacts/native-session-002/watch_training_deadline.py --window-id 20261122T105805447206Z",
+    "argv": [
+      "python3",
+      "artifacts/native-session-002/watch_training_deadline.py",
+      "--window-id",
+      "20261122T105805447206Z"
+    ],
+    "process_identity": {
+      "pid": 96901,
+      "started_at": "Sun Nov 22 16:28:27 2026",
+      "command": "python3 artifacts/native-session-002/watch_training_deadline.py --window-id 20261122T105805447206Z",
+      "argv": [
+        "python3",
+        "artifacts/native-session-002/watch_training_deadline.py",
+        "--window-id",
+        "20261122T105805447206Z"
+      ]
+    },
+    "window_id": "20261122T105805447206Z",
+    "report": "artifacts/native-session-002/deadline-20261122T105805447206Z.json",
+    "ready_report": "artifacts/native-session-002/deadline-20261122T105805447206Z.ready.json",
+    "completed": false,
+    "verified_at_utc": "2026-11-22T10:59:55.100134+00:00"
+  },
+  "caffeinate": {
+    "pid": 96902,
+    "started_at": "Sun Nov 22 16:28:27 2026",
+    "command": "caffeinate -is -w 96901",
+    "argv": [
+      "caffeinate",
+      "-is",
+      "-w",
+      "96901"
+    ],
+    "process_identity": {
+      "pid": 96902,
+      "started_at": "Sun Nov 22 16:28:27 2026",
+      "command": "caffeinate -is -w 96901",
+      "argv": [
+        "caffeinate",
+        "-is",
+        "-w",
+        "96901"
+      ]
+    },
+    "covers_monitor_deadline": true,
+    "verified_at_utc": "2026-11-22T10:59:55.100134+00:00"
+  },
+  "scheduled_monitor_enabled": true,
+  "preview_required_open": true,
+  "scope": "Snapshot of initial actual learning; training window remains active and is not yet a successful two-hour result."
+}

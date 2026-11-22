@@ -1,0 +1,164 @@
+{
+  "schema_version": 1,
+  "kind": "read_only_host_clock_movement_audit",
+  "recorded_at_utc": "2026-11-22T10:49:56.307944+00:00",
+  "run": "artifacts/pipeline-repair-20261122/native-10hz-topple-002",
+  "source_evidence_sha256": {
+    "artifacts/pipeline-repair-20261122/native-10hz-topple-002/host-activity.json": "53a399e35c3b1d620f4f91ac0981c24b568b1808e8baf129e4ddfa62d7fc7348",
+    "artifacts/pipeline-repair-20261122/native-10hz-topple-002/perception-trace-00.json": "3c3415f47e47ab86f076c71fd61defbeae34efbdfdf2903d35d48a384c922ca6",
+    "artifacts/pipeline-repair-20261122/native-10hz-topple-002/report.json": "5b05a5bbd40bf208791dc79ee6b8dd16273a531aeb7cd45ef883c80c07035a09",
+    "src/dawn_rl/stream_frames.py": "33e8a298ceb8de71e096afc4db3e955971186ccc4642464d1b47cd278d9d1c08",
+    "src/dawn_rl/live_env.py": "7728700922f50bdf09c20d9769e070961cc55b6bfc1a691de5cef8390f599473"
+  },
+  "host_clock_anchors": {
+    "start": {
+      "monotonic_before_ns": 138713846578958,
+      "utc_unix_ns": 1795344394688702000,
+      "monotonic_after_ns": 138713846579583,
+      "utc_iso": "2026-11-22T10:46:34.688702+00:00"
+    },
+    "end": {
+      "monotonic_before_ns": 138720379310416,
+      "utc_unix_ns": 1795344401222572000,
+      "monotonic_after_ns": 138720379311500,
+      "utc_iso": "2026-11-22T10:46:41.222572+00:00"
+    },
+    "wall_elapsed_seconds": 6.53387,
+    "monotonic_midpoint_elapsed_seconds": 6.5327316875,
+    "wall_advance_relative_to_monotonic_ms": 1.1383125000001826,
+    "start_bracket_ns": 625,
+    "end_bracket_ns": 1084
+  },
+  "perception_offset_drift": {
+    "rows": 367,
+    "first_receipt": 138714.063303958,
+    "last_receipt": 138720.210268666,
+    "first_drift_ms": 0.0016689300537109375,
+    "last_drift_ms": 1.0707378387451172,
+    "first_1ms_crossing": {
+      "sequence_id": 337,
+      "received_at": 138719.710470416,
+      "elapsed_from_first_receipt_seconds": 5.647166457987623,
+      "drift_ms": 1.0008811950683594
+    },
+    "approximately_one_second_samples": [
+      {
+        "target_elapsed_seconds": 0,
+        "elapsed_seconds": 0.0,
+        "sequence_id": 1,
+        "offset_drift_ms": 0.0016689300537109375
+      },
+      {
+        "target_elapsed_seconds": 1,
+        "elapsed_seconds": 0.9968484579876531,
+        "sequence_id": 58,
+        "offset_drift_ms": 0.20599365234375
+      },
+      {
+        "target_elapsed_seconds": 2,
+        "elapsed_seconds": 1.9971503329870757,
+        "sequence_id": 118,
+        "offset_drift_ms": 0.3979206085205078
+      },
+      {
+        "target_elapsed_seconds": 3,
+        "elapsed_seconds": 2.9987411669862922,
+        "sequence_id": 178,
+        "offset_drift_ms": 0.5781650543212891
+      },
+      {
+        "target_elapsed_seconds": 4,
+        "elapsed_seconds": 3.9991279579990078,
+        "sequence_id": 238,
+        "offset_drift_ms": 0.7464885711669922
+      },
+      {
+        "target_elapsed_seconds": 5,
+        "elapsed_seconds": 4.997661166999023,
+        "sequence_id": 298,
+        "offset_drift_ms": 0.9033679962158203
+      },
+      {
+        "target_elapsed_seconds": 6,
+        "elapsed_seconds": 5.999055124993902,
+        "sequence_id": 358,
+        "offset_drift_ms": 1.0502338409423828
+      }
+    ]
+  },
+  "unified_log_queries": [
+    {
+      "command": [
+        "/usr/bin/log",
+        "show",
+        "--timezone",
+        "UTC",
+        "--start",
+        "2026-11-22 10:46:34+0000",
+        "--end",
+        "2026-11-22 10:46:41+0000",
+        "--style",
+        "compact",
+        "--predicate",
+        "process == \"timed\" OR eventMessage CONTAINS[c] \"clock\" OR eventMessage CONTAINS[c] \"time adjustment\"",
+        "--info",
+        "--debug"
+      ],
+      "exit_code": 0,
+      "matching_records_returned": 0,
+      "stdout": "Timestamp               Ty Process[PID:TID]\n"
+    },
+    {
+      "command": [
+        "/usr/bin/log",
+        "show",
+        "--timezone",
+        "UTC",
+        "--start",
+        "2026-11-22 10:46:34+0000",
+        "--end",
+        "2026-11-22 10:46:41+0000",
+        "--style",
+        "compact",
+        "--predicate",
+        "process == \"timed\"",
+        "--info",
+        "--debug",
+        "--loss"
+      ],
+      "exit_code": 0,
+      "matching_records_returned": 0,
+      "stdout": "Timestamp               Ty Process[PID:TID]\n"
+    }
+  ],
+  "prior_run_comparison": [
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-10hz-topple-001/perception-trace-00.json",
+      "sha256": "7777687740ae63da4fea13e607992c47b67039286dba01870460bafdb37094bb",
+      "rows": 3135,
+      "span_seconds": 52.383216917020036,
+      "first_drift_ms": 0.00095367431640625,
+      "last_drift_ms": 0.43082237243652344,
+      "ols_drift_ms_per_second": 0.008214835887299913,
+      "reached_1ms": false
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-10hz-topple-001/perception-trace-01.json",
+      "sha256": "eeac8dd8f8c27060853b8e1507f78a556f9bd34e4bc920785947f3fc64ad0797",
+      "rows": 2620,
+      "span_seconds": 43.78213700000197,
+      "first_drift_ms": 0.000476837158203125,
+      "last_drift_ms": 0.3604888916015625,
+      "ols_drift_ms_per_second": 0.008215074988168999,
+      "reached_1ms": false
+    }
+  ],
+  "interpretation": [
+    "Independent host clock anchors establish wall-clock movement relative to monotonic during this run.",
+    "The per-frame drift diagnostic measures local host wall-to-monotonic anchor-bound movement; it is not a source delivery latency measurement.",
+    "A 1 ms renewal margin is implemented by LiveRaceEnvironment._clock_margin_reached; the 2 ms clock mapping rejection guard remains separate.",
+    "No matching unified-log records were returned for the requested seven-second interval. This does not establish that no clock correction occurred and does not attribute the movement to timed or another cause.",
+    "The prior topple-001 epochs did not reach 1 ms and drifted substantially more slowly, so repeated five-second renewals are not established.",
+    "No source edits, native/device operations, tests, or preview changes were performed for this audit."
+  ]
+}

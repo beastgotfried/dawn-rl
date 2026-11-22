@@ -1,0 +1,186 @@
+{
+  "schema_version": 1,
+  "created_at_utc": "2026-11-22T10:56:45.515502+00:00",
+  "kind": "historical_failures_and_current_10hz_admission",
+  "from_run_dir": "artifacts/hcr-20hz-022",
+  "intended_next_run_dir": "artifacts/hcr-10hz-023",
+  "historical_failures": [
+    {
+      "path": "artifacts/hcr-20hz-022/launch-error.json",
+      "sha256": "b98580168b01942a6f6a39b05c7b76a892874854090ea3897d3ee34eef78c4bf",
+      "retained_status": "failed",
+      "known_discarded_partial_steps": 1130,
+      "learning_updates": 0
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-10hz-headroom-001/report.json",
+      "sha256": "48abb1ff908a14ed238f48dab19c16cfe0dbde7bdcff79e5f71bf0ddbcc1562b",
+      "retained_status": "failed",
+      "known_discarded_partial_steps": 400,
+      "optimizer_updates": 0
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-10hz-stability-001/report.json",
+      "sha256": "f7aba6a34a11f5ef0f5fe8fca0c0342d8d3c8d67d17f8f71867c273f9a157e13",
+      "retained_status": "failed",
+      "known_discarded_partial_steps": 522,
+      "optimizer_updates": 0
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-10hz-topple-001/report.json",
+      "sha256": "0ff6031bcb9a23fc95f12be5caa129d51a78fc56891186cec65b94c0d7d43264",
+      "retained_status": "failed",
+      "known_discarded_partial_steps": 382,
+      "optimizer_updates": 0
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-10hz-topple-002/report.json",
+      "sha256": "5b05a5bbd40bf208791dc79ee6b8dd16273a531aeb7cd45ef883c80c07035a09",
+      "retained_status": "failed",
+      "known_discarded_partial_steps": null,
+      "optimizer_updates": 0
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-10hz-trace-001/report.json",
+      "sha256": "22588f75da515cb47bfe278033abcbe461cb93e9943b00449d89bab1f2aad967",
+      "retained_status": "failed",
+      "known_discarded_partial_steps": 574,
+      "optimizer_updates": 0
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-20hz-001/report.json",
+      "sha256": "fdf180fc88c660ccfcaf4c2904e497acfe744cac1a22152d1ba1367f76c695f3",
+      "retained_status": "failed",
+      "known_discarded_partial_steps": 0,
+      "optimizer_updates": 0
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-20hz-002/report.json",
+      "sha256": "d313ec7d56c8ff76185a9316dcc9b5ec44a6facce6a66a079e579b01b845702e",
+      "retained_status": "failed",
+      "known_discarded_partial_steps": 120,
+      "optimizer_updates": 0
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-20hz-004/report.json",
+      "sha256": "6e1b7776c312f3d02bd63f73aec47a6c8065c0344e154051c8ba29ad08e81e55",
+      "retained_status": "failed",
+      "known_discarded_partial_steps": 571,
+      "optimizer_updates": 0
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-20hz-005/report.json",
+      "sha256": "9775c6049361fd19a7e404ee1afa385db4edbea44ff8227d46940c3e83eaba52",
+      "retained_status": "failed",
+      "known_discarded_partial_steps": 238,
+      "optimizer_updates": 0
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-20hz-006/report.json",
+      "sha256": "beb7e882ecaecd19e1dc269d43244cd4255e6381a014ce131796f0c8a36cf66a",
+      "retained_status": "failed",
+      "known_discarded_partial_steps": 187,
+      "optimizer_updates": 0
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-20hz-007/report.json",
+      "sha256": "ebe36e90473c570c02456aa9a77b0f74dc6b3f1cb4ddb4a46763c0a55e45bc5b",
+      "retained_status": "failed",
+      "known_discarded_partial_steps": 142,
+      "optimizer_updates": 0
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-20hz-008/report.json",
+      "sha256": "0fc504ab26366010dc200567c4b95a51abe2a19d218ebe8933041acb213112d6",
+      "retained_status": "failed",
+      "known_discarded_partial_steps": 172,
+      "optimizer_updates": 0
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-20hz-009/report.json",
+      "sha256": "0057d9d1ec2d6c984846be52d5ac897317935a76fc88704dec95f8a354e4c5af",
+      "retained_status": "failed",
+      "known_discarded_partial_steps": 73,
+      "optimizer_updates": 0
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-latency-headroom-001/report.json",
+      "sha256": "838814c1be05131f2426d289175a10cef2a24f3695ead50979be56e49bd1e0bf",
+      "retained_status": "failed",
+      "known_discarded_partial_steps": 458,
+      "optimizer_updates": 0
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-latency-no-preview-001/report.json",
+      "sha256": "e33f2d9682071ae9c0e35de5d7e8597213b355eca9c86652094d7300da747647",
+      "retained_status": "failed",
+      "known_discarded_partial_steps": null,
+      "optimizer_updates": 0
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-latency-no-preview-002/report.json",
+      "sha256": "f8de63c1731a7e35471b46ca525776a7c6abda1df70f9b69a43114adc9129660",
+      "retained_status": "failed",
+      "known_discarded_partial_steps": 389,
+      "optimizer_updates": 0
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-latency-no-vulkan-001/report.json",
+      "sha256": "cb82f155f845f0f0e5decd9a003bf3bf9f11acca369dd5e40bc047d19d33ed63",
+      "retained_status": "failed",
+      "known_discarded_partial_steps": 292,
+      "optimizer_updates": 0
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-latency-pending-diagnostic-001/report.json",
+      "sha256": "1337bfd28e249f709ebb18d7ab56a81b53f203eb5beaf0f67dc42a9fb511b765",
+      "retained_status": "failed",
+      "known_discarded_partial_steps": 187,
+      "optimizer_updates": 0
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-latency-qos-diagnostic-001/report.json",
+      "sha256": "0ac33b22c9b7c0ec9402e6813cee67fb8f252e7b33c45420e2a349f88a1d4e3c",
+      "retained_status": "failed",
+      "known_discarded_partial_steps": 269,
+      "optimizer_updates": 0
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-latency-repair-loaded-001/report.json",
+      "sha256": "c54cc07d21980d030f9ddaa521a53730e2a35d687db2c1a81ad64099198ffc96",
+      "retained_status": "failed",
+      "known_discarded_partial_steps": 279,
+      "optimizer_updates": 0
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-latency-repair-short-001/report.json",
+      "sha256": "f59f9abf537e73d79cb8970222c35235ac85bfc96ccee90f07d6ec64f4e32e64",
+      "retained_status": "failed",
+      "known_discarded_partial_steps": 0,
+      "optimizer_updates": 0
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-latency-single-thread-001/report.json",
+      "sha256": "f96052a88d1a35674c2ce196ea143fe563ea04ea21848ac44e4f4e3736b3e17b",
+      "retained_status": "failed",
+      "known_discarded_partial_steps": 451,
+      "optimizer_updates": 0
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-latency-software-001/report.json",
+      "sha256": "28c4bdec34643c2857cc288bab29a99154430e47bb49feb41fd7480650cabc86",
+      "retained_status": "failed",
+      "known_discarded_partial_steps": 151,
+      "optimizer_updates": 0
+    }
+  ],
+  "interpretation": "Historical failed native reports remain failed. Failed partial collections were not learned; this new passed canary is separate evidence.",
+  "latency_evidence": [
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-10hz-topple-001/control-budget-arithmetic.json",
+      "sha256": "6fa68687388598f37c413ec5bb5f652fa763c2aff5b9b69b831aa051d1877595"
+    }
+  ],
+  "measured_mechanism": "The 60ms input gate was exceeded after synchronous visual processing on a 26.53ms-old selected outcome; original slot and lease still had time. Older transport-receive stalls are separate failures with unresolved underlying cause.",
+  "attribution_limit": "Elapsed time minus calling-thread CPU is not a diagnosis of source, host scheduler, GIL, GPU, or preview cause."
+}

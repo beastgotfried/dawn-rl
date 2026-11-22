@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "scope": "pure-Python fake environment and filesystem checks; no native device",
+  "source_sha256": {
+    "scripts/hcr_monitor/launch_recovered_training.py": "67e846e06fc6a5ed7257b156d0177aac52aaf2ee5e947d8399252bb45c6a3716"
+  },
+  "checks": [
+    {
+      "name": "halted collection exports actual current epoch with all three traces",
+      "status": "passed"
+    },
+    {
+      "name": "closed collection exports and preserves failed capture",
+      "status": "passed"
+    },
+    {
+      "name": "unconfirmed halt never calls large trace snapshots",
+      "status": "passed"
+    },
+    {
+      "name": "disabled tracing produces only unavailable marker",
+      "status": "passed"
+    },
+    {
+      "name": "snapshot failure is sanitized and independent traces still exported",
+      "status": "passed"
+    },
+    {
+      "name": "latest evidence advances while original failure remains immutable",
+      "status": "passed"
+    },
+    {
+      "name": "runtime profile write failure cannot escape reporting helper",
+      "status": "passed"
+    },
+    {
+      "name": "next successful runtime profile retains fixed write failure category",
+      "status": "passed"
+    },
+    {
+      "name": "failed atomic serialization preserves prior file and removes temporary",
+      "status": "passed"
+    },
+    {
+      "name": "missing output directory records sanitized errors without escaping",
+      "status": "passed"
+    }
+  ]
+}

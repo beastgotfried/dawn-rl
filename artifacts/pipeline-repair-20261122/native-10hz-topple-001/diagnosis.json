@@ -1,0 +1,32 @@
+{
+  "failure_kind": "stale_before_inference",
+  "reported_input_age_ms": 60.20620226627216,
+  "configured_input_age_limit_ms": 60,
+  "frame_sequence_id": 2589,
+  "captured_at": 138359.36954683875,
+  "selected_at": 138359.396076625,
+  "visual_started_at": 138359.3960875,
+  "visual_ended_at": 138359.428879458,
+  "copy_started_at": 138359.429098333,
+  "copy_ended_at": 138359.429687833,
+  "latched_at": 138359.429753041,
+  "last_executed_inference_ms": 3.250458,
+  "original_lease_deadline": 138359.46955766296,
+  "original_next_control_tick": 138359.49602296023,
+  "observed_native_source_interval_range_ms": [
+    16.37,
+    16.839
+  ],
+  "native_delivery_blackout_observed": false,
+  "gc_overlapped_visual_interval": false,
+  "concrete_mechanism": "Outcome-frame age plus synchronous visual reward and copy exhausted pre-inference freshness budget. Concurrent application stages slowed; underlying scheduler/GIL/OS/producer cause not established.",
+  "failed_partial_steps_excluded": 382,
+  "completed_collections": 1,
+  "completed_transitions": 492,
+  "optimizer_updates": 0,
+  "environment_closed": true,
+  "workers_stopped": true,
+  "repair": "User-authorized increase of input-age budget60\u219280ms at10Hz; selection40ms/history75ms/lease200ms/control100ms retained. Rejecting original26.53msframe with20msselection would leave too little lease time for first qualifying successor under same observedcost, so that counterfactual was not chosen.",
+  "admission_status": "requires_fresh_native_canary",
+  "reward_audit": "independent-reward-audit.json"
+}

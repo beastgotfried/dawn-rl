@@ -1,0 +1,107 @@
+{
+  "schema_version": 1,
+  "passed": true,
+  "scope": "Single reviewed OCR glyph addition; offline retained-frame comparison and explicit visual review only",
+  "original_calibration": "configs/calibrations/hcr1-1200x540-v3.json",
+  "original_calibration_sha256": "7252e8a71305b2d90cd18b8d6e8315cff23da5ed719247cc4cd1edebe1d42141",
+  "candidate_calibration": "configs/calibrations/hcr1-1200x540-v4.json",
+  "candidate_calibration_sha256": "564d30af825145e9d2601f7f0634d02b7b4da8acc73b45c12d77912cd93c2eee",
+  "change": {
+    "glyph": "1",
+    "source_bbox": [
+      448,
+      38,
+      454,
+      66
+    ],
+    "source_width": 6,
+    "source_height": 28,
+    "added_templates": 1,
+    "fitting_unique_normalized_masks": 1,
+    "threshold_changes": false,
+    "state_template_changes": false,
+    "reward_changes": false
+  },
+  "counts": {
+    "candidate_pngs": 1876,
+    "compared_frames": 1468,
+    "skipped_geometry": 408,
+    "failure_frames": 40,
+    "previously_accepted_distances_preserved": 676,
+    "previously_accepted_distance_changes": 0,
+    "previously_accepted_now_rejected": 0,
+    "screen_state_changes": 0,
+    "unknown_frames_unchanged": 81,
+    "non_driving_frames_unchanged": 172,
+    "newly_readable_fitting_frames": 2,
+    "newly_readable_archival_frames_reviewed": 181,
+    "existing_confidence_only_improvements": 4,
+    "old_glyph_templates_preserved": 179,
+    "old_non_one_glyph_templates_preserved": 166
+  },
+  "newly_readable_groups": [
+    {
+      "directory": "artifacts/hcr-long-10hz-013/completion-onset-probe",
+      "reviewed_label": "416m",
+      "frames": 179
+    },
+    {
+      "directory": "artifacts/pipeline-repair-20261122/native-10hz-trace-001/failure-frames",
+      "reviewed_label": "412m",
+      "frames": 2
+    },
+    {
+      "directory": "artifacts/pipeline-repair-20261122/native-20hz-005/failure-frames",
+      "reviewed_label": "114m",
+      "frames": 1
+    },
+    {
+      "directory": "artifacts/vision-prototype-v2-20261122/native-timing-diagnostic",
+      "reviewed_label": "114m",
+      "frames": 1
+    }
+  ],
+  "checks": [
+    {
+      "name": "original_v3_bytes_preserved",
+      "status": "passed"
+    },
+    {
+      "name": "candidate_v4_hash_unchanged_after_review",
+      "status": "passed"
+    },
+    {
+      "name": "all_676_previously_accepted_distances_preserved",
+      "status": "passed"
+    },
+    {
+      "name": "all_1468_screen_states_preserved_including81unknown",
+      "status": "passed"
+    },
+    {
+      "name": "all_newly_readable_frames_match_explicitly_reviewed_component_signatures",
+      "status": "passed"
+    },
+    {
+      "name": "all179_original_glyph_template_classifications_preserved",
+      "status": "passed"
+    }
+  ],
+  "initial_strict_report_passed": false,
+  "initial_failure_explanation": "An intentionally strict assertion disallowed any newly readable non-fitting frame. All181 such changes were then reviewed against actual PNGs; none was a previously accepted measurement or changed screen state.",
+  "limitations": [
+    "Only one normalized digit1 mask was fitted; previous/current412m frames share it.",
+    "The181additional positive frames are archival matches reviewed after comparison; they are not181independent glyph witnesses or a new native post-repair experiment.",
+    "Full source PNGs from three archival groups were visually reviewed; remaining416m frames were verified by identical complete normalized component signatures.",
+    "All failed historical runs and partial collections remain failed and untrained.",
+    "This validates calibration preservation and the reviewed raster variant, not future gameplay stability."
+  ],
+  "evidence_sha256": {
+    "artifacts/pipeline-repair-20261122/ocr-one-width-repair/diagnosis.json": "1d0ca670c5e0331773a4845a791077d0b58a58a310e69cd11c8048149f9b5a86",
+    "artifacts/pipeline-repair-20261122/ocr-one-width-repair/offline-validation.json": "b55e652fdb82f338e9e307cbdd5bc1a58cfcd8408cf989cd72d95f38bb56422d",
+    "artifacts/pipeline-repair-20261122/ocr-one-width-repair/reviewed-offline-validation.json": "26e04791972373f3279b19947455804ce9dc6de3c8fcc2ca224789fa5a27f10f",
+    "artifacts/pipeline-repair-20261122/ocr-one-width-repair/frame-comparison.jsonl": "072930b5c8a180dbf295cb67919321b6c9759d630447d6af22bf731ecf10289d",
+    "artifacts/pipeline-repair-20261122/ocr-one-width-repair/repair_and_compare.py": "f4a3738c6a813d3fdfd97e3c8b37d11beaa4de4461506cd339bab16aef47fdea",
+    "artifacts/pipeline-repair-20261122/ocr-one-width-repair/review_comparison.py": "0750f52a56fe46c8393733a8e9a3d18dc5ee1f1a5ec8696ca054566cb7704ce7"
+  }
+}

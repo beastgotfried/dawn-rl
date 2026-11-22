@@ -1,0 +1,17 @@
+{
+  "kind": "normal_clock_renewal_short_validation",
+  "collection_completed": true,
+  "completed_untrained_transitions": 50,
+  "partial_steps_discarded": 0,
+  "optimizer_updates": 0,
+  "reason": "clock_renewal_margin",
+  "observed_clock_drift_seconds": 0.001005411148071289,
+  "soft_renewal_margin_seconds": 0.001,
+  "hard_clock_guard_seconds": 0.002,
+  "admission_passed": false,
+  "validator_failure": "validation needs at least100 consecutive valid race transitions",
+  "environment_closed": true,
+  "workers_stopped": true,
+  "source_timing_fault_observed": false,
+  "notes": "The canary ended a complete short rollout to renew its fixed clock mapping; this is not a stale-input failure. The original report remains failed admission. Native renewal with a fresh fixed mapper is permitted only after diagnosed clock movement/host observation; no minimum-length gate waived."
+}

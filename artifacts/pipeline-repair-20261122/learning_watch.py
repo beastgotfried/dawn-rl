@@ -357,10 +357,18 @@ def compare_cohorts(episodes, group_size, fingerprint=None, operating_condition_
     mean_change = b['mean_maximum_trusted_metres']-a['mean_maximum_trusted_metres']
     result['mean_distance_change_metres'] = mean_change
     threshold_gain = b['beyond_410_rate'] > a['beyond_410_rate'] or b['beyond_500_rate'] > a['beyond_500_rate']
-    if change > 0 or mean_change > 0 or threshold_gain:
+    # Better tail crossings must not suppress diagnosis when both central
+    # distance measures decline. This selects review, never parameter changes.
+    if change < 0 and mean_change < 0:
+        reason = 'Both mean and median distance declined; assess mechanism evidence, not shaped return.'
+        if threshold_gain:
+            reason += ' Distance-threshold crossing gains remain mixed evidence and do not remove the need for diagnosis.'
+        result.update(status='descriptive_decline_in_disjoint_cohorts', reason=reason)
+    elif change > 0 or mean_change > 0 or threshold_gain:
         result.update(status='descriptive_distance_gain_or_mixed_signal', reason='At least one distance measure increased; this is not a causal improvement claim.')
         return result
-    result.update(status='descriptive_decline_in_disjoint_cohorts' if change < 0 and mean_change < 0 else 'descriptive_stagnation_in_disjoint_cohorts', reason='Neither median/mean distance nor either distance threshold improved; assess mechanism evidence, not shaped return.')
+    else:
+        result.update(status='descriptive_stagnation_in_disjoint_cohorts', reason='Neither median/mean distance nor either distance threshold improved; assess mechanism evidence, not shaped return.')
     mechanisms=[]
     if number(b['near_vertical_time_fraction']) and b['near_vertical_time_fraction'] >= .10:
         mechanisms.append('At least 10% of later terminal source time was measured near-vertical at unchanged trusted distance. Review those recorded bouts before considering a bounded stall parameter change; current grace is already recorded in reward_settings.')

@@ -1,0 +1,106 @@
+{
+  "schema_version": 1,
+  "verified_at_utc": "2026-11-22T16:27:30.836804+00:00",
+  "scope": "Post-window offline review-priority fix; no device or trainer operations.",
+  "focused_tests": {
+    "command": ".venv/bin/python -m pytest -q tests/test_learning_watch_review.py --junitxml=/tmp/hcr-decline-review-tests.xml",
+    "tests": 22,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "frozen_review_replays_passed": 3,
+  "integrity": {
+    "baseline": {
+      "recorded_at_utc": "2026-11-22T16:24:00.453378+00:00",
+      "files": {
+        "artifacts/native-session-002/active-monitor.json": "a5a7641dab0a1749b5dc048933ab893451c50d7cb447aaa7d57bb91361d407d2",
+        "artifacts/hcr-10hz-029/checkpoint-preserved-policy-307.pt": "333fd2aa6e8b1e25c36c3605f195edc35263d329a6568087f229008904b110d8",
+        "configs/hcr-live-10hz-visual-v5-evidence.json": "be7a6b720984450235cc9ec48bc9ae83f53e34f23d89bea4982371b859fe532f",
+        "artifacts/pipeline-repair-20261122/reward-loop-state.json": "d8f8e6c332125f8b1d0ed6f44558f42874ea21ab3fba359c7d45c26728de7a7a",
+        "artifacts/pipeline-repair-20261122/learning-watch/summary.json": "9283389e1d97aaebf63302ca74f4abd8271be14de15458ab63a40e0b159bfae9",
+        "artifacts/hcr-10hz-029/monitor-schedule-disabled.json": "50b1138e9ece684d2a0c527b9b067e1d83125a71298a13ae719af867f2545db4",
+        "artifacts/native-session-002/deadline-20261122T141249783082Z.json": "04f9ca6718ca495a0ae4f87bbe9535e320e48e6f5785aa42a39723957f283ef2",
+        "docs/self-improvement-window-20261122T141249.md": "753ea69e0e39a7a0796d10447a3f77f888604b496ad08b425a3a14f3dcb75b36",
+        "docs/evidence/self-improvement-window-20261122T141249.html": "daca9cee8b768b82e7956a23d4f18d36e08c06e29ec4a82da60790e38269e737",
+        "artifacts/pipeline-repair-20261122/learning-watch/reviews/0645ae71c3e8bd21b5406713.json": "cd1d52e8b21d8a07d15d6bd2d28a7b339035999721487677d39057b0ce4b209e",
+        "artifacts/pipeline-repair-20261122/learning-watch/reviews/33d72beacf9a53ebbc2f1fd8.json": "2ec73143cd890370be5608e8de406cef6825f661c1496a42d792dad70d2fee03",
+        "artifacts/pipeline-repair-20261122/learning-watch/reviews/3cce1aae2c6db1d3f787623b.json": "8519b7c68916d7c46f4eb43d4e5a7bc2c597f2e57a9f38a1ba669d5b121396da",
+        "artifacts/pipeline-repair-20261122/learning-watch/reviews/763f24def18bf9b9a7163e2d.json": "8c8c9b2864173158dc857eb6a3b958ccfe9b1dcd62548ed86b06682085b8ab6f",
+        "artifacts/pipeline-repair-20261122/learning-watch/reviews/a4897de9df08-terminal-27.json": "30312706ca527172814394631049e8d305b89a68681a3e1cd4e4baf362c249f4",
+        "artifacts/pipeline-repair-20261122/learning-watch/reviews/a8db64f298796f10ed35491b.json": "2c651b1c800e0108081dd3aa198930256ee80e38566b7ed6f640284ff1554653",
+        "artifacts/pipeline-repair-20261122/learning-watch/reviews/b91ebec696f2de319e390b26.json": "d923d82d65d93725471d909255fcce9cb4f9725fc0865193b4c2b5848e3edbad",
+        "artifacts/pipeline-repair-20261122/learning-watch/reviews/c5ecf189fda5384666368820.json": "ae840c9d58d418b5be1c0f650e231ff42a3ff29f4b3bb7199bd7b743671f7d33",
+        "artifacts/pipeline-repair-20261122/learning-watch/reviews/cc6b46c3b3889cdbd43a497f.json": "e0dcf60180eba3c72b6262b68a8736227ad53bd2e05df068c075bf081f83d86b",
+        "artifacts/hcr-10hz-window-20261122T141249-final/compact-evidence-index.json": "4fbb38f7ad383eeae37c1059fee471783442d7a9649ba47a1aa124c8b50a2e70",
+        "artifacts/hcr-10hz-window-20261122T141249-final/comparison.json": "b3357fabb252a125dfef58fa69b29f54ee4ea3f4d47f6201a3337e836884d73d",
+        "artifacts/hcr-10hz-window-20261122T141249-final/index.html": "f10e7679d4a77255e3315d7e21172e522beddc423b49f86a5deb834c5276f665",
+        "artifacts/hcr-10hz-window-20261122T141249-final/monitor-verification-029-final.json": "84d0d64499550740deccd305f874f02f9d40c86244c2d14bb615c2894ecf0387",
+        "artifacts/hcr-10hz-window-20261122T141249-final/report.md": "d07a668c04210c9bf2906deb5f66b8a6d9fdcf822ec7fe70d77b3788c6483848",
+        "artifacts/hcr-10hz-window-20261122T141249-final/reward-loop-final.json": "d8f8e6c332125f8b1d0ed6f44558f42874ea21ab3fba359c7d45c26728de7a7a",
+        "artifacts/hcr-10hz-window-20261122T141249-final/rollouts.csv": "5c3d6149233ff80214c0d939976c31c2dea753c1b0d7a0f1abdde9e4de0fb768"
+      },
+      "processes": {
+        "trainer": {
+          "pid": 40086,
+          "returncode": 1,
+          "observed": ""
+        },
+        "guardian": {
+          "pid": 33584,
+          "returncode": 1,
+          "observed": ""
+        },
+        "caffeinate": {
+          "pid": 33586,
+          "returncode": 1,
+          "observed": ""
+        }
+      }
+    },
+    "after_sha256": {
+      "artifacts/native-session-002/active-monitor.json": "a5a7641dab0a1749b5dc048933ab893451c50d7cb447aaa7d57bb91361d407d2",
+      "artifacts/hcr-10hz-029/checkpoint-preserved-policy-307.pt": "333fd2aa6e8b1e25c36c3605f195edc35263d329a6568087f229008904b110d8",
+      "configs/hcr-live-10hz-visual-v5-evidence.json": "be7a6b720984450235cc9ec48bc9ae83f53e34f23d89bea4982371b859fe532f",
+      "artifacts/pipeline-repair-20261122/reward-loop-state.json": "d8f8e6c332125f8b1d0ed6f44558f42874ea21ab3fba359c7d45c26728de7a7a",
+      "artifacts/pipeline-repair-20261122/learning-watch/summary.json": "9283389e1d97aaebf63302ca74f4abd8271be14de15458ab63a40e0b159bfae9",
+      "artifacts/hcr-10hz-029/monitor-schedule-disabled.json": "50b1138e9ece684d2a0c527b9b067e1d83125a71298a13ae719af867f2545db4",
+      "artifacts/native-session-002/deadline-20261122T141249783082Z.json": "04f9ca6718ca495a0ae4f87bbe9535e320e48e6f5785aa42a39723957f283ef2",
+      "docs/self-improvement-window-20261122T141249.md": "753ea69e0e39a7a0796d10447a3f77f888604b496ad08b425a3a14f3dcb75b36",
+      "docs/evidence/self-improvement-window-20261122T141249.html": "daca9cee8b768b82e7956a23d4f18d36e08c06e29ec4a82da60790e38269e737",
+      "artifacts/pipeline-repair-20261122/learning-watch/reviews/0645ae71c3e8bd21b5406713.json": "cd1d52e8b21d8a07d15d6bd2d28a7b339035999721487677d39057b0ce4b209e",
+      "artifacts/pipeline-repair-20261122/learning-watch/reviews/33d72beacf9a53ebbc2f1fd8.json": "2ec73143cd890370be5608e8de406cef6825f661c1496a42d792dad70d2fee03",
+      "artifacts/pipeline-repair-20261122/learning-watch/reviews/3cce1aae2c6db1d3f787623b.json": "8519b7c68916d7c46f4eb43d4e5a7bc2c597f2e57a9f38a1ba669d5b121396da",
+      "artifacts/pipeline-repair-20261122/learning-watch/reviews/763f24def18bf9b9a7163e2d.json": "8c8c9b2864173158dc857eb6a3b958ccfe9b1dcd62548ed86b06682085b8ab6f",
+      "artifacts/pipeline-repair-20261122/learning-watch/reviews/a4897de9df08-terminal-27.json": "30312706ca527172814394631049e8d305b89a68681a3e1cd4e4baf362c249f4",
+      "artifacts/pipeline-repair-20261122/learning-watch/reviews/a8db64f298796f10ed35491b.json": "2c651b1c800e0108081dd3aa198930256ee80e38566b7ed6f640284ff1554653",
+      "artifacts/pipeline-repair-20261122/learning-watch/reviews/b91ebec696f2de319e390b26.json": "d923d82d65d93725471d909255fcce9cb4f9725fc0865193b4c2b5848e3edbad",
+      "artifacts/pipeline-repair-20261122/learning-watch/reviews/c5ecf189fda5384666368820.json": "ae840c9d58d418b5be1c0f650e231ff42a3ff29f4b3bb7199bd7b743671f7d33",
+      "artifacts/pipeline-repair-20261122/learning-watch/reviews/cc6b46c3b3889cdbd43a497f.json": "e0dcf60180eba3c72b6262b68a8736227ad53bd2e05df068c075bf081f83d86b",
+      "artifacts/hcr-10hz-window-20261122T141249-final/compact-evidence-index.json": "4fbb38f7ad383eeae37c1059fee471783442d7a9649ba47a1aa124c8b50a2e70",
+      "artifacts/hcr-10hz-window-20261122T141249-final/comparison.json": "b3357fabb252a125dfef58fa69b29f54ee4ea3f4d47f6201a3337e836884d73d",
+      "artifacts/hcr-10hz-window-20261122T141249-final/index.html": "f10e7679d4a77255e3315d7e21172e522beddc423b49f86a5deb834c5276f665",
+      "artifacts/hcr-10hz-window-20261122T141249-final/monitor-verification-029-final.json": "84d0d64499550740deccd305f874f02f9d40c86244c2d14bb615c2894ecf0387",
+      "artifacts/hcr-10hz-window-20261122T141249-final/report.md": "d07a668c04210c9bf2906deb5f66b8a6d9fdcf822ec7fe70d77b3788c6483848",
+      "artifacts/hcr-10hz-window-20261122T141249-final/reward-loop-final.json": "d8f8e6c332125f8b1d0ed6f44558f42874ea21ab3fba359c7d45c26728de7a7a",
+      "artifacts/hcr-10hz-window-20261122T141249-final/rollouts.csv": "5c3d6149233ff80214c0d939976c31c2dea753c1b0d7a0f1abdde9e4de0fb768"
+    },
+    "all_unchanged": true
+  },
+  "source_and_check_sha256": {
+    "artifacts/pipeline-repair-20261122/learning_watch.py": "b2c3cdc095657182cec031547f65967f8caa3454a42f21a92e82bccddc50cf44",
+    "artifacts/pipeline-repair-20261122/reward_loop.py": "ad3723d33bbee98e26d27585d236a113d100aed00a65b553541e04f42c0971e4",
+    "tests/test_learning_watch_review.py": "6b36ceefece90e1d51ec7c99c777f48f014cdd8b12f965dfeb837a8078370d8d",
+    "artifacts/pipeline-repair-20261122/decline-review-routing-001/replay.py": "b8ad293fa62848a8a2aebd49ad2f11f938f3c1b7758eccfacf6fca72152ad680",
+    "artifacts/pipeline-repair-20261122/decline-review-routing-001/replay.json": "d5d7cdcc1855993070b74118fb61eb498dab39aa03ac016cea8f6d2b8285fe83",
+    "artifacts/pipeline-repair-20261122/decline-review-routing-001/tests.xml": "e697b793e38226102a7f779e31333b015eabc7323f76d2bdca2eca07a9a49dd4"
+  },
+  "source_parent_commit": "44c5791234610197fc69a7d0e56235a7a6298eb7",
+  "independent_review": "Read-only native trajectory_recorder agent reviewed the watcher diff and all22test cases; no blocking findings.",
+  "unmet_requirements": [
+    "A two-hour fault-free training run is not demonstrated.",
+    "The run029 upstream native source-timestamp gap cause remains unresolved.",
+    "This offline diagnostic-routing fix provides no new driving-score evidence.",
+    "The consumed restart request and expired cutoff do not admit another live run."
+  ]
+}

@@ -111,7 +111,9 @@ def case(tmp_path):
     fake_bin = tmp_path / 'bin'
     fake_bin.mkdir()
     ps = fake_bin / 'ps'
-    ps.write_text('#!/bin/sh\nprintf "%s" "${FIXTURE_PS_COMMAND-}"\n')
+    # The old-trainer lookup stays synthetic. Launch bookkeeping also verifies
+    # this subprocess's own start/argv; let that read-only query reach real ps.
+    ps.write_text('#!/bin/sh\ncase "$*" in *lstart=*) exec /bin/ps "$@";; esac\nprintf "%s" "${FIXTURE_PS_COMMAND-}"\n')
     ps.chmod(0o755)
     return dict(root=tmp_path, script=script, manifest=manifest, manifest_path=manifest_path,
                 evidence=evidence, evidence_path=evidence_path, checkpoint=checkpoint,
@@ -449,7 +451,14 @@ def run_with_fake_training(case, *, fail_on_import=False):
     (package/'__init__.py').write_text('')
     (package/'live_training.py').write_text(
         "raise RuntimeError('fixture import failed')\n" if fail_on_import else
-        "def _sample(*a, **k): return None\ndef _images(*a, **k): return None\ndef collect_rollout(*a, **k): return None\n")
+        "def _sample(*a, **k): return None\ndef _images(*a, **k): return None\n"
+        "def _audit_observation(*a, **k): return None\ndef _audit_visual_reward(*a, **k): return None\n"
+        "def collect_rollout(*a, **k): return None\n")
+    (package/'hud_policy.py').write_text(
+        "class HudImpalaActorCritic:\n def forward(*a, **k): return None\n def get_action_and_value(*a, **k): return None\n")
+    (package/'live_env.py').write_text(
+        "class LiveRaceEnv:\n def step(*a, **k): return None\n def _advance_reward(*a, **k): return None\n"
+        " @staticmethod\n def _copy_images(*a, **k): return None\n")
     (package/'live_cli.py').write_text(
         "import json\nfrom pathlib import Path\ndef main(args):\n Path('captured-args.json').write_text(json.dumps(args))\n return 0\n")
     environment = {**os.environ, 'PATH': str(case['fake_bin'])+os.pathsep+os.environ['PATH'],

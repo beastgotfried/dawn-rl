@@ -1067,6 +1067,171 @@ def _validate_planned_operating_condition_change(manifest, previous, state, resu
                                               new_window=new_window,operating=True)
 
 
+def _validate_completed_window_restart(manifest, previous, state, resume, config_hash):
+ """Admit one explicitly requested new window from clean completed learning.
+
+ Normal completion has no launch-error artifact. Bind its own final status,
+ events and independent normal-completion certificate without inventing one.
+ This read-only admission never changes the old window or consumes a request.
+ """
+ now=datetime.datetime.now(datetime.timezone.utc)
+ requested=_validate_restart_request(manifest,now)
+ approval=manifest.get('recovery_validation',{})
+ _require(approval.get('kind')=='user_requested_completed_window_restart'
+          and approval.get('restart_request_id')==manifest['restart_request']['id'],
+          'completed restart lacks its explicit request binding')
+ _require(state.get('status')=='completed' and state.get('stop_reason') in {'time_limit','update_limit','transition_limit'}
+          and state.get('environment_closed') is True and not state.get('error') and not state.get('cleanup_error')
+          and not (previous/'launch-error.json').exists(),'completed predecessor is not clean final learning')
+ zero_fields=('discarded_rollouts','failed_collection_attempts','discarded_completed_steps','collection_retries')
+ _require(all(type(state.get(k)) is int and state[k]==0 for k in zero_fields)
+          and state.get('limits',{}).get('max_collection_retries')==0
+          and state.get('last_rollout',{}).get('halt_confirmed') is True,
+          'completed predecessor contains failed work or lacks confirmed halt')
+ count=state.get('updates_completed');total=state.get('transitions_collected')
+ _require(type(count) is int and count>0 and type(total) is int and total>0,
+          'completed predecessor has no durable learned progress')
+ durable=state.get('durable_checkpoint') or {};counters=durable.get('learner_counters') or {}
+ initial=state.get('initial_counters') or {}
+ names=('policy_version','optimizer_steps','rollouts_processed','transitions_processed')
+ _require(set(counters)==set(names) and all(type(counters.get(k)) is int and type(initial.get(k)) is int
+          and 0<=initial[k]<counters[k] for k in names) and counters==state.get('learner_counters')
+          and counters['policy_version']==initial['policy_version']+count
+          and counters['rollouts_processed']==initial['rollouts_processed']+count
+          and counters['transitions_processed']==initial['transitions_processed']+total,
+          'completed predecessor durable counters disagree')
+ checkpoint=Path(state.get('last_checkpoint','missing'))
+ _require(checkpoint.is_file() and checkpoint.resolve()==Path(durable.get('path','missing')).resolve()
+          and durable.get('sha256')==_sha256(checkpoint)==_sha256(resume),
+          'completed restart differs from the final durable checkpoint')
+ for key,name in (('status_sha256','status.json'),('events_sha256','events.jsonl')):
+  _require((previous/name).is_file() and approval.get(key)==_sha256(previous/name),
+           'completed predecessor evidence changed: '+key)
+ events=_checkpoint_events(previous/'events.jsonl')
+ updates=[e for e in events if e.get('event')=='update_completed']
+ _require(len(updates)==count and all(e.get('updated') is True and type(e.get('rollout_steps')) is int
+          and e['rollout_steps']>0 for e in updates)
+          and [e.get('policy_version') for e in updates]==list(range(initial['policy_version']+1,counters['policy_version']+1))
+          and updates[-1].get('total_optimizer_steps')==counters['optimizer_steps']
+          and sum(e['rollout_steps'] for e in updates)==total
+          and not any(e.get('event') in {'failed_collection','collection_discarded'} for e in events),
+          'completed predecessor updates differ from its durable learner')
+ final=events[-1]
+ _require(len(events)>=2 and events[-2].get('event')=='update_completed'
+          and final.get('event')=='run_finished' and final.get('status')=='completed'
+          and final.get('stop_reason')==state['stop_reason'] and final.get('environment_closed') is True
+          and final.get('durable_checkpoint')==durable and final.get('updates_completed')==count
+          and final.get('transitions_collected')==total and all(final.get(k)==0 for k in zero_fields),
+          'completed predecessor final event differs from clean status')
+ finished=datetime.datetime.fromtimestamp(max((previous/'status.json').stat().st_mtime,
+                                              (previous/'events.jsonl').stat().st_mtime),datetime.timezone.utc)
+ _require(_timestamp(durable.get('saved_at_utc'))<=finished<=requested<=now,
+          'completed restart request predates final completion')
+ pid=manifest.get('pid');identity=manifest.get('process_identity') or {}
+ _require(type(pid) is int and pid>0 and identity.get('pid')==pid
+          and identity.get('command')==manifest.get('process_command_marker')
+          and isinstance(identity.get('started_at'),str) and bool(identity['started_at'])
+          and identity.get('argv')==shlex.split(identity['command']), 'completed predecessor process identity differs')
+ _require(_process_identity(pid) is None,'completed predecessor trainer is still present')
+ try:os.kill(pid,0)
+ except ProcessLookupError:pass
+ except PermissionError:raise RuntimeError('Completed predecessor trainer PID still exists') from None
+ else:raise RuntimeError('Completed predecessor trainer PID still exists')
+ loaded={}
+ for key in ('cleanup_evidence_file','native_report_file'):
+  path=Path(approval.get(key,'missing'))
+  _require(path.is_file() and approval.get('evidence_sha256',{}).get(key)==_sha256(path),
+           'completed restart evidence missing or changed: '+key)
+  loaded[key]=json.loads(path.read_text())
+ native=loaded['native_report_file'];episodes=native.get('episodes')
+ _require(native.get('kind')=='native_pipeline_no_learning' and native.get('passed') is True
+          and native.get('config_sha256')==config_hash and native.get('checkpoint_sha256')==durable['sha256']
+          and native.get('optimizer_updates')==0 and native.get('initial_counters')==native.get('final_counters')
+          and native.get('initial_counters')==[counters[k] for k in ('policy_version','optimizer_steps','transitions_processed')],
+          'completed restart native evidence lacks exact no-learning/config/checkpoint binding')
+ _require(isinstance(episodes,list) and bool(episodes) and all(e.get('passed') is True
+          and e.get('metrics',{}).get('halt_confirmed') is True and e.get('metrics',{}).get('transitions',0)>=100 for e in episodes),
+          'completed restart native evidence lacks complete passed collections')
+ native_sources=native.get('source_sha256',{})
+ _require(isinstance(native_sources,dict) and set(str(p) for p in Path('src/dawn_rl').glob('*.py'))<=native_sources.keys()
+          and all(Path(p).is_file() and _sha256(Path(p))==h for p,h in native_sources.items()),
+          'completed restart native source identity changed')
+ transport=native.get('cleanup_transport_diagnostics',{})
+ _require(native.get('environment_closed') is True and transport.get('failure_code') is None
+          and all(transport.get(k) is v for k,v in (('closed',True),('stop_requested',True),('bridge_alive',False),('guardian_alive',False))),
+          'completed restart native workers did not close cleanly')
+ native_end=_timestamp(native.get('completed_at_utc'))
+ _require(requested<=_timestamp(native.get('started_at_utc'))<=native_end<=now,
+          'completed restart native evidence predates request or is from the future')
+ cleanup=loaded['cleanup_evidence_file'];observed=_timestamp(cleanup.get('observed_at_utc'))
+ _require(cleanup.get('schema_version')==1 and cleanup.get('kind')=='normal_completion_cleanup'
+          and cleanup.get('passed') is True and cleanup.get('verifier_client_closed') is True
+          and cleanup.get('status')=='completed' and cleanup.get('trainer_absent') is True
+          and cleanup.get('environment_closed') is True and not cleanup.get('verification_error'),
+          'normal-completion cleanup certificate did not pass')
+ _require(all(cleanup.get(k)==manifest.get(k) for k in ('window_id','monitor_stop_after_utc','process_identity'))
+          and cleanup.get('from_run_dir')==str(previous), 'normal-completion certificate identity differs')
+ _require(native_end<=observed<=now and (now-observed).total_seconds()<=120,
+          'normal-completion cleanup certificate is stale or out of order')
+ def bound_reference(ref,label):
+  path=Path(ref.get('path','missing'))
+  _require(path.is_file() and ref.get('sha256')==_sha256(path),label+' reference missing or changed')
+  return path
+ references=cleanup.get('evidence')
+ _require(isinstance(references,list),'normal-completion evidence references missing')
+ paths={bound_reference(ref,'normal-completion evidence').resolve() for ref in references}
+ old_configuration=json.loads((previous/'configuration.json').read_text())
+ _require({(previous/name).resolve() for name in ('status.json','events.jsonl','configuration.json')}<=paths
+          and Path(old_configuration['race_calibration']).resolve() in paths,
+          'normal-completion evidence omits final status/events/config/calibration')
+ bound_reference(cleanup.get('verifier',{}),'normal-completion verifier')
+ recorded_checkpoint=cleanup.get('checkpoint',{})
+ _require(bound_reference(recorded_checkpoint,'normal-completion checkpoint').resolve()==checkpoint.resolve()
+          and recorded_checkpoint.get('learner_counters')==counters,'normal-completion checkpoint differs')
+ inventory=cleanup.get('worker_exit_inventory',{})
+ _require(inventory.get('scan_succeeded') is True and inventory.get('scope')=='all_python_multiprocessing_spawn_workers_and_trainer_children'
+          and inventory.get('trainer_pid')==pid and inventory.get('matching_processes')==[]
+          and native_end<=_timestamp(inventory.get('observed_at_utc'))<=observed,
+          'normal-completion worker absence is missing or stale')
+ for key in ('process_absence_observation','process_absence_immediately_before_connection'):
+  absence=cleanup.get(key,{})
+  _require(absence.get('expected_process_identity')==identity and absence.get('returncode')==1
+           and absence.get('stdout')=='' and absence.get('stderr')==''
+           and native_end<=_timestamp(absence.get('observed_at_utc'))<=observed,
+           'normal-completion exact process absence is missing or stale')
+ configuration=json.loads(Path(manifest['config']).read_text());release=cleanup.get('release',{})
+ timeout=configuration['transport'].get('rpc_timeout_seconds',0.02)
+ _require(release.get('operation')=='release_all' and release.get('contacts')==[0,1,2]
+          and type(release.get('pressure')) is int and release['pressure']==0
+          and type(release.get('rpc_timeout_seconds')) in (int,float) and release['rpc_timeout_seconds']==timeout,
+          'normal-completion release operation or timeout differs')
+ acknowledgements=release.get('acknowledgements');last=native_end
+ _require(isinstance(acknowledgements,list) and len(acknowledgements)>=3,'normal-completion needs three release acknowledgements')
+ for ack in acknowledgements:
+  elapsed=ack.get('elapsed_seconds');start=_timestamp(ack.get('started_at_utc'));end=_timestamp(ack.get('completed_at_utc'))
+  _require(ack.get('acknowledged') is True and type(elapsed) in (int,float) and math.isfinite(elapsed)
+           and 0<=elapsed<=timeout and last<=start<=end<=observed,'normal-completion release acknowledgement invalid or stale')
+  last=end
+ stopped_ref=cleanup.get('stopped_state',{});stopped=json.loads(bound_reference(stopped_ref,'normal-completion stopped state').read_text())
+ _require(stopped_ref.get('samples')==30 and stopped_ref.get('recognized') is True and stopped.get('recognized') is True
+          and stopped_ref.get('state')==stopped.get('state') and stopped.get('state') in {'terminal','paused','ready','menu'}
+          and stopped.get('calibration_sha256')==manifest['calibration_sha256'],
+          'normal-completion stopped recognition differs')
+ samples=stopped.get('samples');sequence=-1
+ _require(isinstance(samples,list) and len(samples)==30,'normal-completion requires thirty fresh stopped frames')
+ for sample in samples:
+  captured=_timestamp(sample.get('captured_at_utc'));age=sample.get('observed_age_seconds');seq=sample.get('sequence_id')
+  _require(sample.get('state') in {'terminal','paused','ready','menu'}
+           and sample.get('terminal_reason') not in {'revive_prompt','revive_prompt_obscured'}
+           and type(seq) is int and seq>sequence and last<captured<=observed
+           and type(age) in (int,float) and math.isfinite(age) and 0<=age<=configuration['timing']['max_frame_age_seconds'],
+           'normal-completion stopped frame lacks fresh ordered provenance')
+  last=captured;sequence=seq
+ _require(stopped.get('captured_at_utc')==samples[-1]['captured_at_utc']
+          and (observed-last).total_seconds()<=30,'normal-completion final stopped frame is stale')
+ bound_reference(stopped.get('image',{}),'normal-completion stopped image')
+
+
 def _preflight(manifest, run, resume, *, new_window):
  old_command=subprocess.run(['ps','-p',str(manifest['pid']),'-o','command='],capture_output=True,text=True).stdout
  if manifest['process_command_marker'] in old_command:raise RuntimeError('Existing trainer still active')
@@ -1079,10 +1244,14 @@ def _preflight(manifest, run, resume, *, new_window):
   previous_state=_startup_failure_predecessor(manifest,previous,resume,old_command,new_window=new_window)
  approval=manifest.get('recovery_validation',{})
  planned=approval.get('kind') in {'user_authorized_reward_revision','user_authorized_operating_condition_change'}
+ completed_restart=new_window and previous_state.get('status')=='completed'
  if planned:
   _require(not new_window,'planned reward revision cannot open a new window')
   allowed_statuses=({'stopped','failed'} if approval.get('kind')=='user_authorized_operating_condition_change' else {'stopped'})
   _require(previous_state.get('status') in allowed_statuses,'planned transition predecessor status is unsupported')
+ elif completed_restart:
+  _require(approval.get('kind')=='user_requested_completed_window_restart',
+           'completed new window requires explicit completed-restart admission')
  elif previous_state.get('status')=='completed':
   _require(not new_window,'completed canary continuation must retain its original window')
   _require(previous_state.get('environment_closed') is True,'completed canary cleanup was not confirmed')
@@ -1097,7 +1266,7 @@ def _preflight(manifest, run, resume, *, new_window):
            'completed canary review is missing or refers to changed status')
  else:
   _require(previous_state.get('status')=='failed','predecessor must be a failed run or reviewed completed canary')
- if new_window or not previous_state.get('environment_closed'):
+ if not completed_restart and (new_window or not previous_state.get('environment_closed')):
   _validate_post_failure_cleanup(manifest,previous_state,resume,old_command,new_window=new_window)
  if not previous_state.get('updates_completed') and not previous_state.get('startup_failure'):
   _validate_completed_initial_checkpoint(manifest,previous,previous_state,resume)
@@ -1109,6 +1278,8 @@ def _preflight(manifest, run, resume, *, new_window):
  if hashlib.sha256(Path(configuration['race_calibration']).read_bytes()).hexdigest()!=expected_calibration:raise RuntimeError('Calibration hash mismatch')
  if approval.get('from_run_dir')!=str(previous):raise RuntimeError('Recovery evidence is not for the current failed run')
  config_hash=hashlib.sha256(config_bytes).hexdigest()
+ if completed_restart:
+  _validate_completed_window_restart(manifest,previous,previous_state,resume,config_hash)
  if planned:
   validator=(_validate_planned_operating_condition_change if approval.get('kind')=='user_authorized_operating_condition_change'
              else _validate_planned_reward_revision)

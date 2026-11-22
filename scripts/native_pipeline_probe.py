@@ -114,6 +114,9 @@ def main():
                 profile_entries += 1
         return call
     training._sample = measured('inference', training._sample)
+    training._forward = measured('prepared_forward', training._forward)
+    from dawn_rl.visual_reward import VisualRewardShaper
+    VisualRewardShaper.measure = measured('visual_measurement', VisualRewardShaper.measure)
     training._images = measured('collector_images', training._images)
     training._value = measured('bootstrap', training._value)
 
@@ -127,6 +130,8 @@ def main():
     if args.diagnostic_stages:
         trainer.model.forward = measured('model_forward', trainer.model.forward)
         trainer.model.get_action_and_value = measured('action_distribution', trainer.model.get_action_and_value)
+        trainer.model.get_action_and_value_from_output = measured(
+            'action_distribution_finish', trainer.model.get_action_and_value_from_output)
     counters = lambda: (trainer.policy_version, trainer.optimizer_steps, trainer.transitions_processed)
     original_counters = counters()
     with torch.inference_mode():
@@ -305,13 +310,14 @@ def main():
             'retained_entries': len(profile), 'evicted_entries': max(0, profile_entries-len(profile)),
             'retained_started_at': profile[0]['started_at'] if profile else None,
             'retained_ended_at': profile[-1]['ended_at'] if profile else None,
-            'stages': ['inference', 'collector_images', 'bootstrap'] + (
-                ['model_forward', 'action_distribution', 'environment_step', 'visual_reward',
+            'stages': ['inference', 'prepared_forward', 'visual_measurement', 'collector_images', 'bootstrap'] + (
+                ['model_forward', 'action_distribution', 'action_distribution_finish', 'environment_step', 'visual_reward',
                  'fuel_estimator', 'pose_estimator']
                 if args.diagnostic_stages else []),
             'cpu_scope': 'Calling-thread CPU only; excludes Torch worker threads.',
             'process_resource_scope': 'Process-wide deltas, including concurrent perception threads; not per-stage CPU attribution.',
             'guard_scope': 'Before-inference freshness rejection happens before a profiled inference call.',
+            'inference_scope': 'inference is the _sample call: full forward+draw synchronously, draw/validation only with prepared_forward. Collector inference timestamps include joined measurement/reward wait; split stages identify compute separately.',
         }
         (args.output / 'runtime-profile.json').write_text(json.dumps(list(profile), separators=(',', ':'))+'\n')
         report['completed_at_utc'] = datetime.now(timezone.utc).isoformat()

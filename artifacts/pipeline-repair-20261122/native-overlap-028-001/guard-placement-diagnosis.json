@@ -1,0 +1,38 @@
+{
+  "kind": "prepared_output_freshness_guard_placement",
+  "created_at_utc": "2026-11-22T14:55:49.818678+00:00",
+  "native_passed": false,
+  "completed_no_learning_rows": 604,
+  "failed_partial_rows_untrained": 180,
+  "initial_counters": [
+    264,
+    8375,
+    101596
+  ],
+  "final_counters": [
+    264,
+    8375,
+    101596
+  ],
+  "optimizer_updates": 0,
+  "source_timestamp": 153464.20354933356,
+  "forward_start": 153464.23892175,
+  "forward_end": 153464.298997,
+  "source_age_at_forward_ms": 35.372416430618614,
+  "source_age_at_erroneous_post_forward_check_ms": 97.27808245224878,
+  "next_slot_remaining_ms": 27.931376040214673,
+  "held_lease_remaining_ms": 68.30004445509985,
+  "diagnosis": "Candidate erroneously reapplied the original before-forward80ms input age limit when consuming an already computed output. Original input gate did not constrain output age; existing action slot and250ms source-bound lease remain authoritative after inference.",
+  "repair": "Retain80ms gates immediately before actual forward; do not reapply before categorical finish or prepared bootstrap. No threshold changes.",
+  "upstream_burst_cause": "unresolved; no causal attribution from CPU/wall residual",
+  "references": [
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-overlap-028-001/report.json",
+      "sha256": "4015aa080be8fd592a8c670f9e990841b6328709f6a2df04622a11bed39085cb"
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-overlap-028-001/runtime-profile.json",
+      "sha256": "ff0ddada46d505e248feebfff6678aec81c205fdc30c8e8fb8a18578d4709c86"
+    }
+  ]
+}

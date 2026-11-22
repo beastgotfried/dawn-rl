@@ -164,6 +164,16 @@ class ImpalaActorCritic(nn.Module):
         """
 
         logits, values = self(observations)
+        return self.get_action_and_value_from_output(logits, values, action, deterministic=deterministic)
+
+    def get_action_and_value_from_output(
+        self, logits: Tensor, values: Tensor, action: Tensor | None = None, *, deterministic: bool = False,
+    ) -> tuple[Tensor, Tensor, Tensor, Tensor]:
+        """Finish the identical categorical operation after a pure forward pass.
+
+        Splitting computation permits same-frame visual measurement overlap;
+        callers defer this RNG-consuming operation until truncation is known.
+        """
         # Default distribution validation would force device-to-host scalar
         # checks. uint8 observations and finite trained weights are the input
         # contract; the setup/learning checks verify numerical finiteness.

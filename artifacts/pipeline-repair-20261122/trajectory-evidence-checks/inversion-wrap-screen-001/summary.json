@@ -1,0 +1,694 @@
+{
+  "schema_version": 1,
+  "kind": "inversion_wrap_candidate_screen_summary",
+  "hypothesis_id": "confirmed-v2-inversion-wrap-latch-001",
+  "hypothesis_sha256": "1c10987360e480b443e3d9da5ef486b34b667f32f4c1782f6e40655513d1dc35",
+  "full_evidence_sha256": "880a43b14aacd16e2e417bc8473f6d96990f1daaa603aec57cc6f5842bc19d97",
+  "script_sha256": "2a531438cb01f162b0bfd272ac81fe337abe9b3a6fda872e7874c313b041eb24",
+  "scope": {
+    "completed_training_groups": 63,
+    "native_no_learning_collections": 11,
+    "rows": 29759,
+    "training_terminal_groups": 60,
+    "censored_training_groups": 3,
+    "failed_partial_rows_not_replayed": 310
+  },
+  "baseline_replay_mismatches": 0,
+  "totals": {
+    "wrap_incidents": 57,
+    "changed_episodes": 45,
+    "episodes_net_more_penalty": 35,
+    "episodes_net_less_penalty": 10,
+    "episodes_unchanged": 29,
+    "old_penalty": 29.68718594312668,
+    "candidate_penalty": 34.79169410467148,
+    "net_extra_penalty": 5.1045081615448,
+    "gross_extra_penalty": 10.095999658107758,
+    "gross_reduced_penalty": 4.991491496562958,
+    "maximum_incident_paid": 0.5,
+    "maximum_episode_paid": 1.0
+  },
+  "latch_end_counts": {
+    "missing_pose": 15,
+    "source_context_or_continuity_break": 33,
+    "missing_distance": 7,
+    "below60_recovery": 2
+  },
+  "latch_end_qualification": "All33 source-context breaks coincide with terminal outcomes.15 missing-pose and7 missing-distance breaks are nonterminal;2 end at measured abs<60 recovery.",
+  "by_run": {
+    "artifacts/hcr-10hz-025": {
+      "episodes": 10,
+      "rows": 4225,
+      "changed_episodes": 8,
+      "wrap_incidents": 11,
+      "original_topple_penalty": 5.204136908054352,
+      "candidate_topple_penalty": 5.841717779636383,
+      "net_extra_penalty": 0.6375808715820312,
+      "gross_extra_penalty": 2.662436366081238,
+      "gross_reduced_penalty": 2.0248554944992065,
+      "baseline_replay_mismatches": 0
+    },
+    "artifacts/hcr-10hz-026": {
+      "episodes": 12,
+      "rows": 6543,
+      "changed_episodes": 8,
+      "wrap_incidents": 9,
+      "original_topple_penalty": 5.2788954973220825,
+      "candidate_topple_penalty": 6.583141326904297,
+      "net_extra_penalty": 1.3042458295822144,
+      "gross_extra_penalty": 2.075133800506592,
+      "gross_reduced_penalty": 0.7708879709243774,
+      "baseline_replay_mismatches": 0
+    },
+    "artifacts/hcr-10hz-027": {
+      "episodes": 21,
+      "rows": 6930,
+      "changed_episodes": 10,
+      "wrap_incidents": 14,
+      "original_topple_penalty": 9.108870327472687,
+      "candidate_topple_penalty": 9.967061579227448,
+      "net_extra_penalty": 0.8581912517547607,
+      "gross_extra_penalty": 2.062341034412384,
+      "gross_reduced_penalty": 1.2041497826576233,
+      "baseline_replay_mismatches": 0
+    },
+    "artifacts/hcr-10hz-028": {
+      "episodes": 20,
+      "rows": 7706,
+      "changed_episodes": 13,
+      "wrap_incidents": 15,
+      "original_topple_penalty": 5.45830112695694,
+      "candidate_topple_penalty": 7.558211326599121,
+      "net_extra_penalty": 2.0999101996421814,
+      "gross_extra_penalty": 2.5457311868667603,
+      "gross_reduced_penalty": 0.44582098722457886,
+      "baseline_replay_mismatches": 0
+    },
+    "artifacts/pipeline-repair-20261122/native-10hz-evidence-001": {
+      "episodes": 3,
+      "rows": 1723,
+      "changed_episodes": 1,
+      "wrap_incidents": 2,
+      "original_topple_penalty": 1.4249268770217896,
+      "candidate_topple_penalty": 1.47486811876297,
+      "net_extra_penalty": 0.04994124174118042,
+      "gross_extra_penalty": 0.04994124174118042,
+      "gross_reduced_penalty": 0.0,
+      "baseline_replay_mismatches": 0
+    },
+    "artifacts/pipeline-repair-20261122/native-10hz-lease250-001": {
+      "episodes": 3,
+      "rows": 1348,
+      "changed_episodes": 2,
+      "wrap_incidents": 3,
+      "original_topple_penalty": 1.7999462485313416,
+      "candidate_topple_penalty": 1.5,
+      "net_extra_penalty": -0.29994624853134155,
+      "gross_extra_penalty": 0.20005375146865845,
+      "gross_reduced_penalty": 0.5,
+      "baseline_replay_mismatches": 0
+    },
+    "artifacts/pipeline-repair-20261122/native-10hz-topple-v2-001": {
+      "episodes": 2,
+      "rows": 690,
+      "changed_episodes": 1,
+      "wrap_incidents": 1,
+      "original_topple_penalty": 0.674917995929718,
+      "candidate_topple_penalty": 0.7999562621116638,
+      "net_extra_penalty": 0.1250382661819458,
+      "gross_extra_penalty": 0.1250382661819458,
+      "gross_reduced_penalty": 0.0,
+      "baseline_replay_mismatches": 0
+    },
+    "artifacts/pipeline-repair-20261122/native-dirt-off-001": {
+      "episodes": 1,
+      "rows": 256,
+      "changed_episodes": 0,
+      "wrap_incidents": 0,
+      "original_topple_penalty": 0.0,
+      "candidate_topple_penalty": 0.0,
+      "net_extra_penalty": 0.0,
+      "gross_extra_penalty": 0.0,
+      "gross_reduced_penalty": 0.0,
+      "baseline_replay_mismatches": 0
+    },
+    "artifacts/pipeline-repair-20261122/native-vehicle-upgrade-001": {
+      "episodes": 2,
+      "rows": 338,
+      "changed_episodes": 2,
+      "wrap_incidents": 2,
+      "original_topple_penalty": 0.7371909618377686,
+      "candidate_topple_penalty": 1.066737711429596,
+      "net_extra_penalty": 0.3295467495918274,
+      "gross_extra_penalty": 0.375324010848999,
+      "gross_reduced_penalty": 0.04577726125717163,
+      "baseline_replay_mismatches": 0
+    }
+  },
+  "local_controls": [
+    {
+      "name": "upgraded538m_local517m_recovery",
+      "episode": "hcr-10hz-027:11",
+      "index_range_inclusive": [
+        609,
+        624
+      ],
+      "local_control_only": true,
+      "baseline_reward": 0.0,
+      "candidate_reward": 0.0,
+      "maximum_absolute_angle": 73.42190446277286
+    },
+    {
+      "name": "native519m_recoverable_pin",
+      "episode": "native-10hz-evidence-001:1",
+      "index_range_inclusive": [
+        612,
+        625
+      ],
+      "local_control_only": true,
+      "baseline_reward": 0.0,
+      "candidate_reward": 0.0,
+      "maximum_absolute_angle": 65.35747952987948
+    }
+  ],
+  "selected_cases": [
+    {
+      "id": "hcr-10hz-027:11",
+      "max_trusted_distance_m": 538.0,
+      "original_topple_penalty": 0.525007963180542,
+      "candidate_topple_penalty": 0.525007963180542,
+      "net_extra_penalty": 0.0,
+      "gross_extra_penalty": 0,
+      "gross_reduced_penalty": 0,
+      "wrap_incidents": [
+        {
+          "start_index": 873,
+          "start_captured_at": 146095.91895670508,
+          "start_source_sequence_id": 5369,
+          "source_context": [
+            12,
+            119,
+            97
+          ],
+          "previous_angle_deg": 172.9112077821464,
+          "signed_angle_deg": -176.89634208894827,
+          "raw_delta_deg": -349.8075498710947,
+          "wrapped_delta_deg": 10.192450128905307,
+          "source_dt_seconds": 0.09978389739990234,
+          "wrapped_rate_deg_s": 102.14523980815447,
+          "distance_m": 538.0,
+          "incident_paid_before_wrap": 0.1500127911567688,
+          "episode_paid_before_wrap": 0.1750207543373108,
+          "incident_serial": 51,
+          "end_reason": "source_context_or_continuity_break",
+          "extra_penalty_while_latched": 0.0,
+          "net_penalty_delta_while_latched": 0.0,
+          "end_index": 913,
+          "end_captured_at": 146099.90244073485,
+          "end_signed_angle_deg": null,
+          "end_distance_m": null,
+          "end_terminated": true,
+          "end_truncated": false,
+          "end_pose_missing": true,
+          "end_distance_missing": true,
+          "end_deferred": false,
+          "incident_paid_before_end": 0.5,
+          "max_trusted_distance_after_end": null,
+          "progress_after_end_m": null
+        }
+      ]
+    },
+    {
+      "id": "hcr-10hz-028:4",
+      "max_trusted_distance_m": 160.0,
+      "original_topple_penalty": 0.5,
+      "candidate_topple_penalty": 0.5,
+      "net_extra_penalty": 0.0,
+      "gross_extra_penalty": 0,
+      "gross_reduced_penalty": 0,
+      "wrap_incidents": [
+        {
+          "start_index": 129,
+          "start_captured_at": 151376.63588041876,
+          "start_source_sequence_id": 907,
+          "source_context": [
+            5,
+            121,
+            101
+          ],
+          "previous_angle_deg": -174.8606213874384,
+          "signed_angle_deg": 176.41607916578963,
+          "raw_delta_deg": 351.276700553228,
+          "wrapped_delta_deg": -8.723299446771989,
+          "source_dt_seconds": 0.09987592697143555,
+          "wrapped_rate_deg_s": -87.34136154017222,
+          "distance_m": 152.0,
+          "incident_paid_before_wrap": 0.22498250007629395,
+          "episode_paid_before_wrap": 0.22498250007629395,
+          "incident_serial": 9,
+          "end_reason": "source_context_or_continuity_break",
+          "extra_penalty_while_latched": 0.0,
+          "net_penalty_delta_while_latched": 0.0,
+          "end_index": 168,
+          "end_captured_at": 151380.53580731963,
+          "end_signed_angle_deg": null,
+          "end_distance_m": null,
+          "end_terminated": true,
+          "end_truncated": false,
+          "end_pose_missing": true,
+          "end_distance_missing": true,
+          "end_deferred": false,
+          "incident_paid_before_end": 0.5,
+          "max_trusted_distance_after_end": null,
+          "progress_after_end_m": null
+        }
+      ]
+    },
+    {
+      "id": "hcr-10hz-028:6",
+      "max_trusted_distance_m": 156.0,
+      "original_topple_penalty": 0.17502975463867188,
+      "candidate_topple_penalty": 0.47499674558639526,
+      "net_extra_penalty": 0.2999669909477234,
+      "gross_extra_penalty": 0.2999669909477234,
+      "gross_reduced_penalty": -0.0,
+      "wrap_incidents": [
+        {
+          "start_index": 136,
+          "start_captured_at": 151473.96944875334,
+          "start_source_sequence_id": 951,
+          "source_context": [
+            7,
+            124,
+            102
+          ],
+          "previous_angle_deg": -171.65913724392487,
+          "signed_angle_deg": 175.8703530814685,
+          "raw_delta_deg": 347.52949032539334,
+          "wrapped_delta_deg": -12.47050967460666,
+          "source_dt_seconds": 0.10014104843139648,
+          "wrapped_rate_deg_s": -124.5294499103414,
+          "distance_m": 144.0,
+          "incident_paid_before_wrap": 0.14999449253082275,
+          "episode_paid_before_wrap": 0.14999449253082275,
+          "incident_serial": 11,
+          "end_reason": "missing_distance",
+          "extra_penalty_while_latched": 0.2999669909477234,
+          "net_penalty_delta_while_latched": 0.2999669909477234,
+          "end_index": 149,
+          "end_captured_at": 151475.2692298374,
+          "end_signed_angle_deg": 112.93185891009144,
+          "end_distance_m": null,
+          "end_terminated": false,
+          "end_truncated": false,
+          "end_pose_missing": false,
+          "end_distance_missing": true,
+          "end_deferred": true,
+          "incident_paid_before_end": 0.47499674558639526,
+          "max_trusted_distance_after_end": 156.0,
+          "progress_after_end_m": null
+        }
+      ]
+    },
+    {
+      "id": "hcr-10hz-028:7",
+      "max_trusted_distance_m": 160.0,
+      "original_topple_penalty": 0.150030255317688,
+      "candidate_topple_penalty": 0.34998470544815063,
+      "net_extra_penalty": 0.19995445013046265,
+      "gross_extra_penalty": 0.19995445013046265,
+      "gross_reduced_penalty": -0.0,
+      "wrap_incidents": [
+        {
+          "start_index": 142,
+          "start_captured_at": 151503.80264253233,
+          "start_source_sequence_id": 990,
+          "source_context": [
+            8,
+            127,
+            105
+          ],
+          "previous_angle_deg": -173.23669233107023,
+          "signed_angle_deg": 169.7478960680619,
+          "raw_delta_deg": 342.9845883991321,
+          "wrapped_delta_deg": -17.01541160086788,
+          "source_dt_seconds": 0.08341622352600098,
+          "wrapped_rate_deg_s": -203.9820418813871,
+          "distance_m": 143.0,
+          "incident_paid_before_wrap": 0.12917619943618774,
+          "episode_paid_before_wrap": 0.12917619943618774,
+          "incident_serial": 8,
+          "end_reason": "missing_pose",
+          "extra_penalty_while_latched": 0.19995445013046265,
+          "net_penalty_delta_while_latched": 0.19995445013046265,
+          "end_index": 151,
+          "end_captured_at": 151504.7191454849,
+          "end_signed_angle_deg": null,
+          "end_distance_m": 148.0,
+          "end_terminated": false,
+          "end_truncated": false,
+          "end_pose_missing": true,
+          "end_distance_missing": false,
+          "end_deferred": false,
+          "incident_paid_before_end": 0.34998470544815063,
+          "max_trusted_distance_after_end": 160.0,
+          "progress_after_end_m": 12.0
+        }
+      ]
+    },
+    {
+      "id": "hcr-10hz-028:9",
+      "max_trusted_distance_m": 161.0,
+      "original_topple_penalty": 0.15419673919677734,
+      "candidate_topple_penalty": 0.35415977239608765,
+      "net_extra_penalty": 0.1999630331993103,
+      "gross_extra_penalty": 0.1999630331993103,
+      "gross_reduced_penalty": -0.0,
+      "wrap_incidents": [
+        {
+          "start_index": 136,
+          "start_captured_at": 151578.6525670967,
+          "start_source_sequence_id": 952,
+          "source_context": [
+            10,
+            124,
+            102
+          ],
+          "previous_angle_deg": -166.1516773047651,
+          "signed_angle_deg": 176.52026670991512,
+          "raw_delta_deg": 342.6719440146802,
+          "wrapped_delta_deg": -17.328055985319793,
+          "source_dt_seconds": 0.09995007514953613,
+          "wrapped_rate_deg_s": -173.3671131251792,
+          "distance_m": 143.0,
+          "incident_paid_before_wrap": 0.1292092204093933,
+          "episode_paid_before_wrap": 0.1292092204093933,
+          "incident_serial": 13,
+          "end_reason": "missing_pose",
+          "extra_penalty_while_latched": 0.1999630331993103,
+          "net_penalty_delta_while_latched": 0.1999630331993103,
+          "end_index": 145,
+          "end_captured_at": 151579.5524341545,
+          "end_signed_angle_deg": null,
+          "end_distance_m": 148.0,
+          "end_terminated": false,
+          "end_truncated": false,
+          "end_pose_missing": true,
+          "end_distance_missing": false,
+          "end_deferred": false,
+          "incident_paid_before_end": 0.35415977239608765,
+          "max_trusted_distance_after_end": 161.0,
+          "progress_after_end_m": 13.0
+        }
+      ]
+    },
+    {
+      "id": "native-10hz-evidence-001:1",
+      "max_trusted_distance_m": 519.0,
+      "original_topple_penalty": 0.049790799617767334,
+      "candidate_topple_penalty": 0.049790799617767334,
+      "net_extra_penalty": 0.0,
+      "gross_extra_penalty": 0,
+      "gross_reduced_penalty": 0,
+      "wrap_incidents": []
+    },
+    {
+      "id": "native-10hz-lease250-001:1",
+      "max_trusted_distance_m": 348.0,
+      "original_topple_penalty": 1.0,
+      "candidate_topple_penalty": 0.5,
+      "net_extra_penalty": -0.5,
+      "gross_extra_penalty": 0.0,
+      "gross_reduced_penalty": 0.5,
+      "wrap_incidents": [
+        {
+          "start_index": 390,
+          "start_captured_at": 142569.76912922476,
+          "start_source_sequence_id": 2632,
+          "source_context": [
+            1,
+            281,
+            105
+          ],
+          "previous_angle_deg": 166.11594135355563,
+          "signed_angle_deg": -178.7564749303341,
+          "raw_delta_deg": -344.8724162838897,
+          "wrapped_delta_deg": 15.12758371611028,
+          "source_dt_seconds": 0.11673784255981445,
+          "wrapped_rate_deg_s": 129.58594560593465,
+          "distance_m": 348.0,
+          "incident_paid_before_wrap": 0.5,
+          "episode_paid_before_wrap": 0.5,
+          "incident_serial": 18,
+          "end_reason": "source_context_or_continuity_break",
+          "extra_penalty_while_latched": 0.0,
+          "net_penalty_delta_while_latched": -0.5,
+          "end_index": 429,
+          "end_captured_at": 142573.65253824805,
+          "end_signed_angle_deg": null,
+          "end_distance_m": null,
+          "end_terminated": true,
+          "end_truncated": false,
+          "end_pose_missing": true,
+          "end_distance_missing": true,
+          "end_deferred": false,
+          "incident_paid_before_end": 0.5,
+          "max_trusted_distance_after_end": null,
+          "progress_after_end_m": null
+        }
+      ]
+    }
+  ],
+  "recovery_risks": [
+    {
+      "episode": "hcr-10hz-027:10",
+      "max_trusted_distance_m": 134.0,
+      "wrap": {
+        "start_index": 120,
+        "start_captured_at": 145993.7695366821,
+        "start_source_sequence_id": 859,
+        "source_context": [
+          11,
+          127,
+          104
+        ],
+        "previous_angle_deg": -173.7232011994854,
+        "signed_angle_deg": 164.19405257579362,
+        "raw_delta_deg": 337.91725377527905,
+        "wrapped_delta_deg": -22.08274622472095,
+        "source_dt_seconds": 0.10009312629699707,
+        "wrapped_rate_deg_s": -220.6220051434587,
+        "distance_m": 129.0,
+        "incident_paid_before_wrap": 0.07495474815368652,
+        "episode_paid_before_wrap": 0.07495474815368652,
+        "incident_serial": 8,
+        "end_reason": "below60_recovery",
+        "extra_penalty_while_latched": 0.1958479881286621,
+        "net_penalty_delta_while_latched": 0.1958479881286621,
+        "end_index": 129,
+        "end_captured_at": 145994.66962070082,
+        "end_signed_angle_deg": 59.701682479264385,
+        "end_distance_m": 131.0,
+        "end_terminated": false,
+        "end_truncated": false,
+        "end_pose_missing": false,
+        "end_distance_missing": false,
+        "end_deferred": false,
+        "incident_paid_before_end": 0.2958260178565979,
+        "max_trusted_distance_after_end": 134.0,
+        "progress_after_end_m": 3.0
+      },
+      "interpretation": "Measured posture recovers below60 and makes only2\u20133 further measured metres before terminal; safe landing and beneficial action are not established. Added cost could penalize a salvage maneuver, so do not call this a verified true positive."
+    },
+    {
+      "episode": "hcr-10hz-028:11",
+      "max_trusted_distance_m": 206.0,
+      "wrap": {
+        "start_index": 178,
+        "start_captured_at": 151677.8693651638,
+        "start_source_sequence_id": 1206,
+        "source_context": [
+          12,
+          126,
+          104
+        ],
+        "previous_angle_deg": -177.10970367056566,
+        "signed_angle_deg": 174.27551053256707,
+        "raw_delta_deg": 351.3852142031327,
+        "wrapped_delta_deg": -8.614785796867295,
+        "source_dt_seconds": 0.10010290145874023,
+        "wrapped_rate_deg_s": -86.05930169185038,
+        "distance_m": 193.0,
+        "incident_paid_before_wrap": 0.17499500513076782,
+        "episode_paid_before_wrap": 0.17499500513076782,
+        "incident_serial": 15,
+        "end_reason": "below60_recovery",
+        "extra_penalty_while_latched": 0.2999792695045471,
+        "net_penalty_delta_while_latched": 0.2999792695045471,
+        "end_index": 198,
+        "end_captured_at": 151679.86925215338,
+        "end_signed_angle_deg": 59.306391997277274,
+        "end_distance_m": 204.0,
+        "end_terminated": false,
+        "end_truncated": false,
+        "end_pose_missing": false,
+        "end_distance_missing": false,
+        "end_deferred": false,
+        "incident_paid_before_end": 0.5,
+        "max_trusted_distance_after_end": 206.0,
+        "progress_after_end_m": 2.0
+      },
+      "interpretation": "Measured posture recovers below60 and makes only2\u20133 further measured metres before terminal; safe landing and beneficial action are not established. Added cost could penalize a salvage maneuver, so do not call this a verified true positive."
+    }
+  ],
+  "decision": {
+    "status": "sufficient_for_isolated_stopped_boundary_implementation_and_validation_not_admission",
+    "production_changed": false,
+    "candidate_admitted": false,
+    "mechanical_recovery_must_remain_separate": true,
+    "reason": "The representation ambiguity reproduces across57 guarded inversion crossings with zero original-replay mismatches; known local and full538m/519m controls stay unchanged. Costs/caps remain bounded. But incident merging lowers total cost in10episodes and the rule adds cost during2 measured post-wrap recoveries; implementation must preserve these disclosed consequences and undergo focused independent validation before any native/training admission.",
+    "not_demonstrated": "Better learned scores, causal driving improvement, or absence of false-positive behavior costs."
+  },
+  "sources": [
+    {
+      "path": "artifacts/hcr-10hz-025/events.jsonl",
+      "prefix_bytes": 14027561,
+      "prefix_sha256": "890ca07267e757ba017046c7455d06b0bdfd605836e3a3eb374af9fcfabebed0",
+      "configuration_sha256": "8ffe334c9503298d1e8fffaf76af925b281a2f8599ce6f798e938128e69d40d3",
+      "status_sha256": "599e078a35a0bfa061174c5a79689c6844bc94a0a628bf49f914172703392855",
+      "completed_updates": 10,
+      "completed_rows": 4225,
+      "excluded_uncheckpointed_rows": 0,
+      "discarded_partial_rows_reported_by_status": 184,
+      "discarded_partial_scope": "Uncheckpointed partial rows are not replayed; they may be absent entirely from events.jsonl.",
+      "status": "failed"
+    },
+    {
+      "path": "artifacts/hcr-10hz-026/events.jsonl",
+      "prefix_bytes": 21696256,
+      "prefix_sha256": "7af394050a25643f6d5ec07af6b7c5670fcf624eb35ff4c7be3aa33f7d82b6d4",
+      "configuration_sha256": "8ffe334c9503298d1e8fffaf76af925b281a2f8599ce6f798e938128e69d40d3",
+      "status_sha256": "5a32fbc38e46d5ff88e877cfb33dfa6657dfa347bdd9bf9b5540ea057845c6f9",
+      "completed_updates": 12,
+      "completed_rows": 6543,
+      "excluded_uncheckpointed_rows": 0,
+      "discarded_partial_rows_reported_by_status": 0,
+      "discarded_partial_scope": "Uncheckpointed partial rows are not replayed; they may be absent entirely from events.jsonl.",
+      "status": "failed"
+    },
+    {
+      "path": "artifacts/hcr-10hz-027/events.jsonl",
+      "prefix_bytes": 23037576,
+      "prefix_sha256": "1d048fdd863a4af2da5e49b6e3ae3b7df1efc3b33abf7d576bf541671f0ac5f0",
+      "configuration_sha256": "8ffe334c9503298d1e8fffaf76af925b281a2f8599ce6f798e938128e69d40d3",
+      "status_sha256": "5ac18edd3f99ddbffbbc55636bbadcaa8ed6c7806547e28b988af92258b4868c",
+      "completed_updates": 21,
+      "completed_rows": 6930,
+      "excluded_uncheckpointed_rows": 0,
+      "discarded_partial_rows_reported_by_status": 0,
+      "discarded_partial_scope": "Uncheckpointed partial rows are not replayed; they may be absent entirely from events.jsonl.",
+      "status": "completed"
+    },
+    {
+      "path": "artifacts/hcr-10hz-028/events.jsonl",
+      "prefix_bytes": 25495081,
+      "prefix_sha256": "86fe0f0938cee18a4f0e04caa6ffacbc72d404032caafbff1b54cd2643a4bc15",
+      "configuration_sha256": "be7a6b720984450235cc9ec48bc9ae83f53e34f23d89bea4982371b859fe532f",
+      "status_sha256": "0cffb4cfb7edd8a8083afff3dc60072e10faa4fef446a6d1ab8726b3d8c576fe",
+      "completed_updates": 20,
+      "completed_rows": 7706,
+      "excluded_uncheckpointed_rows": 0,
+      "discarded_partial_rows_reported_by_status": 126,
+      "discarded_partial_scope": "Uncheckpointed partial rows are not replayed; they may be absent entirely from events.jsonl.",
+      "status": "failed"
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-10hz-evidence-001/transitions-00.jsonl",
+      "prefix_bytes": 1120694,
+      "prefix_sha256": "83460cd616bde1d4006ba48829dabe9532628d93976e85a827b51fc73dbd4bf4",
+      "native_passed": true,
+      "native_report_sha256": "bcc4b4be516aa0d25db44df8754ec110a31f1a02d86d7ac8d0afd7928edc6fb3",
+      "configuration_sha256": "be7a6b720984450235cc9ec48bc9ae83f53e34f23d89bea4982371b859fe532f"
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-10hz-evidence-001/transitions-01.jsonl",
+      "prefix_bytes": 2774409,
+      "prefix_sha256": "845a835ca2b71f6bb0142f88bebfd120edbab1f387037ad4cddffd69a887a6c5",
+      "native_passed": true,
+      "native_report_sha256": "bcc4b4be516aa0d25db44df8754ec110a31f1a02d86d7ac8d0afd7928edc6fb3",
+      "configuration_sha256": "be7a6b720984450235cc9ec48bc9ae83f53e34f23d89bea4982371b859fe532f"
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-10hz-evidence-001/transitions-02.jsonl",
+      "prefix_bytes": 1408924,
+      "prefix_sha256": "8e055b25eec0400790f658381e6953d67b92cdc5f9e3421c5bb48ef7701c3cc9",
+      "native_passed": true,
+      "native_report_sha256": "bcc4b4be516aa0d25db44df8754ec110a31f1a02d86d7ac8d0afd7928edc6fb3",
+      "configuration_sha256": "be7a6b720984450235cc9ec48bc9ae83f53e34f23d89bea4982371b859fe532f"
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-10hz-lease250-001/transitions-00.jsonl",
+      "prefix_bytes": 1262980,
+      "prefix_sha256": "42e8ec39e0b1b190dcc2fa112e1ccc25c0b3fa751f880c5cd5d761d055eb111e",
+      "native_passed": true,
+      "native_report_sha256": "8ba4e840f2b61e41de69f7cb6f041638af3d552132f1aeb0cf4424877519dff9",
+      "configuration_sha256": "8ffe334c9503298d1e8fffaf76af925b281a2f8599ce6f798e938128e69d40d3"
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-10hz-lease250-001/transitions-01.jsonl",
+      "prefix_bytes": 1326914,
+      "prefix_sha256": "edce7c6042bae61053398fb7197eb7a3453510cdfcec54a25c885fd29ff1fd60",
+      "native_passed": true,
+      "native_report_sha256": "8ba4e840f2b61e41de69f7cb6f041638af3d552132f1aeb0cf4424877519dff9",
+      "configuration_sha256": "8ffe334c9503298d1e8fffaf76af925b281a2f8599ce6f798e938128e69d40d3"
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-10hz-lease250-001/transitions-02.jsonl",
+      "prefix_bytes": 1561434,
+      "prefix_sha256": "5a8a7cbc8cec9cb7f2dfb895c92f83d41b175435d520e2d63b1a2574cc92c67b",
+      "native_passed": true,
+      "native_report_sha256": "8ba4e840f2b61e41de69f7cb6f041638af3d552132f1aeb0cf4424877519dff9",
+      "configuration_sha256": "8ffe334c9503298d1e8fffaf76af925b281a2f8599ce6f798e938128e69d40d3"
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-10hz-topple-v2-001/transitions-00.jsonl",
+      "prefix_bytes": 905477,
+      "prefix_sha256": "42b1c338175f8bb82ea5b8b997c1d747dcd98e567064cf5908b41ec3b2aca73d",
+      "native_passed": true,
+      "native_report_sha256": "14588ec4a466c887d77677875eb27d9ae7fb7649363dfc0eb4d1ccd740399e15",
+      "configuration_sha256": "105f11c0081e8c78b2e491ac67be789fea91579c462ddf0b9f31e29b2a9f1b6a"
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-10hz-topple-v2-001/transitions-01.jsonl",
+      "prefix_bytes": 1218250,
+      "prefix_sha256": "bdbe0fbae4f190b7c7d0a5f8f6ec137a3b0f628145ede68a39b7f7a45ff1cc72",
+      "native_passed": true,
+      "native_report_sha256": "14588ec4a466c887d77677875eb27d9ae7fb7649363dfc0eb4d1ccd740399e15",
+      "configuration_sha256": "105f11c0081e8c78b2e491ac67be789fea91579c462ddf0b9f31e29b2a9f1b6a"
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-dirt-off-001/transitions-00.jsonl",
+      "prefix_bytes": 781918,
+      "prefix_sha256": "19fde349dce8def57d8eb99cb27b0d0a57849acf2a92c473a4d56f121fc50875",
+      "native_passed": true,
+      "native_report_sha256": "c14f7f580586ab58d3dbfc57d325b930026e9463e5f1c6dc455aee84c291e453",
+      "configuration_sha256": "8ffe334c9503298d1e8fffaf76af925b281a2f8599ce6f798e938128e69d40d3"
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-vehicle-upgrade-001/transitions-00.jsonl",
+      "prefix_bytes": 506168,
+      "prefix_sha256": "911dded8bfb2539ea933ca0e859937304a9d2af785bd6648d18341ec4911bcfe",
+      "native_passed": true,
+      "native_report_sha256": "55e3a12e79c36df52569d5858b74e22e8b3907f8e8cee87df61197aa3a8d7ef8",
+      "configuration_sha256": "8ffe334c9503298d1e8fffaf76af925b281a2f8599ce6f798e938128e69d40d3"
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/native-vehicle-upgrade-001/transitions-01.jsonl",
+      "prefix_bytes": 539740,
+      "prefix_sha256": "8405838443819a445a4ac5dbd2bf52f92819b1b5c9a00b91e113b493cdf6d6d2",
+      "native_passed": true,
+      "native_report_sha256": "55e3a12e79c36df52569d5858b74e22e8b3907f8e8cee87df61197aa3a8d7ef8",
+      "configuration_sha256": "8ffe334c9503298d1e8fffaf76af925b281a2f8599ce6f798e938128e69d40d3"
+    }
+  ]
+}

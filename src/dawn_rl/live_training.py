@@ -185,12 +185,22 @@ def _policy_stamp(trainer: PPOTrainer) -> tuple:
             tuple((id(value), value._version) for value in trainer.model.buffers()))
 
 
-def _sample(trainer: PPOTrainer, images: dict[str, torch.Tensor]):
+def _forward(trainer: PPOTrainer, images: dict[str, torch.Tensor]):
+    """Pure same-frame computation: no categorical RNG or reward access."""
     with torch.inference_mode():
-        action, log_prob, entropy, value = trainer.model.get_action_and_value(
-            {name: tensor.unsqueeze(0).to(trainer.device) for name, tensor in images.items()},
-            deterministic=False,
-        )
+        return trainer.model({name: tensor.unsqueeze(0).to(trainer.device) for name, tensor in images.items()})
+
+
+def _sample(trainer: PPOTrainer, images: dict[str, torch.Tensor], *, prepared_output=None):
+    with torch.inference_mode():
+        if prepared_output is None:
+            action, log_prob, entropy, value = trainer.model.get_action_and_value(
+                {name: tensor.unsqueeze(0).to(trainer.device) for name, tensor in images.items()},
+                deterministic=False,
+            )
+        else:
+            action, log_prob, entropy, value = trainer.model.get_action_and_value_from_output(
+                *prepared_output, deterministic=False)
         for name, tensor in (("log probability", log_prob), ("entropy", entropy), ("value", value)):
             if tensor.shape != (1,) or not bool(torch.isfinite(tensor).all()):
                 raise CollectionError(f"policy returned invalid {name}")
@@ -719,6 +729,9 @@ def _collect_rollout(
         if deadline is not None and clock() >= deadline:
             raise CollectionCancelled("run deadline reached before reset")
         _attempt["phase"] = "reset"
+        prepare_overlap = getattr(env, 'prepare_outcome_overlap', None)
+        if callable(prepare_overlap):
+            prepare_overlap()
         observation, reset_info = env.reset()
         _attempt["phase"] = "observation"
         if not isinstance(reset_info, dict):
@@ -745,9 +758,29 @@ def _collect_rollout(
                 cutoff_reason = "time_limit"
                 break
             action, log_prob, value, entropy, inference_started, inference_completed = selected
+            prepared_next = None
+
+            def prepare_next(observation, metadata):
+                nonlocal prepared_next
+                if prepared_next is not None:
+                    raise CollectionError('outcome callback invoked twice')
+                check_cancel()
+                check_policy()
+                check_observation(metadata)
+                images = _images(observation, trainer)
+                check_observation(metadata)
+                before = clock()
+                output = _forward(trainer, images)
+                after = clock()
+                check_cancel()
+                check_policy()
+                prepared_next = (images, dict(metadata), output, before, after, observation)
+
             try:
                 _attempt["phase"] = "action"
-                next_observation, reward, terminated, truncated, info = env.step(action)
+                overlap_step = getattr(env, 'step_with_outcome_callback', None)
+                next_observation, reward, terminated, truncated, info = (
+                    overlap_step(action, prepare_next) if callable(overlap_step) else env.step(action))
             except TerminalBeforeDispatch as extension:
                 check_cancel()
                 check_policy()
@@ -776,7 +809,18 @@ def _collect_rollout(
                 checked_reward = _finite(reward, "reward")
             except ValueError as exc:
                 raise CollectionError("environment returned a nonfinite or invalid reward") from exc
-            following = _images(next_observation, trainer)
+            if prepared_next is None:
+                following = _images(next_observation, trainer)
+            else:
+                following, prepared_info, prepared_output, prepared_started, prepared_ended, prepared_observation = prepared_next
+                if prepared_observation is not next_observation:
+                    raise CollectionError('prepared inference belongs to another image object')
+                for name in ('observation_captured_at', 'source_sequence_id', 'stream_epoch',
+                             'observation_generation', 'history_invalidations', 'history_valid_frames',
+                             'history_frame_timestamps', 'history_frame_sequence_ids',
+                             'max_frame_age_seconds', 'episode_id', 'game_state'):
+                    if prepared_info.get(name) != info.get(name):
+                        raise CollectionError('prepared inference belongs to another outcome')
             last = index + 1 == cfg.max_steps
             timed_out = clock() >= episode_deadline
             if not terminated and not truncated and (last or timed_out):
@@ -790,12 +834,28 @@ def _collect_rollout(
                 next_value = 0.0
             elif truncated:
                 _attempt["phase"] = "bootstrap"
-                check_observation(info)
-                next_value = _value(trainer, following)
+                if prepared_next is None:
+                    check_observation(info)
+                    next_value = _value(trainer, following)
+                else:
+                    next_value_tensor = prepared_output[1]
+                    if next_value_tensor.shape != (1,) or not bool(torch.isfinite(next_value_tensor).all()):
+                        raise CollectionError('policy returned invalid bootstrap value')
+                    next_value = float(next_value_tensor.item())
             else:
                 # This one forward pass supplies both the bootstrap for this
                 # transition and the categorical sample for the next tick.
-                selected = sample(following, info)
+                if prepared_next is None:
+                    selected = sample(following, info)
+                else:
+                    _attempt['phase'] = 'inference'
+                    # The 80ms input-age gate ran immediately before the
+                    # actual forward above. This only draws from its logits;
+                    # dispatch still enforces the slot and source-bound lease.
+                    result = _sample(trainer, following, prepared_output=prepared_output)
+                    after = clock()
+                    inference_times.append((after-prepared_started)*1000)
+                    selected = (*result, prepared_started, after)
                 next_value = selected[2]
             _attempt["phase"] = "outcome"
             check_policy()

@@ -71,7 +71,7 @@ def test_capacity_is_bounded(capacity):
 
 
 def fixture_owners():
-    training=SimpleNamespace(_sample=lambda value:value+1,_images=lambda value:value,
+    training=SimpleNamespace(_sample=lambda value:value+1,_forward=lambda value:value+2,_images=lambda value:value,
                              _audit_observation=lambda value:value,_audit_visual_reward=lambda value:value)
     class Model:
         def forward(self,value):return value+2
@@ -87,19 +87,22 @@ def fixture_owners():
 def test_hooks_preserve_nested_methods_static_binding_and_restore():
     training,model,env=fixture_owners();profile=M._BoundedStageProfile();legacy=deque(maxlen=4);images=deque(maxlen=4)
     original_static=env.__dict__['_copy_images'];original_sample=training._sample
+    original_forward=training._forward
     restore=M._install_collection_stage_hooks(profile,training,model,env,legacy,images)
     assert model().get_action_and_value(1)==6 and not profile.rows
     profile.active=True
     assert model().get_action_and_value(1)==6 and env().step(2)=={'copy':6}
     assert env._copy_images(3)=={'copy':3} and env()._copy_images(4)=={'copy':4}
     assert training._sample(1)==2 and training._images(9)==9
+    assert training._forward(1)==3
     assert training._audit_observation(5)==5 and training._audit_visual_reward(7)==7
     stages={row[0] for row in profile.rows}
     assert stages=={'model_forward','action_distribution','environment_step','visual_reward','environment_image_copy',
-                    'inference','collector_images','collector_observation_audit','collector_visual_reward_audit'}
+                    'inference','prepared_forward','collector_images','collector_observation_audit','collector_visual_reward_audit'}
     assert len(legacy)==len(images)==1
     restore()
     assert env.__dict__['_copy_images'] is original_static and training._sample is original_sample
+    assert training._forward is original_forward
 
 
 def test_partial_hook_install_restores_every_modified_attribute():
@@ -117,6 +120,7 @@ def test_post_halt_export_preserves_legacy_profile_fields(tmp_path,monkeypatch):
         collections=[],diagnostic_errors=[],stages=profile)
     saved=json.loads((tmp_path/'runtime-profile.json').read_text())
     assert saved['inference']==[[1,2]] and saved['image_copy']==[[3,4]] and saved['gc'][0]['generation']==2
+    assert 'draw/validation only' in saved['inference_scope']
     assert saved['stages']['available'] and len(saved['stages']['entries'])==1 and saved['collections']==[{'passed':True,'capture_diagnostics':{'available':True}}]
 
 

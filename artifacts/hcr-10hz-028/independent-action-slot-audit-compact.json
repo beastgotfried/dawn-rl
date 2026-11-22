@@ -1,0 +1,408 @@
+{
+  "candidate": {
+    "design": [
+      "Pin exact selected immutable owned RGB frame and source/epoch identity.",
+      "One warmed bounded worker computes pure fuel and pose measurements only; no reward, tracker, temporal-state or RNG mutation.",
+      "Main collection thread computes unchanged model logits/value from that same selected outcome under existing provenance/freshness/model/cancellation checks.",
+      "Join exact job before serial main-thread ProgressReward and VisualRewardShaper temporal commit, final reward audits, row acceptance or any next dispatch.",
+      "Preserve post-work environment and collector time-limit/truncation checks; avoid extra categorical RNG draws for frames that become truncated during overlap.",
+      "Synchronous direct env.step remains supported; terminal path unchanged.",
+      "Worker errors and mismatched result identity stop/discard; halt/reset/close drain or reject outstanding work and report worker exit truthfully."
+    ],
+    "estimator_alternative": "Pure estimators are stateless; pose uses NumPy work plus Python connected-component loops. Main profile lacks per-estimator timings, so no further specific redundant computation was established by this review.",
+    "implemented_by_this_auditor": false,
+    "name": "same_selected_frame_pure_fuel_pose_measurement_overlapped_with_next_policy_forward",
+    "not_claimed": [
+      "This does not diagnose the original producer/transport/host slowdown.",
+      "This is not a timing-threshold change or a guarantee of a fault-free two-hour run.",
+      "No failed partials become learning evidence."
+    ],
+    "rationale": "The measured serial stages sum to more than available slot time. Perfect overlap is arithmetically sufficient for this miss, but actual GIL/NumPy/Torch contention and worker handoff overhead are unmeasured.",
+    "required_evidence": [
+      "Exact retained-frame fuel/pose equality and sequential reward/audit equivalence, including deferred/terminal/reset/context boundaries.",
+      "Focused lifecycle, failure, callback and deadline-crossing checks while stopped.",
+      "Bounded native no-learning canary with preview present and unchanged guards, exact source/config hashes, independent timing/reward/history/lease/cleanup audit."
+    ],
+    "status": "recommended_for_scoped_implementation_and_validation_only",
+    "validated": false
+  },
+  "cleanup": {
+    "environment_closed": true,
+    "halt_confirmed": true,
+    "scope": "Retained original cleanup report; not a fresh device observation.",
+    "transport": {
+      "bridge_alive": false,
+      "closed": true,
+      "failure_code": null,
+      "guardian_alive": false,
+      "stop_requested": true
+    }
+  },
+  "counter_ownership": {
+    "completed": {
+      "optimizer_steps": 8375,
+      "policy_version": 264,
+      "rollouts_processed": 264,
+      "transitions_processed": 101596
+    },
+    "completed_terminal_episodes": 19,
+    "completed_update_events": 20,
+    "completed_updates": 20,
+    "durable_checkpoint": {
+      "learner_counters": {
+        "optimizer_steps": 8375,
+        "policy_version": 264,
+        "rollouts_processed": 264,
+        "transitions_processed": 101596
+      },
+      "path": "/Users/beastgotfried/.t3/projects/dawn-rl/artifacts/hcr-10hz-028/checkpoint-latest.pt",
+      "saved_at_utc": "2026-11-22T14:30:48.597046+00:00",
+      "sha256": "37cee30e4b1b169ad84cf44a90771c2198747adc9b3d924e5d02bbcd0bc388dd"
+    },
+    "failed_collection_policy_version": 264,
+    "failed_partial_steps_excluded": 126,
+    "failed_partial_trained": false,
+    "initial": {
+      "optimizer_steps": 7824,
+      "policy_version": 244,
+      "rollouts_processed": 244,
+      "transitions_processed": 93890
+    },
+    "preserved_checkpoint": {
+      "bytes": 19588683,
+      "path": "artifacts/hcr-10hz-028/checkpoint-preserved-policy-264.pt",
+      "sha256": "37cee30e4b1b169ad84cf44a90771c2198747adc9b3d924e5d02bbcd0bc388dd"
+    },
+    "submitted_training_transitions": 7706,
+    "two_disjoint_ten_terminal_cohorts_available": false
+  },
+  "critical_path_ms": {
+    "failure_latched_after_slot": 3.419124259,
+    "inference": 6.053541991,
+    "lease_remaining_at_failure": 35.563797137,
+    "preceding_ten_seconds": {
+      "inference": {
+        "median_ms": 3.5698540015,
+        "samples": 100
+      },
+      "visual_reward": {
+        "median_ms": 2.2512709985,
+        "samples": 100
+      }
+    },
+    "selection_to_next_slot": 15.503958741,
+    "source_age_before_inference": 36.102309474,
+    "visual_reward": 12.303333002
+  },
+  "evidence": [
+    {
+      "bytes": 79799,
+      "path": "artifacts/hcr-10hz-028/launch-error.json",
+      "sha256": "928ca4b5f8fff3df3a5c0ea2bdcc17ed9705e16d60895937248cbe437ab76121"
+    },
+    {
+      "bytes": 11345,
+      "path": "artifacts/hcr-10hz-028/status.json",
+      "sha256": "0cffb4cfb7edd8a8083afff3dc60072e10faa4fef446a6d1ab8726b3d8c576fe"
+    },
+    {
+      "bytes": 25495081,
+      "path": "artifacts/hcr-10hz-028/events.jsonl",
+      "sha256": "86fe0f0938cee18a4f0e04caa6ffacbc72d404032caafbff1b54cd2643a4bc15"
+    },
+    {
+      "bytes": 1437706,
+      "path": "artifacts/hcr-10hz-028/runtime-profile.json",
+      "sha256": "1d049bc714416d154e91e953f69919cc36b91710384e556e6f688747a25e9766"
+    },
+    {
+      "bytes": 1217957,
+      "path": "artifacts/hcr-10hz-028/runtime-profile-stages-final.json",
+      "sha256": "58158ecc6f1c52363b5eca18a795b81d2cf9a95c0bda0b70b4dd71bb4dd67e7e"
+    },
+    {
+      "bytes": 5843191,
+      "path": "artifacts/hcr-10hz-028/capture-diagnostics-failure.json",
+      "sha256": "c1ac8ec99dcedc9695a3ef7a2eabde04731d7db8cc11beb41894a57074274a7a"
+    },
+    {
+      "bytes": 2991,
+      "path": "artifacts/hcr-10hz-028/configuration.json",
+      "sha256": "be7a6b720984450235cc9ec48bc9ae83f53e34f23d89bea4982371b859fe532f"
+    },
+    {
+      "bytes": 15563,
+      "path": "artifacts/hcr-10hz-028/validation.json",
+      "sha256": "d5a66133b490a06f58e19e0c0a918d7fffb0408071ccd353a7f66ebe0c316c08"
+    },
+    {
+      "bytes": 263842,
+      "path": "artifacts/hcr-10hz-028/failure-frames/previous.png",
+      "sha256": "21e8dede250025d238c114fff0da15c01afbedc61bf925a46950da246f9c1e73"
+    },
+    {
+      "bytes": 262351,
+      "path": "artifacts/hcr-10hz-028/failure-frames/current.png",
+      "sha256": "95975992fdfbecfb9dc92bd743e9900c68a7d6df6887a8c26ceecb8c1c7ec1c8"
+    },
+    {
+      "bytes": 17965,
+      "path": "artifacts/hcr-10hz-028/trajectory-evidence/collection-0021/manifest.json",
+      "sha256": "ce8b03293b6a7edaf9f779671cf2d05a390b80a19ea2131cae758b6283516a8e"
+    },
+    {
+      "bytes": 19588683,
+      "path": "artifacts/hcr-10hz-028/checkpoint-preserved-policy-264.pt",
+      "sha256": "37cee30e4b1b169ad84cf44a90771c2198747adc9b3d924e5d02bbcd0bc388dd"
+    }
+  ],
+  "guard_evidence": {
+    "current_clock_drift_seconds": 0.0006861686706542969,
+    "current_sequence_id": 800,
+    "current_state": "gameplay",
+    "current_valid_frames": 4,
+    "gc_overlap_checked_interval": [
+      152181.3,
+      152181.501209833
+    ],
+    "max_source_interval_ms": 45.45998573303223,
+    "no_gc_overlap": true,
+    "selected_clock_drift_seconds": 0.0006856918334960938,
+    "selected_distance_confidence": 0.9933184855233853,
+    "selected_distance_m": 66.0,
+    "selected_generation": 34,
+    "selected_invalidations": 33,
+    "selected_sequence_id": 798,
+    "selected_state": "gameplay",
+    "selected_state_confidence": 1.0,
+    "selected_valid_frames": 4,
+    "sequence799_selected": true,
+    "sequence799_valid_frames": 1,
+    "source_sequence_gaps": 0
+  },
+  "kind": "independent_mechanical_action_slot_diagnosis",
+  "last_outcome_selection_attempts": [
+    {
+      "accepted_at": 152181.304936708,
+      "action_expires_at": 152181.53677363013,
+      "age_seconds": 0.043942549295024946,
+      "captured_at": 152181.3539907417,
+      "episode_id": 22,
+      "next_control_tick": 152181.49779070873,
+      "observed_at": 152181.397933291,
+      "outcome_deadline": 152181.49779070873,
+      "published_at": 152181.372061833,
+      "reason": "stale",
+      "selection_limit_seconds": 0.04,
+      "sequence_id": 794,
+      "stream_epoch": 21,
+      "valid_frames": 4
+    },
+    {
+      "accepted_at": 152181.304936708,
+      "action_expires_at": 152181.53677363013,
+      "age_seconds": 0.04539839940844104,
+      "captured_at": 152181.37045068358,
+      "episode_id": 22,
+      "next_control_tick": 152181.49779070873,
+      "observed_at": 152181.415849083,
+      "outcome_deadline": 152181.49779070873,
+      "published_at": 152181.415433375,
+      "reason": "stale",
+      "selection_limit_seconds": 0.04,
+      "sequence_id": 795,
+      "stream_epoch": 21,
+      "valid_frames": 4
+    },
+    {
+      "accepted_at": 152181.304936708,
+      "action_expires_at": 152181.53677363013,
+      "age_seconds": 0.07038862549234182,
+      "captured_at": 152181.3940026245,
+      "episode_id": 22,
+      "next_control_tick": 152181.49779070873,
+      "observed_at": 152181.46439125,
+      "outcome_deadline": 152181.49779070873,
+      "published_at": 152181.464069375,
+      "reason": "stale",
+      "selection_limit_seconds": 0.04,
+      "sequence_id": 796,
+      "stream_epoch": 21,
+      "valid_frames": 4
+    },
+    {
+      "accepted_at": 152181.304936708,
+      "action_expires_at": 152181.53677363013,
+      "age_seconds": 0.0632341702003032,
+      "captured_at": 152181.4133426628,
+      "episode_id": 22,
+      "next_control_tick": 152181.49779070873,
+      "observed_at": 152181.476576833,
+      "outcome_deadline": 152181.49779070873,
+      "published_at": 152181.474992666,
+      "reason": "stale",
+      "selection_limit_seconds": 0.04,
+      "sequence_id": 797,
+      "stream_epoch": 21,
+      "valid_frames": 4
+    },
+    {
+      "accepted_at": 152181.304936708,
+      "action_expires_at": 152181.53677363013,
+      "age_seconds": 0.02348410146078095,
+      "captured_at": 152181.45880264853,
+      "episode_id": 22,
+      "next_control_tick": 152181.49779070873,
+      "observed_at": 152181.48228675,
+      "outcome_deadline": 152181.49779070873,
+      "published_at": 152181.482106458,
+      "reason": "selected",
+      "selection_limit_seconds": 0.04,
+      "sequence_id": 798,
+      "stream_epoch": 21,
+      "valid_frames": 4
+    }
+  ],
+  "outcome": {
+    "automatic_unchanged_retry_supported": false,
+    "causal_limit": "Source-to-deserializer callback entry and application stages both lengthened. These observations do not isolate producer, transport, host scheduling, GIL, memory pressure or preview as the cause. Wall time minus calling-thread CPU is not causal attribution.",
+    "immediate_cause": "A fresh outcome became available late in the fixed action interval; synchronous visual reward and next policy inference then exceeded the next 10 Hz action slot.",
+    "original_diagnostic": "policy missed its 10 Hz action slot",
+    "original_error_type": "LiveTimingError",
+    "original_failure_preserved": true,
+    "original_status": "failed",
+    "underlying_latency_spike_cause_resolved": false
+  },
+  "recorded_at_utc": "2026-11-22T14:39:33.036807+00:00",
+  "recorder_evidence": {
+    "direct_critical_path_cause_supported": false,
+    "errors": 0,
+    "final_distance_outside_all_configured_regions": true,
+    "max_ms": 0.07762497989460826,
+    "p95_ms": 0.06806298915762454,
+    "retained_crop_bytes": 8091456,
+    "retained_frames": 17,
+    "scope": "No cause inference about memory pressure from retained bytes."
+  },
+  "run_dir": "artifacts/hcr-10hz-028",
+  "schema_version": 1,
+  "source_and_application_delay": [
+    {
+      "preprocessing_ms": 12.830209016,
+      "receipt_to_publication_ms": 16.104999988,
+      "recognition_ms": 5.470625008,
+      "sequence_id": 795,
+      "source_to_deserialize_entry_ms": 28.051482426
+    },
+    {
+      "preprocessing_ms": 13.306832989,
+      "receipt_to_publication_ms": 22.767500021,
+      "recognition_ms": 19.041624997,
+      "sequence_id": 796,
+      "source_to_deserialize_entry_ms": 45.552916505
+    },
+    {
+      "preprocessing_ms": 4.840500013,
+      "receipt_to_publication_ms": 24.483624991,
+      "recognition_ms": 5.476541002,
+      "sequence_id": 797,
+      "source_to_deserialize_entry_ms": 35.036795191
+    },
+    {
+      "preprocessing_ms": 4.508541024,
+      "receipt_to_publication_ms": 6.845750002,
+      "recognition_ms": 4.812125,
+      "sequence_id": 798,
+      "source_to_deserialize_entry_ms": 13.721059484
+    }
+  ],
+  "source_identity": [
+    {
+      "bytes": 92600,
+      "observed_file_matches_run028_launch": true,
+      "path": "src/dawn_rl/live_env.py",
+      "run028_launch_sha256": "90b65a83b0ad327fd6b9130ce4f23cf0671e81c76840434680af141990441c66",
+      "sha256": "90b65a83b0ad327fd6b9130ce4f23cf0671e81c76840434680af141990441c66"
+    },
+    {
+      "bytes": 71870,
+      "observed_file_matches_run028_launch": true,
+      "path": "src/dawn_rl/live_training.py",
+      "run028_launch_sha256": "da33fc41c2b771910c0314bc925508b50ea84db4bbcd1f831d3f2f8214d559b7",
+      "sha256": "da33fc41c2b771910c0314bc925508b50ea84db4bbcd1f831d3f2f8214d559b7"
+    },
+    {
+      "bytes": 19612,
+      "observed_file_matches_run028_launch": true,
+      "path": "src/dawn_rl/visual_reward.py",
+      "run028_launch_sha256": "6f3410a342ef20588f65041280c5a537398049d60fd036ad5199eff582202657",
+      "sha256": "6f3410a342ef20588f65041280c5a537398049d60fd036ad5199eff582202657"
+    },
+    {
+      "bytes": 13403,
+      "observed_file_matches_run028_launch": true,
+      "path": "src/dawn_rl/fuel_vision.py",
+      "run028_launch_sha256": "7383435b34179be3fd66c0a675f1f5b48afcdc396842ce363a022c31e7522cd6",
+      "sha256": "7383435b34179be3fd66c0a675f1f5b48afcdc396842ce363a022c31e7522cd6"
+    },
+    {
+      "bytes": 9840,
+      "observed_file_matches_run028_launch": true,
+      "path": "src/dawn_rl/pose_vision.py",
+      "run028_launch_sha256": "d5bcd8374e0a8e1208bf073d806a5a5e4858c0eefc65a0347e304c9d968487f2",
+      "sha256": "d5bcd8374e0a8e1208bf073d806a5a5e4858c0eefc65a0347e304c9d968487f2"
+    },
+    {
+      "bytes": 20379,
+      "observed_file_matches_run028_launch": true,
+      "path": "src/dawn_rl/trajectory_evidence.py",
+      "run028_launch_sha256": "46aa2428f15a598b80c46b35f06244f514a79519de8815b4c577e67b7614e2ff",
+      "sha256": "46aa2428f15a598b80c46b35f06244f514a79519de8815b4c577e67b7614e2ff"
+    },
+    {
+      "bytes": 94605,
+      "observed_file_matches_run028_launch": true,
+      "path": "scripts/hcr_monitor/launch_recovered_training.py",
+      "run028_launch_sha256": "b9b3e80f2d31416e90ac1f711cd66c0a23a59d8774085b1db9809f6cffb86f39",
+      "sha256": "b9b3e80f2d31416e90ac1f711cd66c0a23a59d8774085b1db9809f6cffb86f39"
+    }
+  ],
+  "timeline_host_monotonic_seconds": {
+    "collector_image_copy": {
+      "ended_at": 152181.494889041,
+      "native_thread_id": 2732864,
+      "stage": "collector_images",
+      "started_at": 152181.494850916,
+      "thread_cpu_seconds": 3.8e-05
+    },
+    "environment_step_return": 152181.494710833,
+    "failure_latched": 152181.501209833,
+    "held_action_lease_expiry": 152181.53677363013,
+    "inference_end": 152181.5009585,
+    "inference_start": 152181.494904958,
+    "last_accepted_action_ack": 152181.304936708,
+    "model_forward_end": 152181.500777875,
+    "model_forward_start": 152181.4949565,
+    "next_control_slot": 152181.49779070873,
+    "next_environment_step_entry": 152181.501167,
+    "previous_control_boundary": 152181.39779070872,
+    "selected_outcome": 152181.48228675,
+    "visual_reward_end": 152181.494600208,
+    "visual_reward_start": 152181.482296875
+  },
+  "window": {
+    "cutoff_utc": "2026-11-22T16:12:49.783082+00:00",
+    "id": "20261122T141249783082Z",
+    "unchanged": true
+  },
+  "compact_export": {
+    "original": {
+      "path": "artifacts/hcr-10hz-028/independent-action-slot-audit.json",
+      "sha256": "92bf26736a73f37d8561f20bc9f6d13a7c22c486c5753d5bb590f0eaa19a8020"
+    },
+    "omitted_items": {
+      "earlier_outcome_selection_attempts": 5630
+    },
+    "scope": "Compact derivative; original full evidence remains unchanged locally."
+  }
+}

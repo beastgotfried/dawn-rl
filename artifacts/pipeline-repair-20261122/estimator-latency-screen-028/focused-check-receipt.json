@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "kind": "focused_exact_output_pose_optimization_checks",
+  "created_at_utc": "2026-11-22T14:40:20.480397+00:00",
+  "passed": true,
+  "passed_checks": 10,
+  "source_sha256": {
+    "src/dawn_rl/pose_vision.py": "27836e58045d238cd4dbb46f48438fa2e8018fbdc1cd7189c864d0630086847e"
+  },
+  "test_sha256": {
+    "tests/test_pose_vision.py": "acf04cc5f6207fc27a06d80afd56654cfe6971c5e74f259418a09fcff088372b",
+    "tests/pose_wheel_golden.json": "d975adb0d887e06e0a804891ab4991b60de5c4b4a1e1ca4bd1db5f365fca46bb"
+  },
+  "xml": {
+    "path": "artifacts/pipeline-repair-20261122/estimator-latency-screen-028/focused-pose-checks.xml",
+    "sha256": "da4dca5d9c02bceed6ab7985b80a2d0b528811989cc8a736def3eab8873c55b0"
+  },
+  "historical_native_pixel_screen": {
+    "path": "artifacts/pipeline-repair-20261122/estimator-latency-screen-028/report.json",
+    "sha256": "7155632f47080c7ab22df883e36f794fd2f681288d17884026c8ca29fea98457"
+  },
+  "original_source_snapshot": {
+    "path": "artifacts/pipeline-repair-20261122/estimator-latency-screen-028/pose_original.py",
+    "sha256": "d5bcd8374e0a8e1208bf073d806a5a5e4858c0eefc65a0347e304c9d968487f2"
+  },
+  "candidate": {
+    "path": "artifacts/pipeline-repair-20261122/estimator-latency-screen-028/pose_candidate.py",
+    "sha256": "27836e58045d238cd4dbb46f48438fa2e8018fbdc1cd7189c864d0630086847e"
+  },
+  "candidate_exactly_applied": true,
+  "native_validation_performed": false,
+  "limitations": [
+    "Work reduction/headroom only, not proof of eliminating upstream frame burst or deadline fault.",
+    "No device action or restart; parent controls native validation and admission.",
+    "Historical screen uses zero full-dictionary numerical tolerance on158retained native inputs."
+  ]
+}

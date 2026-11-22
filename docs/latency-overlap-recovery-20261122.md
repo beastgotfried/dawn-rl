@@ -1,0 +1,19 @@
+# Same-frame computation overlap and run029 recovery
+
+Run 028 stopped after 20 completed updates and 7,706 submitted training rows. Policy 264 is preserved with SHA256 `37cee30e4b1b169ad84cf44a90771c2198747adc9b3d924e5d02bbcd0bc388dd`. Its 126 failed partial rows were discarded. The original failed status and error remain unchanged.
+
+The selected fresh outcome arrived with 15.504 ms remaining before the next 10 Hz slot. Visual reward processing consumed 12.303 ms, followed by 6.054 ms of inference; failure latched 3.419 ms after the slot with 35.564 ms left on the held-action lease. Earlier frames were rejected as stale. The observed source-to-receipt and application-stage burst remains unattributed: elapsed time minus calling-thread CPU does not identify its cause.
+
+The repair overlaps pure fuel/pose measurement with the model's forward pass on exactly the same selected frame. Only one immutable, source-bound measurement job is allowed. Reward trackers and categorical RNG remain on the collector thread after joining. Truncation bootstrap consumes the prepared value without an extra action draw. Exceptions discard the pending rollout, and halt/close joins the worker before optimization or successful cleanup. A separate pose optimization reuses identical wheel radius/ray products; 158 retained native images/crops had zero full-output differences at zero tolerance.
+
+The 80 ms input-age check remains immediately before actual model forward, including after image copying. Selection remains 40 ms, action rate 10 Hz, source 60 Hz/history 30 Hz, source-bound held input 250 ms, history gap 75 ms and clock guard 2 ms. Model architecture, PPO, discounts, reward values and caps are unchanged. The user preview remains open.
+
+The first overlap canary remains failed: 604 completed no-learning rows and 180 untrained partial rows. It exposed an extra post-forward 80 ms check in the candidate. Actual forward began on a 35.372 ms-old frame and finished after 60.075 ms; checking again at 97.278 ms erroneously treated an input-age limit as an output-age limit. Correcting that placement changed no threshold. The finite measurement job wait grants no permission to dispatch; existing slot, state/history and lease checks still apply.
+
+Validation of the corrected candidate includes 506 focused existing/policy/pose/profile checks and 49 overlap/provenance/RNG/boundary checks. Fourteen older assertions failed identically on the original HEAD and initial candidate; their failing XML reports are retained separately and they are explicitly excluded from the 506 passing checks. No full-suite success is claimed.
+
+The second native canary passed three terminal collections with 816, 906 and1,042 transitions (2,764 total), zero optimizer updates, unchanged policy 264 counters, and an independent fully verified timing/history/lease/reward audit. Measured distances were 518 m, 516 m and 518 m; these are validation outcomes, not trained improvement. Source/action telemetry was approximately 60/10 Hz. Fresh post-probe cleanup recorded three zero-pressure acknowledgements and 30 fresh terminal frames.
+
+Run 029 launched once through generic recovery after preflight, without `--new-window`, at 15:07:27 UTC. Startup validation passed. The fixed window remains `20261122T141249783082Z`, ending 16:12:49.783082 UTC (21:42:49 IST). Its chronological training runs are 028 then 029. Admitted source hashes identify the exact tested implementation; the base commit recorded at launch may precede the evidence commit. Continuing collection is not proof of two-hour stability or an upward learning curve.
+
+Evidence is under `artifacts/pipeline-repair-20261122/admission-overlap-main029`, `overlap-028-focused-v2`, `native-overlap-028-002`, and `artifacts/hcr-10hz-028/independent-action-slot-audit.json`. The separate inversion-wrap reward hypothesis remains unadmitted and was not mixed into mechanical recovery.

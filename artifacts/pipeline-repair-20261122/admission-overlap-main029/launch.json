@@ -1,0 +1,14 @@
+{
+  "pid": 40086,
+  "argv": [
+    ".venv/bin/python",
+    "artifacts/native-session-002/launch_recovered_training.py",
+    "--run-dir",
+    "artifacts/hcr-10hz-029",
+    "--resume",
+    "artifacts/hcr-10hz-028/checkpoint-preserved-policy-264.pt"
+  ],
+  "launched_at_utc": "2026-11-22T15:07:27.846194+00:00",
+  "same_window": true,
+  "new_window_requested": false
+}

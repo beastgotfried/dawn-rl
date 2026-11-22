@@ -268,6 +268,11 @@ def _install_collection_stage_hooks(profile, training, model_class, env_class, i
   setattr(owner,name,staticmethod(replacement) if static else replacement)
  try:
   hook(training,'_sample','inference',inference)
+  hook(training,'_forward','prepared_forward')
+  from dawn_rl.visual_reward import VisualRewardShaper
+  hook(VisualRewardShaper,'measure','visual_measurement')
+  from dawn_rl.policy import ImpalaActorCritic
+  hook(ImpalaActorCritic,'get_action_and_value_from_output','action_distribution_finish')
   hook(training,'_images','collector_images',image_copy)
   hook(training,'_audit_observation','collector_observation_audit')
   hook(training,'_audit_visual_reward','collector_visual_reward_audit')
@@ -327,6 +332,7 @@ def _record_collection_profile(run, env, record, *, gc_events, inference, image_
   collections.append(record)
   payload={'automatic_gc_enabled':gc.isenabled(),'gc':list(gc_events),
            'inference':list(inference),'image_copy':list(image_copy),'collections':collections,
+           'inference_scope':'Legacy _sample call intervals: full forward+draw on synchronous paths; draw/validation only after prepared_forward on overlapped paths. Use split stage spans for compute; collector inference timestamps include joined measurement/reward wait.',
            'diagnostic_write_errors':list(diagnostic_errors)}
   if stages is not None:payload['stages']=stages.snapshot(env)
   _atomic_write_diagnostics(run/'runtime-profile.json',payload)

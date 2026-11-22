@@ -807,6 +807,7 @@ class LiveRaceEnv:
             raise TypeError("transport_factory must be callable")
         self.transport, self.reward = transport, reward
         self.visual_reward = visual_reward
+        self._visual_worker = None
         self._trajectory_evidence = None
         if trajectory_evidence_config is not None:
             from .trajectory_evidence import TrajectoryEvidenceConfig, TrajectoryEvidenceRecorder
@@ -875,7 +876,11 @@ class LiveRaceEnv:
             **getattr(self, "_visual_reward_info", {}),
         }
 
-    def _advance_reward(self, sample: RaceSnapshot) -> float:
+    def _advance_reward(self, sample: RaceSnapshot, *, prepared_measurement=None) -> float:
+        if prepared_measurement is not None:
+            self.visual_reward.validate_prepared(prepared_measurement, sample.diagnostic_pixels,
+                (sample.captured_at, sample.sequence_id, self._episode,
+                 self._stream_epoch, sample.generation, sample.invalidations))
         base = float(self.reward.advance(sample.reading, sample.captured_at))
         shaper = getattr(self, "visual_reward", None)
         self._visual_reward_info = {}
@@ -890,7 +895,8 @@ class LiveRaceEnv:
             stream_epoch=self._stream_epoch, generation=sample.generation,
             invalidations=sample.invalidations, distance_m=measured_distance,
             progress_deferred=bool(getattr(self.reward, "deferred", False)),
-            state_confident=getattr(reading, "state_confidence", 0.0) >= minimum)
+            state_confident=getattr(reading, "state_confidence", 0.0) >= minimum,
+            **({'prepared_measurement': prepared_measurement} if prepared_measurement is not None else {}))
         terminal = self.reward.terminal_penalty if reading.state == "terminal" else 0.0
         self._visual_reward_info = {**shaper.last_info,
                                     "reward_progress": base-terminal,
@@ -1188,7 +1194,23 @@ class LiveRaceEnv:
             raise LiveEnvironmentError("gameplay observation is unavailable")
         return {key: value.copy() for key, value in sample.images.items()}
 
-    def step(self, action):
+    def prepare_outcome_overlap(self):
+        """Warm one pure measurement worker before reset starts gameplay."""
+        if (getattr(self, '_visual_worker', None) is None
+                and callable(getattr(self.visual_reward, 'measure', None))):
+            from .visual_measurement_worker import VisualMeasurementWorker
+            self._visual_worker = VisualMeasurementWorker(self.visual_reward)
+
+    def _close_visual_worker(self):
+        worker = getattr(self, '_visual_worker', None)
+        if worker is not None:
+            worker.close()
+            self._visual_worker = None
+
+    def step_with_outcome_callback(self, action, callback):
+        return self.step(action, outcome_callback=callback)
+
+    def step(self, action, *, outcome_callback=None):
         if not isinstance(action, HCRAction):
             raise ValueError("action must be HCRAction")
         previous = self._decision
@@ -1314,7 +1336,32 @@ class LiveRaceEnv:
             if not terminal and (sample.reading.state != "gameplay"
                                  or sample.generation != previous.generation or sample.valid_frames != 4):
                 raise LiveEnvironmentError("invalid screen or discontinuous history during an action")
-            reward = self._advance_reward(sample)
+            prepared = None
+            observation = None
+            worker = getattr(self, '_visual_worker', None)
+            if (outcome_callback is not None and worker is not None and not terminal
+                    and sample.diagnostic_pixels is not None
+                    and getattr(sample.reading, 'state_confidence', 0.0)
+                    >= getattr(self.reward, 'min_confidence', 0.9)):
+                identity = (sample.captured_at, sample.sequence_id, self._episode,
+                            self._stream_epoch, sample.generation, sample.invalidations)
+                future = worker.submit(sample.diagnostic_pixels, identity)
+                observation = self._copy_images(sample)
+                # Only a pure forward pass is allowed here. Reward mutation,
+                # truncation decisions and categorical RNG remain on the main
+                # thread after the exact measurement has been joined.
+                outcome_callback(observation, self._info(sample))
+                # Bound job lifetime, not model input age or permission to
+                # dispatch. Input freshness was checked before actual forward;
+                # the existing step guards still reject late next actions.
+                # Truncation needs no further action and keeps its real value.
+                try:
+                    prepared = future.result(timeout=self.config.frame_timeout_seconds)
+                except TimeoutError as error:
+                    if future.done() and future.exception() is error:
+                        raise  # Preserve an estimator's own exception identity.
+                    raise LiveTimingError('visual measurement exceeded bounded job wait') from error
+            reward = self._advance_reward(sample, **({'prepared_measurement': prepared} if prepared is not None else {}))
             if not math.isfinite(reward):
                 raise LiveEnvironmentError("nonfinite live reward")
             clock_renewal = self._clock_margin_reached(sample)
@@ -1345,7 +1392,8 @@ class LiveRaceEnv:
                 self._release()
             # A true terminal has zero bootstrap; retain the final gameplay
             # image if the terminal overlay hides all policy inputs.
-            observation = self._copy_images(previous if terminal else sample)
+            if observation is None:
+                observation = self._copy_images(previous if terminal else sample)
             self._clock_renewal_pending |= clock_renewal
             if getattr(self, "_trajectory_evidence", None) is not None:
                 self._record_trajectory_evidence(sample, action, info)
@@ -1591,6 +1639,7 @@ class LiveRaceEnv:
                         sample = self._menu_tap(self.controls.revive_dismiss, sample)
                         continue
                 elif sample.reading.state in {"paused", "terminal", "menu", "promotion", "bonus"}:
+                    self._close_visual_worker()
                     self._halted = True
                     self._clock_renewal_pending |= self._clock_margin_reached(sample)
                     return
@@ -1661,7 +1710,10 @@ class LiveRaceEnv:
                 self.capture.close()
             finally:
                 try:
-                    self.transport.close()
+                    try:
+                        self._close_visual_worker()
+                    finally:
+                        self.transport.close()
                 finally:
                     close = getattr(self.capture.vision, "close", None)
                     if close is not None:

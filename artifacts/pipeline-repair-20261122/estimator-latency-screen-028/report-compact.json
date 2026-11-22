@@ -1,0 +1,678 @@
+{
+  "schema_version": 1,
+  "kind": "offline_exact_output_estimator_screen",
+  "created_at_utc": "2026-11-22T14:37:34.718474+00:00",
+  "runtime": "nice15 serial finite replay while028 stopped; preview untouched",
+  "source": {
+    "path": "src/dawn_rl/pose_vision.py",
+    "sha256": "d5bcd8374e0a8e1208bf073d806a5a5e4858c0eefc65a0347e304c9d968487f2"
+  },
+  "candidate": {
+    "path": "artifacts/pipeline-repair-20261122/estimator-latency-screen-028/pose_candidate.py",
+    "sha256": "27836e58045d238cd4dbb46f48438fa2e8018fbdc1cd7189c864d0630086847e"
+  },
+  "screen": {
+    "path": "artifacts/pipeline-repair-20261122/estimator-latency-screen-028/screen.py",
+    "sha256": "130d6dfd89fd5f260bba9a3ffa1c460a285f13734e329fe94f1955568be39482"
+  },
+  "numpy_version": "2.5.5",
+  "comparison_count": 158,
+  "exact_dictionary_mismatches": 0,
+  "numeric_tolerance": 0,
+  "benchmark": [
+    {
+      "source": {
+        "path": "artifacts/hcr-10hz-028/failure-frames/current.png",
+        "sha256": "95975992fdfbecfb9dc92bd743e9900c68a7d6df6887a8c26ceecb8c1c7ec1c8"
+      },
+      "wall": {
+        "old": {
+          "samples": 12,
+          "median_ms": 2.395104,
+          "p95_ms": 3.30895,
+          "max_ms": 3.469
+        },
+        "candidate": {
+          "samples": 12,
+          "median_ms": 1.901687,
+          "p95_ms": 2.7895394,
+          "max_ms": 2.83975
+        }
+      },
+      "calling_thread_cpu": {
+        "old": {
+          "samples": 12,
+          "median_ms": 2.3402295,
+          "p95_ms": 2.85752705,
+          "max_ms": 2.908792
+        },
+        "candidate": {
+          "samples": 12,
+          "median_ms": 1.851229,
+          "p95_ms": 2.3855684499999996,
+          "max_ms": 2.466166
+        }
+      },
+      "median_reduction_fraction": 0.2060106784507061
+    },
+    {
+      "source": {
+        "path": "artifacts/hcr-10hz-028/failure-frames/previous.png",
+        "sha256": "21e8dede250025d238c114fff0da15c01afbedc61bf925a46950da246f9c1e73"
+      },
+      "wall": {
+        "old": {
+          "samples": 12,
+          "median_ms": 2.0795415,
+          "p95_ms": 2.5322833,
+          "max_ms": 2.640542
+        },
+        "candidate": {
+          "samples": 12,
+          "median_ms": 1.788313,
+          "p95_ms": 2.511941,
+          "max_ms": 2.525416
+        }
+      },
+      "calling_thread_cpu": {
+        "old": {
+          "samples": 12,
+          "median_ms": 2.0654375,
+          "p95_ms": 2.45966235,
+          "max_ms": 2.531208
+        },
+        "candidate": {
+          "samples": 12,
+          "median_ms": 1.764521,
+          "p95_ms": 2.22311045,
+          "max_ms": 2.306458
+        }
+      },
+      "median_reduction_fraction": 0.14004457232519762
+    },
+    {
+      "source": {
+        "path": "artifacts/hcr-10hz-028/trajectory-evidence/collection-0001/frame-000153.png",
+        "sha256": "87e41f9db3951b23b2ab7c56e1f0ec5e793ac55899a47732c7d96d7e297b6d60",
+        "manifest": {
+          "path": "artifacts/hcr-10hz-028/trajectory-evidence/collection-0001/manifest.json",
+          "sha256": "6bd230efd54f158d5fb9ac281b3a9fc5d3f91ee57972dae44405444ef0f34b93"
+        },
+        "crop_only": true,
+        "outside_scene": "synthetic zeros; never measured or used by pose estimator",
+        "metadata": {
+          "captured_at": 151210.61919421767,
+          "source_sequence_id": 5485,
+          "stream_epoch": 1,
+          "observation_generation": 31,
+          "history_invalidations": 30,
+          "state": "gameplay",
+          "state_confidence": 1.0,
+          "distance_m": 517.0,
+          "distance_confidence": 0.9731800766283525,
+          "episode_id": 2,
+          "index": 907,
+          "body_angle_deg": -15.171191770387603,
+          "action": 2
+        }
+      },
+      "wall": {
+        "old": {
+          "samples": 12,
+          "median_ms": 2.326313,
+          "p95_ms": 3.17631685,
+          "max_ms": 3.24525
+        },
+        "candidate": {
+          "samples": 12,
+          "median_ms": 1.6771875,
+          "p95_ms": 1.8886834499999998,
+          "max_ms": 1.945334
+        }
+      },
+      "calling_thread_cpu": {
+        "old": {
+          "samples": 12,
+          "median_ms": 2.261396,
+          "p95_ms": 2.85714825,
+          "max_ms": 3.094542
+        },
+        "candidate": {
+          "samples": 12,
+          "median_ms": 1.672125,
+          "p95_ms": 1.8739354499999998,
+          "max_ms": 1.928958
+        }
+      },
+      "median_reduction_fraction": 0.2790361830071877
+    },
+    {
+      "source": {
+        "path": "artifacts/hcr-10hz-028/trajectory-evidence/collection-0004/frame-000009.png",
+        "sha256": "ead4214b54d34597f43e35a017c9cbacb2a66eddcdf765bf79c3f49adf7f065a",
+        "manifest": {
+          "path": "artifacts/hcr-10hz-028/trajectory-evidence/collection-0004/manifest.json",
+          "sha256": "adfb8624875cb451375af5a9f85574901d3a342b68a3bc4e03ed500536730fc9"
+        },
+        "crop_only": true,
+        "outside_scene": "synthetic zeros; never measured or used by pose estimator",
+        "metadata": {
+          "captured_at": 151318.46950311278,
+          "source_sequence_id": 262,
+          "stream_epoch": 4,
+          "observation_generation": 119,
+          "history_invalidations": 98,
+          "state": "gameplay",
+          "state_confidence": 1.0,
+          "distance_m": 6.0,
+          "distance_confidence": 0.9977628635346756,
+          "episode_id": 5,
+          "index": 22,
+          "body_angle_deg": 0.0788205668798138,
+          "action": 1
+        }
+      },
+      "wall": {
+        "old": {
+          "samples": 12,
+          "median_ms": 1.995083,
+          "p95_ms": 2.3218647,
+          "max_ms": 2.323584
+        },
+        "candidate": {
+          "samples": 12,
+          "median_ms": 1.644917,
+          "p95_ms": 2.3790725499999996,
+          "max_ms": 2.59025
+        }
+      },
+      "calling_thread_cpu": {
+        "old": {
+          "samples": 12,
+          "median_ms": 1.9918330000000002,
+          "p95_ms": 2.23910625,
+          "max_ms": 2.29775
+        },
+        "candidate": {
+          "samples": 12,
+          "median_ms": 1.5943334999999998,
+          "p95_ms": 2.2219083,
+          "max_ms": 2.370042
+        }
+      },
+      "median_reduction_fraction": 0.17551450240416067
+    },
+    {
+      "source": {
+        "path": "artifacts/hcr-10hz-028/trajectory-evidence/collection-0006/frame-000033.png",
+        "sha256": "ad248603df9e2e9edce00685b8ea2bdc5c0984bc066fd621ef0e9835e61ebb25",
+        "manifest": {
+          "path": "artifacts/hcr-10hz-028/trajectory-evidence/collection-0006/manifest.json",
+          "sha256": "85415c36fc3ec3a3ae871530b84f3e3c84005ef30f4f9f24ad214219d670460e"
+        },
+        "crop_only": true,
+        "outside_scene": "synthetic zeros; never measured or used by pose estimator",
+        "metadata": {
+          "captured_at": 151404.33667964552,
+          "source_sequence_id": 973,
+          "stream_epoch": 6,
+          "observation_generation": 122,
+          "history_invalidations": 100,
+          "state": "gameplay",
+          "state_confidence": 1.0,
+          "distance_m": 149.0,
+          "distance_confidence": 0.9525547445255474,
+          "episode_id": 7,
+          "index": 140,
+          "body_angle_deg": -77.19187807541086,
+          "action": 0
+        }
+      },
+      "wall": {
+        "old": {
+          "samples": 12,
+          "median_ms": 1.9802505,
+          "p95_ms": 2.4468810999999997,
+          "max_ms": 2.540083
+        },
+        "candidate": {
+          "samples": 12,
+          "median_ms": 1.6008125,
+          "p95_ms": 2.1986395499999998,
+          "max_ms": 2.518167
+        }
+      },
+      "calling_thread_cpu": {
+        "old": {
+          "samples": 12,
+          "median_ms": 1.9771874999999999,
+          "p95_ms": 2.32137935,
+          "max_ms": 2.41575
+        },
+        "candidate": {
+          "samples": 12,
+          "median_ms": 1.6,
+          "p95_ms": 2.0719749999999997,
+          "max_ms": 2.284
+        }
+      },
+      "median_reduction_fraction": 0.1916111118265088
+    },
+    {
+      "source": {
+        "path": "artifacts/hcr-10hz-028/trajectory-evidence/collection-0009/frame-000009.png",
+        "sha256": "f3d4be54bbbe1c0bf60364e84b61c8692870a07e659b85cb2668e8f123a2070d",
+        "manifest": {
+          "path": "artifacts/hcr-10hz-028/trajectory-evidence/collection-0009/manifest.json",
+          "sha256": "1019cda03af0294ff2dc14d392bfd4be952b300004440fcc293f03b5fd8769ea"
+        },
+        "crop_only": true,
+        "outside_scene": "synthetic zeros; never measured or used by pose estimator",
+        "metadata": {
+          "captured_at": 151521.3862068138,
+          "source_sequence_id": 244,
+          "stream_epoch": 9,
+          "observation_generation": 125,
+          "history_invalidations": 103,
+          "state": "gameplay",
+          "state_confidence": 1.0,
+          "distance_m": 4.0,
+          "distance_confidence": 0.9925925925925926,
+          "episode_id": 10,
+          "index": 18,
+          "body_angle_deg": -5.914799617830652,
+          "action": 1
+        }
+      },
+      "wall": {
+        "old": {
+          "samples": 12,
+          "median_ms": 2.0495210000000004,
+          "p95_ms": 2.64784115,
+          "max_ms": 2.689458
+        },
+        "candidate": {
+          "samples": 12,
+          "median_ms": 1.6505415,
+          "p95_ms": 3.169323099999999,
+          "max_ms": 4.160125
+        }
+      },
+      "calling_thread_cpu": {
+        "old": {
+          "samples": 12,
+          "median_ms": 2.0247710000000003,
+          "p95_ms": 2.52122255,
+          "max_ms": 2.541
+        },
+        "candidate": {
+          "samples": 12,
+          "median_ms": 1.641146,
+          "p95_ms": 2.2765020499999995,
+          "max_ms": 2.502667
+        }
+      },
+      "median_reduction_fraction": 0.1946696325629258
+    },
+    {
+      "source": {
+        "path": "artifacts/hcr-10hz-028/trajectory-evidence/collection-0011/frame-000031.png",
+        "sha256": "f478e6be0b0bbe53d785e500ed335f3bd620e4055505c71431b22ae5a028d3b5",
+        "manifest": {
+          "path": "artifacts/hcr-10hz-028/trajectory-evidence/collection-0011/manifest.json",
+          "sha256": "eb20f6462fbe1864653b0cef39dd821a357a1735cf627b6778b18c7f321a1f58"
+        },
+        "crop_only": true,
+        "outside_scene": "synthetic zeros; never measured or used by pose estimator",
+        "metadata": {
+          "captured_at": 151606.56930608366,
+          "source_sequence_id": 981,
+          "stream_epoch": 11,
+          "observation_generation": 124,
+          "history_invalidations": 103,
+          "state": "gameplay",
+          "state_confidence": 1.0,
+          "distance_m": 145.0,
+          "distance_confidence": 0.9571788413098237,
+          "episode_id": 12,
+          "index": 141,
+          "body_angle_deg": -6.375609667228949,
+          "action": 1
+        }
+      },
+      "wall": {
+        "old": {
+          "samples": 12,
+          "median_ms": 2.1035415000000004,
+          "p95_ms": 4.352873099999998,
+          "max_ms": 5.805125
+        },
+        "candidate": {
+          "samples": 12,
+          "median_ms": 1.6631665,
+          "p95_ms": 1.8539044999999998,
+          "max_ms": 1.860917
+        }
+      },
+      "calling_thread_cpu": {
+        "old": {
+          "samples": 12,
+          "median_ms": 2.021479,
+          "p95_ms": 3.078370799999999,
+          "max_ms": 3.448292
+        },
+        "candidate": {
+          "samples": 12,
+          "median_ms": 1.652625,
+          "p95_ms": 1.82577295,
+          "max_ms": 1.846833
+        }
+      },
+      "median_reduction_fraction": 0.20934932826378772
+    },
+    {
+      "source": {
+        "path": "artifacts/hcr-10hz-028/trajectory-evidence/collection-0014/frame-000011.png",
+        "sha256": "56aa7b330b66d833f8804e6a6869d174809d86218ada4d55558ba78ee39eea6b",
+        "manifest": {
+          "path": "artifacts/hcr-10hz-028/trajectory-evidence/collection-0014/manifest.json",
+          "sha256": "4d83ca721dda78a7a87db53f0e5ef9943ea5f9f9acdc27973755b0faef0ea863"
+        },
+        "crop_only": true,
+        "outside_scene": "synthetic zeros; never measured or used by pose estimator",
+        "metadata": {
+          "captured_at": 151735.88581986044,
+          "source_sequence_id": 293,
+          "stream_epoch": 14,
+          "observation_generation": 126,
+          "history_invalidations": 105,
+          "state": "gameplay",
+          "state_confidence": 1.0,
+          "distance_m": 5.0,
+          "distance_confidence": 0.9904306220095693,
+          "episode_id": 15,
+          "index": 26,
+          "body_angle_deg": -6.469961686196337,
+          "action": 0
+        }
+      },
+      "wall": {
+        "old": {
+          "samples": 12,
+          "median_ms": 2.3089579999999996,
+          "p95_ms": 4.570482849999998,
+          "max_ms": 6.499791
+        },
+        "candidate": {
+          "samples": 12,
+          "median_ms": 2.0205,
+          "p95_ms": 5.061968749999998,
+          "max_ms": 6.82575
+        }
+      },
+      "calling_thread_cpu": {
+        "old": {
+          "samples": 12,
+          "median_ms": 2.2560415000000003,
+          "p95_ms": 3.490362799999999,
+          "max_ms": 4.421834
+        },
+        "candidate": {
+          "samples": 12,
+          "median_ms": 1.9035625,
+          "p95_ms": 2.7375187499999996,
+          "max_ms": 3.047375
+        }
+      },
+      "median_reduction_fraction": 0.12492994675520275
+    },
+    {
+      "source": {
+        "path": "artifacts/hcr-10hz-028/trajectory-evidence/collection-0016/frame-000012.png",
+        "sha256": "81e0a8018ee8757ea69edc81fc4d04dd6ab940c3f7f4bbe3576d8a8a1ccdfa99",
+        "manifest": {
+          "path": "artifacts/hcr-10hz-028/trajectory-evidence/collection-0016/manifest.json",
+          "sha256": "961c76b13a5ca4295170b07c325eb5ec4937ef4a1632fafb817666a4b6df4ab3"
+        },
+        "crop_only": true,
+        "outside_scene": "synthetic zeros; never measured or used by pose estimator",
+        "metadata": {
+          "captured_at": 151917.50261706923,
+          "source_sequence_id": 305,
+          "stream_epoch": 16,
+          "observation_generation": 125,
+          "history_invalidations": 103,
+          "state": "gameplay",
+          "state_confidence": 1.0,
+          "distance_m": 6.0,
+          "distance_confidence": 0.9977628635346756,
+          "episode_id": 17,
+          "index": 28,
+          "body_angle_deg": -4.936278634624336,
+          "action": 1
+        }
+      },
+      "wall": {
+        "old": {
+          "samples": 12,
+          "median_ms": 2.1119375,
+          "p95_ms": 2.5947980999999998,
+          "max_ms": 2.63575
+        },
+        "candidate": {
+          "samples": 12,
+          "median_ms": 1.5842915,
+          "p95_ms": 2.0713402499999995,
+          "max_ms": 2.338709
+        }
+      },
+      "calling_thread_cpu": {
+        "old": {
+          "samples": 12,
+          "median_ms": 2.1001874999999997,
+          "p95_ms": 2.52254565,
+          "max_ms": 2.551375
+        },
+        "candidate": {
+          "samples": 12,
+          "median_ms": 1.5797080000000001,
+          "p95_ms": 1.9740874999999998,
+          "max_ms": 2.13675
+        }
+      },
+      "median_reduction_fraction": 0.24983977982302974
+    },
+    {
+      "source": {
+        "path": "artifacts/hcr-10hz-028/trajectory-evidence/collection-0018/frame-000036.png",
+        "sha256": "18871347a3b8a3839ab618258beb1ee01ab625af242a5d2f6eebac3062203675",
+        "manifest": {
+          "path": "artifacts/hcr-10hz-028/trajectory-evidence/collection-0018/manifest.json",
+          "sha256": "ba1bd4433499b1fb6970302cc9517cf1a90a59d7b64d1ef1988c94aa1cae2cef"
+        },
+        "crop_only": true,
+        "outside_scene": "synthetic zeros; never measured or used by pose estimator",
+        "metadata": {
+          "captured_at": 152052.13596982573,
+          "source_sequence_id": 1070,
+          "stream_epoch": 18,
+          "observation_generation": 123,
+          "history_invalidations": 102,
+          "state": "gameplay",
+          "state_confidence": 1.0,
+          "distance_m": 148.0,
+          "distance_confidence": 0.9525547445255474,
+          "episode_id": 19,
+          "index": 156,
+          "body_angle_deg": -26.440959908058538,
+          "action": 0
+        }
+      },
+      "wall": {
+        "old": {
+          "samples": 12,
+          "median_ms": 2.020167,
+          "p95_ms": 2.33091235,
+          "max_ms": 2.370833
+        },
+        "candidate": {
+          "samples": 12,
+          "median_ms": 1.7431245,
+          "p95_ms": 2.5830501499999996,
+          "max_ms": 2.727792
+        }
+      },
+      "calling_thread_cpu": {
+        "old": {
+          "samples": 12,
+          "median_ms": 2.019333,
+          "p95_ms": 2.2948087,
+          "max_ms": 2.3235
+        },
+        "candidate": {
+          "samples": 12,
+          "median_ms": 1.716625,
+          "p95_ms": 2.2794874999999997,
+          "max_ms": 2.469375
+        }
+      },
+      "median_reduction_fraction": 0.13713841479442035
+    },
+    {
+      "source": {
+        "path": "artifacts/hcr-10hz-028/trajectory-evidence/collection-0021/frame-000009.png",
+        "sha256": "ce308ae7d84151eb4591b2e6664328795ac02109aef404d1b923086ea31134fb",
+        "manifest": {
+          "path": "artifacts/hcr-10hz-028/trajectory-evidence/collection-0021/manifest.json",
+          "sha256": "ce8b03293b6a7edaf9f779671cf2d05a390b80a19ea2131cae758b6283516a8e"
+        },
+        "crop_only": true,
+        "outside_scene": "synthetic zeros; never measured or used by pose estimator",
+        "metadata": {
+          "captured_at": 152170.98621053313,
+          "source_sequence_id": 172,
+          "stream_epoch": 21,
+          "observation_generation": 34,
+          "history_invalidations": 33,
+          "state": "gameplay",
+          "state_confidence": 1.0,
+          "distance_m": 6.0,
+          "distance_confidence": 0.9977628635346756,
+          "episode_id": 22,
+          "index": 21,
+          "body_angle_deg": 34.71006505643624,
+          "action": 1
+        }
+      },
+      "wall": {
+        "old": {
+          "samples": 12,
+          "median_ms": 2.0146045,
+          "p95_ms": 2.70434795,
+          "max_ms": 2.915708
+        },
+        "candidate": {
+          "samples": 12,
+          "median_ms": 1.813708,
+          "p95_ms": 2.1047165999999997,
+          "max_ms": 2.193084
+        }
+      },
+      "calling_thread_cpu": {
+        "old": {
+          "samples": 12,
+          "median_ms": 1.9950415,
+          "p95_ms": 2.5458958,
+          "max_ms": 2.706542
+        },
+        "candidate": {
+          "samples": 12,
+          "median_ms": 1.799646,
+          "p95_ms": 2.003783,
+          "max_ms": 2.059333
+        }
+      },
+      "median_reduction_fraction": 0.09972006912523024
+    },
+    {
+      "source": {
+        "path": "artifacts/pipeline-repair-20261122/native-10hz-evidence-001/trajectory-evidence/collection-0001/frame-000151.png",
+        "sha256": "490a8f1bf3c6245b71678e0b650e3457ed4627bc17644e98ddc97166eaccef12",
+        "manifest": {
+          "path": "artifacts/pipeline-repair-20261122/native-10hz-evidence-001/trajectory-evidence/collection-0001/manifest.json",
+          "sha256": "816a23dc5f69818a087be54b496a48c39b2ac0c7e6fc6c154ffbf0649c974de8"
+        },
+        "crop_only": true,
+        "outside_scene": "synthetic zeros; never measured or used by pose estimator",
+        "metadata": {
+          "captured_at": 150708.73540372466,
+          "source_sequence_id": 5150,
+          "stream_epoch": 1,
+          "observation_generation": 273,
+          "history_invalidations": 104,
+          "state": "gameplay",
+          "state_confidence": 1.0,
+          "distance_m": 519.0,
+          "distance_confidence": 0.9894736842105263,
+          "episode_id": 2,
+          "index": 811,
+          "body_angle_deg": -15.729282174593216,
+          "action": 1
+        }
+      },
+      "wall": {
+        "old": {
+          "samples": 12,
+          "median_ms": 2.1053335,
+          "p95_ms": 2.6574916999999996,
+          "max_ms": 2.825333
+        },
+        "candidate": {
+          "samples": 12,
+          "median_ms": 1.963833,
+          "p95_ms": 2.48521045,
+          "max_ms": 2.698083
+        }
+      },
+      "calling_thread_cpu": {
+        "old": {
+          "samples": 12,
+          "median_ms": 2.0725835000000004,
+          "p95_ms": 2.5534040499999997,
+          "max_ms": 2.726791
+        },
+        "candidate": {
+          "samples": 12,
+          "median_ms": 1.8050000000000002,
+          "p95_ms": 2.0417311,
+          "max_ms": 2.095333
+        }
+      },
+      "median_reduction_fraction": 0.06721049182944172
+    }
+  ],
+  "fuel_full_failure_frames_wall": {
+    "samples": 48,
+    "median_ms": 0.053375,
+    "p95_ms": 0.0664999,
+    "max_ms": 0.439334
+  },
+  "median_across_frame_speedup_fraction": 0.18356280711533474,
+  "change": "Reuse identical radius-ray products across repeated center hypotheses at initial and refinement stages, retaining exact arithmetic evaluation and flattened tie order. No cached frame output, thresholds, reward parameters or guards change.",
+  "limitations": [
+    "Stopped serial benchmark cannot reproduce or explain source/perception scheduling burst.",
+    "Reduction is work/headroom only; no native admission or two-hour stability claim.",
+    "Cropped evidence is sufficient only for pose, never fuel; outside-scene pixels are synthetic zeros not source measurements.",
+    "No core files modified, no device controls, no trainer launched."
+  ],
+  "compact_export": {
+    "original": {
+      "path": "artifacts/pipeline-repair-20261122/estimator-latency-screen-028/report.json",
+      "sha256": "7155632f47080c7ab22df883e36f794fd2f681288d17884026c8ca29fea98457"
+    },
+    "omitted_items": {
+      "comparisons": 158
+    },
+    "scope": "Compact derivative; original full evidence remains unchanged locally."
+  }
+}

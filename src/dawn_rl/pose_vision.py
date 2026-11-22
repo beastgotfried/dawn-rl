@@ -88,32 +88,42 @@ def _wheel_search(mask, origin, center, axis, normal, body_length, sides):
     offsets_a = _AXIAL_OFFSETS[None, :, None] * body_length * sides[:, 0, None, None]
     offsets_n = _NORMAL_OFFSETS[None, :, None] * body_length * sides[:, 1, None, None]
     candidates = center + offsets_a * axis + offsets_n * normal
-    candidates = np.repeat(candidates, len(_RADIUS_FACTORS), axis=1)
-    radii = np.broadcast_to(np.tile(_RADIUS_FACTORS * body_length, len(_AXIAL_OFFSETS)),
-                            candidates.shape[:2])
+    radii_unique = _RADIUS_FACTORS * body_length
     h, w = mask.shape
-    def score_candidates(candidates, radii):
-        xy = (candidates - origin) / 2
-        rr = radii / 2
-        def sample(scale):
-            xx = np.rint(xy[..., 0, None] + rr[..., None] * _COS * scale).astype(np.intp)
-            yy = np.rint(xy[..., 1, None] + rr[..., None] * _SIN * scale).astype(np.intp)
-            valid = (xx >= 0) & (xx < w) & (yy >= 0) & (yy < h)
-            # Invalid coordinates are masked regardless of the clipped flat
-            # index. Valid coordinates retain exactly the same source pixel.
-            yy *= w
-            yy += xx
-            return (np.take(mask, yy, mode='clip') & valid).mean(axis=-1)
-        ring = .5 * (sample(.74) + sample(.94))
-        outside = sample(1.20)
-        score = ring - .55 * outside
-        return ring, outside, score, np.argmax(score, axis=1)
-    _, _, _, indices = score_candidates(candidates, radii)
+    xy = (candidates - origin) / 2
+    rr = radii_unique / 2
+    def initial_sample(scale):
+        # Preserve arithmetic and candidate/radius tie order; reuse identical
+        # radius-ray products instead of recomputing them for every center.
+        xx = np.rint(xy[..., 0, None, None] + (rr[:, None] * _COS * scale)).astype(np.intp)
+        yy = np.rint(xy[..., 1, None, None] + (rr[:, None] * _SIN * scale)).astype(np.intp)
+        valid = (xx >= 0) & (xx < w) & (yy >= 0) & (yy < h)
+        yy *= w
+        yy += xx
+        return (np.take(mask, yy, mode='clip') & valid).mean(axis=-1)
+    initial_ring = .5 * (initial_sample(.74) + initial_sample(.94))
+    initial_outside = initial_sample(1.20)
+    initial_score = (initial_ring - .55 * initial_outside).reshape(len(sides), -1)
+    initial_indices = np.argmax(initial_score, axis=1)
     batch = np.arange(len(sides))
-    candidates = candidates[batch, indices, None, :] + _REFINE_OFFSETS
-    radii = np.maximum(5., radii[batch, indices, None] + _REFINE_RADII)
-    ring, outside, score, indices = score_candidates(candidates, radii)
-    return [{'center': candidates[i, j].tolist(), 'radius_px': float(radii[i, j]),
+    # Refinement has25unique centers and3radii. The old flattened ordering
+    # repeats each center three times, then repeats the radius triplet25times.
+    candidates = candidates[batch, initial_indices // len(_RADIUS_FACTORS), None, :] + _REFINE_OFFSETS[::3]
+    radii = np.maximum(5., radii_unique[initial_indices % len(_RADIUS_FACTORS), None] + _REFINE_RADII[:3])
+    xy = (candidates - origin) / 2
+    rr = radii / 2
+    def refined_sample(scale):
+        xx = np.rint(xy[..., 0, None, None] + (rr[:, None, :, None] * _COS * scale)).astype(np.intp)
+        yy = np.rint(xy[..., 1, None, None] + (rr[:, None, :, None] * _SIN * scale)).astype(np.intp)
+        valid = (xx >= 0) & (xx < w) & (yy >= 0) & (yy < h)
+        yy *= w
+        yy += xx
+        return (np.take(mask, yy, mode='clip') & valid).mean(axis=-1).reshape(len(sides), -1)
+    ring = .5 * (refined_sample(.74) + refined_sample(.94))
+    outside = refined_sample(1.20)
+    score = ring - .55 * outside
+    indices = np.argmax(score, axis=1)
+    return [{'center': candidates[i, j // 3].tolist(), 'radius_px': float(radii[i, j % 3]),
              'ring_support': float(ring[i, j]), 'outside_neutral_fraction': float(outside[i, j]),
              'score': float(score[i, j]), 'body_axial_side': int(sides[i, 0]),
              'body_normal_side': int(sides[i, 1])} for i, j in enumerate(indices)]

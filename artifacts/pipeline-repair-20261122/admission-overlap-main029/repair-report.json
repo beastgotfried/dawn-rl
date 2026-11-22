@@ -1,0 +1,136 @@
+{
+  "kind": "same_frame_computation_overlap",
+  "source_sha256": {
+    "artifacts/native-session-002/launch_recovered_training.py": "e1085a2d5de5800479bf19bd630d8454425976d3cce0bc4e55c24cc26880768e",
+    "artifacts/native-session-002/record_monitor_verification.py": "e93da30af2d9f207ecc2af43396b999cc43a2aa083a5a386a3767667621dbaba",
+    "artifacts/native-session-002/verify_current_run.py": "92171998b26b5519d76f6d39de8b4739ccf0f9c1bec2bd9d265afcf507048e95",
+    "artifacts/native-session-002/watch_training_deadline.py": "40065fb026cf90c32bb908a28bdc81ecff483c33f81e00444a9a632e547300b6",
+    "artifacts/pipeline-repair-20261122/prepare_overlap_recovery_028.py": "4e764b61bdbe70d1a1f067f56995d4bbc62c6e8155a1efb7f1b6e9356c327a34",
+    "configs/calibrations/hcr1-1200x540-v5.json": "0da771724b84ccb1c2b6bc9f845f196e56684bd8462c9d92fbdc32a21432a92e",
+    "configs/hcr-live-10hz-visual-v5-evidence.json": "be7a6b720984450235cc9ec48bc9ae83f53e34f23d89bea4982371b859fe532f",
+    "scripts/hcr_monitor/launch_recovered_training.py": "a156fde7f80b80819b4c7a1f7f5d75423d9b03eeb36f79b9cde0b91a382cf607",
+    "scripts/hcr_monitor/record_monitor_verification.py": "219786b3931cfab707b799933f630b8ea6145ccbd6c1efd277855461b9ab6a8d",
+    "scripts/hcr_monitor/request_reward_boundary.py": "ee9859ef86b2e064551ad2b815282f2a2dcc32d0480706fee5e938cb0632f4d9",
+    "scripts/hcr_monitor/verify_current_run.py": "f506ff7a8378247cace144cf02213680b9e3770c94b51c2de6a678cef7f0d4b4",
+    "scripts/hcr_monitor/verify_post_failure_cleanup.py": "43525c93a10aa96f2e2b76dc5b9a3a82f9fd5456a7e1f9731c9725b6a648e67b",
+    "scripts/hcr_monitor/watch_training_deadline.py": "18043e6180a925493455700251ea071fc391274551c43903a58670d53df5d7a1",
+    "scripts/native_pipeline_probe.py": "e378c0610b23fc2b6c44bc57103319ffa57cfd77d0bcdba995371e39f2027672",
+    "src/dawn_rl/__init__.py": "7e22751be982956509f0ee08900640ed8013483619b31ee88392d2759adb1ec7",
+    "src/dawn_rl/android.py": "a089b0093cc94df916242ee2fc60edd473bab7932d43f2834d8e78cc755229e2",
+    "src/dawn_rl/dashboard.py": "e47089ea5eca69cf697e45737c50ff6609259be4c129747b3a1ad9312e75e69a",
+    "src/dawn_rl/dashboard_sample.py": "924dbda759cd9a22e951b1df41005a510dcc4b7b78cbcb43ac1412b54711e4f9",
+    "src/dawn_rl/emulator_proto/__init__.py": "dfc53133ce608b130b97ddb8e9d2f9a5ff0a2a646b309a406e2a54b17fefb557",
+    "src/dawn_rl/emulator_stream.py": "27baaa9dbf3beb399eccc602434b64edb2163603779eb11381ced29fbb98b4e7",
+    "src/dawn_rl/env.py": "ad93af5e024300f9661540993a600879420d4dc3310e3baec69e785b308dd1a4",
+    "src/dawn_rl/episode_review.py": "5e16ccf9c9a30bbd41781b4339216baa7dd127fc7725f416440ba94c692eb9a3",
+    "src/dawn_rl/fuel_vision.py": "7383435b34179be3fd66c0a675f1f5b48afcdc396842ce363a022c31e7522cd6",
+    "src/dawn_rl/hcr.py": "c2bd00bab4fc6ee5051bbbdea5344a3fc7651246e69e4b80a2a928596ecd8b70",
+    "src/dawn_rl/hcr_device.py": "2fc73beaeb42048f8db30b855b6f356a2a67c0d33bd3ef3ee9804b119e85ec7c",
+    "src/dawn_rl/hcr_parsewave.py": "520478d6ca2c9a34f23d72af30bef61f4d052e1954f5645a64381ebdb6cdb1ab",
+    "src/dawn_rl/hud_observations.py": "b3056fa1d8590df5f264b031f7e6a4edf438917b4bb161aa93d369f936d0d26a",
+    "src/dawn_rl/hud_policy.py": "d61b0230bfe6d2af3f642a80863a4e61f0cf2429d13a21242a35a7a07ab3d3e1",
+    "src/dawn_rl/live_cli.py": "adb23f667c6082568e10ff760a6b1c02b3db455ca4900e12c9d3ce7a98a1b2ca",
+    "src/dawn_rl/live_env.py": "28ef39d2fab6556e3a2f49c6d21a65a18991a11706415b0b7d8a3f959ac5c5ae",
+    "src/dawn_rl/live_training.py": "6504685604cb37ba66bb8bb4f97df631729e30dd18bfe7a720de9a0d1d0d6b92",
+    "src/dawn_rl/menu_controls.py": "c9c5ea74e3a4fd1fd89fd133eaae8c763e70ba0c1bf49b846e676fd6f05df457",
+    "src/dawn_rl/network_telemetry.py": "cb5b3c42863a42cc4be4a49870634c160d6dcec337ab66a352f2841c5f54444a",
+    "src/dawn_rl/neuron_graph.py": "5e1965482f4a43b5fca57f7e9a0d3754e5fd60dcfe3e375513ff99a1f67f2063",
+    "src/dawn_rl/observations.py": "2c2328b276e5c23fdaee4bfe2c539751a06793fe497330bc1b457e5935af1868",
+    "src/dawn_rl/parsewave.py": "206acf39b40bef1b77adcbdbba0ae35857ea95dbf8ad3abce6a1e84f422f67ca",
+    "src/dawn_rl/policy.py": "59d71b87567f77751935e22ea48e487ddab76ab8a2949acd285d869e373aa61a",
+    "src/dawn_rl/policy_check.py": "560b14e447bb36fe05a1c796c14819632e0b5484de160c41cb7edee41eb3b57a",
+    "src/dawn_rl/pose_vision.py": "27836e58045d238cd4dbb46f48438fa2e8018fbdc1cd7189c864d0630086847e",
+    "src/dawn_rl/ppo.py": "2fbeee7c7282331eb37d1605e9fc3b3fdc0048a3ad0da101aebc3bc1615157c8",
+    "src/dawn_rl/preflight.py": "8242c9ec934ba09ad78f07ff8591359acf8370dcfbaf4fcc1bd70e584a75aeee",
+    "src/dawn_rl/race_vision.py": "1e875907544eba01fbd1a6ac3b1cdc1b890b192107809b8fa767e79d94b519c5",
+    "src/dawn_rl/realtime.py": "0794ba19a1e34d6aeefaefbc718b8b746e20b68cbe83fdfc9ebfddfaa18bbc30",
+    "src/dawn_rl/realtime_check.py": "6c753f9e392edf8c6da692ce769eef9e0dfa91b10dd91fb2d1a2e385b77e5ba5",
+    "src/dawn_rl/stream_frames.py": "33e8a298ceb8de71e096afc4db3e955971186ccc4642464d1b47cd278d9d1c08",
+    "src/dawn_rl/thread_runtime.py": "2df994041340ec9d3be7edc36f42ca7a48a6407d1ad68948426ad2caecc2ab39",
+    "src/dawn_rl/training.py": "bfef2c174b2550e8da123d02da47f922f506680acac1d4256bbf88b509ceba10",
+    "src/dawn_rl/training_boundary.py": "294be1c22c2e858e54d03ee79e5c3c3ebe10de1f419a354a793aa3c792d005ed",
+    "src/dawn_rl/trajectory.py": "86a37f506f124ad9fa9c5518c7a9bc633ffe0a2fbafebd568ab4e4c018894c73",
+    "src/dawn_rl/trajectory_evidence.py": "46aa2428f15a598b80c46b35f06244f514a79519de8815b4c577e67b7614e2ff",
+    "src/dawn_rl/visual_measurement_worker.py": "c5ad3c30375d744bd7f288f49348c8ac08dba94ef9228caf134b6607b269edf7",
+    "src/dawn_rl/visual_reward.py": "4a8cd55a860010c101563c4aa1cd01eb62100b06d20bf2cfdbda867e0b0435b0",
+    "tests/test_visual_overlap.py": "12446164140decfdc7843b5fce208be312014c1eedfcb25363ac44cde996c683",
+    "artifacts/pipeline-repair-20261122/reward-v2-checks/audit_native_canary_v2.py": "cc58962168bf7180598cab1df531fecbdba048e90a80fc3ff12744fe48e9377f",
+    "artifacts/pipeline-repair-20261122/native-overlap-028-002/report.json": "cd62ccab2cdee2120510ac54fa6bb17bf93e634267de485b05f86fc07b86f222",
+    "artifacts/pipeline-repair-20261122/native-overlap-028-002/configuration.json": "be7a6b720984450235cc9ec48bc9ae83f53e34f23d89bea4982371b859fe532f",
+    "artifacts/hcr-10hz-028/checkpoint-preserved-policy-264.pt": "37cee30e4b1b169ad84cf44a90771c2198747adc9b3d924e5d02bbcd0bc388dd",
+    "artifacts/pipeline-repair-20261122/native-overlap-028-002/transitions-00.jsonl": "0fe5e98cbcc8424aac8e78ee4c8bc46482656f63b99bd9c7f3fc04e454710d6e",
+    "artifacts/pipeline-repair-20261122/native-overlap-028-002/transitions-01.jsonl": "3b7a336c4984ed583ce91da915b906545b566919f50edbcac2518718379d2bdd",
+    "artifacts/pipeline-repair-20261122/native-overlap-028-002/transitions-02.jsonl": "4f3a18b43ddd0f1adb8c7d70113fe61211212937938f21da9c7c5795ab08ea3c",
+    "artifacts/pipeline-repair-20261122/native-overlap-028-002/independent-reward-audit.json": "8cebea7ed8c9f9fa0509b260ac799f29705085775e75789df3a1f7d57b923d4b",
+    "artifacts/pipeline-repair-20261122/overlap-028-focused-v2/checks.xml": "253e889cecfcd46430c52924228d41e8da965624460e14179f821f439ab9971c",
+    "artifacts/pipeline-repair-20261122/overlap-028-focused-v2/checks.log": "34885ca5b1ff763fc403eb9bf08eedee994f23728fbc41b590539facb3650164",
+    "artifacts/pipeline-repair-20261122/overlap-028-focused-v2/receipt.json": "150370efd5d08b97087a4f0712f065a6c364d107fd769bea1c29ac03c6e4d49e",
+    "artifacts/pipeline-repair-20261122/overlap-028-focused-v2-final.xml": "6b012673fe07b25dfc23e48426b22623770e1b9ff8b18a09c0b9a1af58a5c59a",
+    "artifacts/pipeline-repair-20261122/overlap-028-review-v2.json": "1ec732933822dbb4071c0902862f4e6749b85f3440e802a331f776fdf27ff648",
+    "artifacts/pipeline-repair-20261122/native-overlap-028-002/independent-native-summary.json": "d59f99843837d17a7b23904ef2bd417cd1076815bd4cddfee09539081df0f6e4",
+    "artifacts/hcr-10hz-028/independent-action-slot-audit.json": "92bf26736a73f37d8561f20bc9f6d13a7c22c486c5753d5bb590f0eaa19a8020",
+    "artifacts/hcr-10hz-028/status.json": "0cffb4cfb7edd8a8083afff3dc60072e10faa4fef446a6d1ab8726b3d8c576fe",
+    "artifacts/hcr-10hz-028/events.jsonl": "86fe0f0938cee18a4f0e04caa6ffacbc72d404032caafbff1b54cd2643a4bc15",
+    "artifacts/hcr-10hz-028/launch-error.json": "928ca4b5f8fff3df3a5c0ea2bdcc17ed9705e16d60895937248cbe437ab76121",
+    "artifacts/hcr-10hz-028/post-failure-cleanup-20261122T150632Z/evidence.json": "3060a0b7f5fb8cc35efbcf52006aefeea8765069707ddc434c2f9d6ed0235f16",
+    "artifacts/hcr-10hz-028/post-failure-cleanup-20261122T150632Z/stopped-state.json": "b025be70896759707afc65de00b0a74437d9648b967ba92b26dded94a7f4403a",
+    "artifacts/hcr-10hz-028/post-failure-cleanup-20261122T150632Z/stopped.png": "7acfc7fc3907d78ee0e6f4701d71827500d47f902d697083e2e177d084845437",
+    "artifacts/pipeline-repair-20261122/native-overlap-028-001/report.json": "4015aa080be8fd592a8c670f9e990841b6328709f6a2df04622a11bed39085cb",
+    "artifacts/pipeline-repair-20261122/native-overlap-028-001/guard-placement-diagnosis.json": "0feb447d0cd35a835628cd1091909d6b467c274ac167f0c3b2d04b103d64c036",
+    "artifacts/pipeline-repair-20261122/overlap-028-existing-checks.xml": "c43808692249a8041acb826f79cb02d57228af732e141b7b37e3f9eb80a1bb9a",
+    "artifacts/pipeline-repair-20261122/overlap-028-baseline-known-failures.xml": "a47245fbb83726c9be44fffbec92b4d0af9ca58f90b4d322e7419b0b1912c59f"
+  },
+  "config_sha256": "be7a6b720984450235cc9ec48bc9ae83f53e34f23d89bea4982371b859fe532f",
+  "diagnosis": {
+    "path": "artifacts/hcr-10hz-028/independent-action-slot-audit.json",
+    "sha256": "92bf26736a73f37d8561f20bc9f6d13a7c22c486c5753d5bb590f0eaa19a8020"
+  },
+  "review": {
+    "path": "artifacts/pipeline-repair-20261122/overlap-028-review-v2.json",
+    "sha256": "1ec732933822dbb4071c0902862f4e6749b85f3440e802a331f776fdf27ff648"
+  },
+  "focused": [
+    {
+      "path": "artifacts/pipeline-repair-20261122/overlap-028-focused-v2-final.xml",
+      "sha256": "6b012673fe07b25dfc23e48426b22623770e1b9ff8b18a09c0b9a1af58a5c59a",
+      "passed_checks": 506
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/overlap-028-focused-v2/checks.xml",
+      "sha256": "253e889cecfcd46430c52924228d41e8da965624460e14179f821f439ab9971c",
+      "passed_checks": 49
+    }
+  ],
+  "native": {
+    "path": "artifacts/pipeline-repair-20261122/native-overlap-028-002/report.json",
+    "sha256": "cd62ccab2cdee2120510ac54fa6bb17bf93e634267de485b05f86fc07b86f222"
+  },
+  "independent_native_audit": {
+    "path": "artifacts/pipeline-repair-20261122/native-overlap-028-002/independent-native-summary.json",
+    "sha256": "d59f99843837d17a7b23904ef2bd417cd1076815bd4cddfee09539081df0f6e4"
+  },
+  "cleanup": {
+    "path": "artifacts/hcr-10hz-028/post-failure-cleanup-20261122T150632Z/evidence.json",
+    "sha256": "3060a0b7f5fb8cc35efbcf52006aefeea8765069707ddc434c2f9d6ed0235f16"
+  },
+  "changes": [
+    "Overlap pure same-frame fuel/pose measurement and model forward; defer reward commit and categorical RNG until join.",
+    "Reuse identical wheel radius/ray products without changing pose outputs."
+  ],
+  "limitations": [
+    "Upstream latency burst cause remains unproven; this reduces measured sequential processing work, not all host jitter.",
+    "Original028 remains failed;126partial rows untrained. Native canary is not a two-hour success.",
+    "Nativeoverlap001 remains failed: a duplicate post-forward input-age check rejected validly admitted inference;180partial native rows are untrained. Placement corrected without threshold changes.",
+    "Fourteen older assertions fail identically at originalHEAD and candidate; retained separately."
+  ],
+  "retained_baseline_reports": [
+    {
+      "path": "artifacts/pipeline-repair-20261122/overlap-028-existing-checks.xml",
+      "sha256": "c43808692249a8041acb826f79cb02d57228af732e141b7b37e3f9eb80a1bb9a"
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/overlap-028-baseline-known-failures.xml",
+      "sha256": "a47245fbb83726c9be44fffbec92b4d0af9ca58f90b4d322e7419b0b1912c59f"
+    }
+  ]
+}

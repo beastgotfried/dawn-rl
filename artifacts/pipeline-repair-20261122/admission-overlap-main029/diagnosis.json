@@ -1,0 +1,7 @@
+{
+  "original": {
+    "path": "artifacts/hcr-10hz-028/independent-action-slot-audit.json",
+    "sha256": "92bf26736a73f37d8561f20bc9f6d13a7c22c486c5753d5bb590f0eaa19a8020"
+  },
+  "immediate_cause": "Serialized visual measurement and forward exceeded remaining next-action slot; see exact retained timeline."
+}

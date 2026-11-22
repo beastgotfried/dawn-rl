@@ -1,0 +1,140 @@
+{
+  "artifacts": [
+    {
+      "bytes": 7515,
+      "path": "artifacts/pipeline-repair-20261122/overlap-028-focused-v2/checks.xml",
+      "sha256": "253e889cecfcd46430c52924228d41e8da965624460e14179f821f439ab9971c"
+    },
+    {
+      "bytes": 80,
+      "path": "artifacts/pipeline-repair-20261122/overlap-028-focused-v2/checks.log",
+      "sha256": "34885ca5b1ff763fc403eb9bf08eedee994f23728fbc41b590539facb3650164"
+    }
+  ],
+  "baseline_limit": "Related existing suite failures remain recorded. Parent independently reproduced14identical pre-existing failures against originalHEAD; this receipt does not claim the whole suite passed.",
+  "command": [
+    ".venv/bin/python",
+    "-m",
+    "pytest",
+    "tests/test_visual_overlap.py",
+    "-q",
+    "--tb=short",
+    "--junitxml=/Users/beastgotfried/.t3/projects/dawn-rl/artifacts/pipeline-repair-20261122/overlap-028-focused-v2/checks.xml"
+  ],
+  "completed_at_utc": "2026-11-22T14:59:48.122934+00:00",
+  "contract_correction": "The80ms max_frame_age applies immediately before actual model forward, including after image copying. It is not a second output-age gate before categorical completion or cached bootstrap. Existing next-action control-slot and source-bound held-lease guards remain independent and enforced.",
+  "counts": {
+    "errors": 0,
+    "failures": 0,
+    "skipped": 0,
+    "tests": 49
+  },
+  "coverage": [
+    "All retained revision1 ownership, source identity, worker lifecycle, state-purity, reward equivalence, cancellation, finite output and cleanup cases.",
+    "Exact35msinput plus60msmodel forward yields95msoutput with synchronous/prepared action,row,value andRNG equivalence.",
+    "Cached95msoldoutput supplies finaltruncationbootstrap without extra categoricaldraw.",
+    "Actual81msinput rejects before anyoutcome forward in bothsync/preparedpaths; slowimagecopy crossing80ms also rejects beforeforward.",
+    "Realenvironment actual_forward callback produces95msoldoutput; nextdispatch succeeds when slotandlease remain valid.",
+    "Separate realenvironment cases reject missedslot or expiredpriorlease before secondtransportapply.",
+    "Preparedoutput sourcebinding includes max_frame_age_seconds,episode_id,game_state inaddition to pixelidentity andhistory/source/epoch metadata.",
+    "Estimator-ownedTimeoutError retains identity; actualworker wait uses finite existing frame_timeout_seconds and fails before rewardcommit."
+  ],
+  "exit_code": 0,
+  "failed_native_evidence": {
+    "bytes": 242677,
+    "final_counters": [
+      264,
+      8375,
+      101596
+    ],
+    "initial_counters": [
+      264,
+      8375,
+      101596
+    ],
+    "optimizer_updates": 0,
+    "partial_steps_excluded": 180,
+    "passed": false,
+    "path": "artifacts/pipeline-repair-20261122/native-overlap-028-001/report.json",
+    "sha256": "4015aa080be8fd592a8c670f9e990841b6328709f6a2df04622a11bed39085cb"
+  },
+  "historical_test_correction": "Revision1 truthfully passed40tests but test_early_forward_does_not_bypass_post_reward_freshness encoded an unintended output-age constraint. That case is replaced by input-boundary and dispatch-boundary regressions; revision1 XML/receipt remain unmodified.",
+  "kind": "focused_same_frame_overlap_input_boundary_revision_checks",
+  "passed": true,
+  "prior_revision": {
+    "bytes": 6288,
+    "path": "artifacts/pipeline-repair-20261122/overlap-028-focused/receipt.json",
+    "sha256": "ae57935956ba43c7e2cd88da41fdc3058938dc97bb2b53217a8545a0bb2172d9"
+  },
+  "qos_scope": "Worker tests stub request_interactive_thread_qos to isolate ownership/lifecycle; existing native/runtime QoS coverage is outside this file. Related tests:test_live_env.py,test_emulator_stream.py.",
+  "related_check_reports": [
+    {
+      "bytes": 90146,
+      "counts": {
+        "errors": 0,
+        "failures": 14,
+        "skipped": 0,
+        "tests": 432
+      },
+      "path": "artifacts/pipeline-repair-20261122/overlap-028-existing-checks.xml",
+      "sha256": "c43808692249a8041acb826f79cb02d57228af732e141b7b37e3f9eb80a1bb9a"
+    },
+    {
+      "bytes": 32980,
+      "counts": {
+        "errors": 0,
+        "failures": 14,
+        "skipped": 0,
+        "tests": 26
+      },
+      "path": "artifacts/pipeline-repair-20261122/overlap-028-baseline-known-failures.xml",
+      "sha256": "a47245fbb83726c9be44fffbec92b4d0af9ca58f90b4d322e7419b0b1912c59f"
+    },
+    {
+      "bytes": 6095,
+      "counts": {
+        "errors": 0,
+        "failures": 0,
+        "skipped": 0,
+        "tests": 40
+      },
+      "path": "artifacts/pipeline-repair-20261122/overlap-028-focused/checks.xml",
+      "sha256": "530b32943faeef69021d262f5b91ef1fc42d4a2e280c39fff44ac54fdd58b433"
+    }
+  ],
+  "revision": 2,
+  "schema_version": 1,
+  "scope": "Stopped synthetic contract checks only; no device actions, native performance certification, PPO updates or recovery admission. Prior failed native report remains failed and all its partial rows stay untrained.",
+  "source_sha256_after": {
+    "scripts/hcr_monitor/launch_recovered_training.py": "a156fde7f80b80819b4c7a1f7f5d75423d9b03eeb36f79b9cde0b91a382cf607",
+    "scripts/native_pipeline_probe.py": "e378c0610b23fc2b6c44bc57103319ffa57cfd77d0bcdba995371e39f2027672",
+    "src/dawn_rl/fuel_vision.py": "7383435b34179be3fd66c0a675f1f5b48afcdc396842ce363a022c31e7522cd6",
+    "src/dawn_rl/hud_policy.py": "d61b0230bfe6d2af3f642a80863a4e61f0cf2429d13a21242a35a7a07ab3d3e1",
+    "src/dawn_rl/live_env.py": "28ef39d2fab6556e3a2f49c6d21a65a18991a11706415b0b7d8a3f959ac5c5ae",
+    "src/dawn_rl/live_training.py": "6504685604cb37ba66bb8bb4f97df631729e30dd18bfe7a720de9a0d1d0d6b92",
+    "src/dawn_rl/policy.py": "59d71b87567f77751935e22ea48e487ddab76ab8a2949acd285d869e373aa61a",
+    "src/dawn_rl/pose_vision.py": "27836e58045d238cd4dbb46f48438fa2e8018fbdc1cd7189c864d0630086847e",
+    "src/dawn_rl/realtime.py": "0794ba19a1e34d6aeefaefbc718b8b746e20b68cbe83fdfc9ebfddfaa18bbc30",
+    "src/dawn_rl/thread_runtime.py": "2df994041340ec9d3be7edc36f42ca7a48a6407d1ad68948426ad2caecc2ab39",
+    "src/dawn_rl/visual_measurement_worker.py": "c5ad3c30375d744bd7f288f49348c8ac08dba94ef9228caf134b6607b269edf7",
+    "src/dawn_rl/visual_reward.py": "4a8cd55a860010c101563c4aa1cd01eb62100b06d20bf2cfdbda867e0b0435b0",
+    "tests/test_visual_overlap.py": "12446164140decfdc7843b5fce208be312014c1eedfcb25363ac44cde996c683"
+  },
+  "source_sha256_before": {
+    "scripts/hcr_monitor/launch_recovered_training.py": "a156fde7f80b80819b4c7a1f7f5d75423d9b03eeb36f79b9cde0b91a382cf607",
+    "scripts/native_pipeline_probe.py": "e378c0610b23fc2b6c44bc57103319ffa57cfd77d0bcdba995371e39f2027672",
+    "src/dawn_rl/fuel_vision.py": "7383435b34179be3fd66c0a675f1f5b48afcdc396842ce363a022c31e7522cd6",
+    "src/dawn_rl/hud_policy.py": "d61b0230bfe6d2af3f642a80863a4e61f0cf2429d13a21242a35a7a07ab3d3e1",
+    "src/dawn_rl/live_env.py": "28ef39d2fab6556e3a2f49c6d21a65a18991a11706415b0b7d8a3f959ac5c5ae",
+    "src/dawn_rl/live_training.py": "6504685604cb37ba66bb8bb4f97df631729e30dd18bfe7a720de9a0d1d0d6b92",
+    "src/dawn_rl/policy.py": "59d71b87567f77751935e22ea48e487ddab76ab8a2949acd285d869e373aa61a",
+    "src/dawn_rl/pose_vision.py": "27836e58045d238cd4dbb46f48438fa2e8018fbdc1cd7189c864d0630086847e",
+    "src/dawn_rl/realtime.py": "0794ba19a1e34d6aeefaefbc718b8b746e20b68cbe83fdfc9ebfddfaa18bbc30",
+    "src/dawn_rl/thread_runtime.py": "2df994041340ec9d3be7edc36f42ca7a48a6407d1ad68948426ad2caecc2ab39",
+    "src/dawn_rl/visual_measurement_worker.py": "c5ad3c30375d744bd7f288f49348c8ac08dba94ef9228caf134b6607b269edf7",
+    "src/dawn_rl/visual_reward.py": "4a8cd55a860010c101563c4aa1cd01eb62100b06d20bf2cfdbda867e0b0435b0",
+    "tests/test_visual_overlap.py": "12446164140decfdc7843b5fce208be312014c1eedfcb25363ac44cde996c683"
+  },
+  "source_unchanged_during_checks": true,
+  "started_at_utc": "2026-11-22T14:59:45.191734+00:00"
+}

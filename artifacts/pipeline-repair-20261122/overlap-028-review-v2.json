@@ -1,0 +1,77 @@
+{
+  "schema_version": 2,
+  "kind": "independent_static_guard_placement_review_receipt",
+  "reviewed_at_utc": "2026-11-22T14:58:38.840969+00:00",
+  "reviewer": "trajectory_recorder",
+  "prior_review": {
+    "path": "artifacts/pipeline-repair-20261122/overlap-028-review.json",
+    "sha256": "3c4c66732edc25a81bab2fee555fba444936bfd6c11815ae3005604bd6c9960c",
+    "retained_unchanged": true
+  },
+  "source_sha256": {
+    "src/dawn_rl/live_env.py": "28ef39d2fab6556e3a2f49c6d21a65a18991a11706415b0b7d8a3f959ac5c5ae",
+    "src/dawn_rl/live_training.py": "6504685604cb37ba66bb8bb4f97df631729e30dd18bfe7a720de9a0d1d0d6b92",
+    "src/dawn_rl/visual_reward.py": "4a8cd55a860010c101563c4aa1cd01eb62100b06d20bf2cfdbda867e0b0435b0",
+    "src/dawn_rl/visual_measurement_worker.py": "c5ad3c30375d744bd7f288f49348c8ac08dba94ef9228caf134b6607b269edf7",
+    "src/dawn_rl/policy.py": "59d71b87567f77751935e22ea48e487ddab76ab8a2949acd285d869e373aa61a",
+    "src/dawn_rl/pose_vision.py": "27836e58045d238cd4dbb46f48438fa2e8018fbdc1cd7189c864d0630086847e",
+    "scripts/hcr_monitor/launch_recovered_training.py": "a156fde7f80b80819b4c7a1f7f5d75423d9b03eeb36f79b9cde0b91a382cf607",
+    "scripts/native_pipeline_probe.py": "e378c0610b23fc2b6c44bc57103319ffa57cfd77d0bcdba995371e39f2027672"
+  },
+  "scope": "Follow-up static review of input-age guard placement for already-prepared outputs and finite visual-worker job lifetime; no threshold or reward/model/PPO change.",
+  "original_canary": {
+    "name": "native overlap candidate001",
+    "status": "failed_remains_failed",
+    "parent_reported_completed_rows": 604,
+    "parent_reported_discarded_partial_rows": 180,
+    "failure": "stale_before_inference at consumption of an already-computed prepared output",
+    "parent_reported_timeline": {
+      "selected_source_timestamp": 153464.203549,
+      "actual_forward_start": 153464.238921,
+      "actual_forward_end": 153464.298997,
+      "postreward_age_check_approximately": 153464.3008,
+      "next_action_slot": 153464.32876,
+      "held_lease_deadline": 153464.36913,
+      "visual_worker_duration_ms": 52.13
+    },
+    "interpretation": "The model input was admitted at35.37ms age, below80ms. Forward completed at95.45ms age; an additional consumption-age check around97.3ms rejected it. That second check imposed a new after-forward restriction that the original synchronous path did not have.",
+    "verification_scope": "Timeline supplied by parent; this receipt does not independently re-run or relabel the failed native collection."
+  },
+  "corrections": [
+    {
+      "id": "prepared-output-consumption-age",
+      "status": "resolved_in_reviewed_source",
+      "contract": "80ms remains an input-admission check immediately before actual forward, including after image conversion. Already-prepared action/value consumption does not reapply elapsed input age. Synchronous inference/bootstrap paths keep their original before-forward checks."
+    },
+    {
+      "id": "worker-job-lifetime",
+      "status": "resolved_in_reviewed_source",
+      "contract": "Future wait uses the unchanged configured frame_timeout_seconds as a finite job-lifetime bound. It does not extend the next action slot, input lease or permitted dispatch age. A held-lease or input-age join deadline would add a rejection to clean stop/truncation boundaries that synchronous estimators did not have."
+    },
+    {
+      "id": "prepared-provenance",
+      "status": "resolved_in_reviewed_source",
+      "contract": "Exact source/history/output-object matching retained and metadata binding includes max_frame_age_seconds, episode_id and game_state."
+    }
+  ],
+  "preserved_invariants": [
+    "Before/after image-conversion freshness checks before actual forward.",
+    "Policy/cancellation checks and exact prepared observation/output identity.",
+    "Categorical RNG remains deferred until terminal/truncation decisions.",
+    "Prepared bootstrap uses same-frame value; synchronous bootstrap retains original check.",
+    "Actual dispatch still enforces unchanged source-bound age, next slot, held lease, state/history and acknowledgement checks.",
+    "Exceptions release inputs; worker lifecycle remains bounded and must finish before successful halt/optimization.",
+    "No stale-result fallback or reuse across source/episode identity."
+  ],
+  "decision": "No static blocker found for this narrowly scoped guard-placement correction at these hashes; fresh validation remains required.",
+  "underlying_latency_cause_resolved": false,
+  "native002_status": "pending parent focused checks and subsequent native validation; no pass claimed",
+  "tests_run_by_reviewer": false,
+  "device_actions_by_reviewer": false,
+  "source_edits_by_reviewer": false,
+  "limitations": [
+    "This corrects timing-contract placement; it does not establish elimination of the52\u201360ms processing burst.",
+    "No prior failed rows become trained/admitted evidence.",
+    "Original review retained as historical evidence; this follow-up explains the newly observed semantic issue."
+  ]
+}

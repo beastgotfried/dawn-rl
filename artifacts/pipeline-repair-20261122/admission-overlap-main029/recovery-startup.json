@@ -1,0 +1,34 @@
+{
+  "window_id": "20261122T141249783082Z",
+  "monitor_stop_after_utc": "2026-11-22T16:12:49.783082+00:00",
+  "run_dir": "artifacts/hcr-10hz-029",
+  "pid": 40086,
+  "process_identity": {
+    "pid": 40086,
+    "started_at": "Sun Nov 22 20:37:27 2026",
+    "command": ".venv/bin/python artifacts/native-session-002/launch_recovered_training.py --run-dir artifacts/hcr-10hz-029 --resume artifacts/hcr-10hz-028/checkpoint-preserved-policy-264.pt",
+    "argv": [
+      ".venv/bin/python",
+      "artifacts/native-session-002/launch_recovered_training.py",
+      "--run-dir",
+      "artifacts/hcr-10hz-029",
+      "--resume",
+      "artifacts/hcr-10hz-028/checkpoint-preserved-policy-264.pt"
+    ]
+  },
+  "new_window_runs": [
+    "artifacts/hcr-10hz-028",
+    "artifacts/hcr-10hz-029"
+  ],
+  "config": "configs/hcr-live-10hz-visual-v5-evidence.json",
+  "max_training_seconds": 3830,
+  "scheduled_task_id": "scheduled-task:38161eff-9002-4423-b7ea-567800ad4b83",
+  "scheduled_monitor_enabled": true,
+  "verified_at_utc": "2026-11-22T15:08:47.956233+00:00",
+  "startup_validation_passed": true,
+  "trained_updates_observed": 0,
+  "checkpoint_policy": 264,
+  "native_validation": "artifacts/pipeline-repair-20261122/native-overlap-028-002/independent-native-summary.json",
+  "original_failed_run": "artifacts/hcr-10hz-028",
+  "failed_partial_rows_excluded": 126
+}

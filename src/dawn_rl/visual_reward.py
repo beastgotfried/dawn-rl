@@ -13,6 +13,18 @@ import time
 
 
 @dataclass(frozen=True)
+class PreparedVisualMeasurement:
+    """Pure measurements bound to one shaper and one immutable source frame."""
+
+    owner: object
+    pixels: object
+    identity: tuple
+    fuel: dict
+    pose: dict
+    elapsed_ms: float
+
+
+@dataclass(frozen=True)
 class VisualRewardConfig:
     refuel_bonus: float = 1.0
     stall_cost_per_second: float = 0.05
@@ -242,10 +254,32 @@ the separately validated, versioned estimators; the UI gate stays external.
     def _break_stall(self):
         self._stall_started = self._stall_distance = self._stall_last_time = None
 
+    def measure(self, pixels, identity):
+        """No temporal tracker or reward mutation; safe for one owned worker."""
+        if (not hasattr(pixels, 'flags') or pixels.flags.writeable
+                or not pixels.flags.owndata or len(identity) != 6):
+            raise ValueError('prepared measurement requires immutable source pixels and identity')
+        started = time.perf_counter()
+        fuel = self.fuel_estimator(pixels, known_gameplay=True)
+        pose = self.pose_estimator(pixels, known_gameplay=True)
+        return PreparedVisualMeasurement(self, pixels, tuple(identity), fuel, pose,
+                                         (time.perf_counter()-started)*1000)
+
+    def validate_prepared(self, prepared, pixels, identity):
+        if (not isinstance(prepared, PreparedVisualMeasurement)
+                or prepared.owner is not self or prepared.pixels is not pixels
+                or prepared.identity != tuple(identity)):
+            raise ValueError('prepared visual measurement has different source provenance')
+
     def observe(self, pixels, *, state, timestamp, sequence_id, episode_id,
                 stream_epoch, generation, invalidations, distance_m,
-                progress_deferred=False, state_confident=True):
+                progress_deferred=False, state_confident=True, prepared_measurement=None):
         started = time.perf_counter()
+        if prepared_measurement is not None:
+            identity = (timestamp, sequence_id, episode_id, stream_epoch, generation, invalidations)
+            self.validate_prepared(prepared_measurement, pixels, identity)
+            if state != 'gameplay' or not state_confident:
+                raise ValueError('prepared visual measurement has different source provenance')
         context = (episode_id, stream_epoch, generation, invalidations)
         valid_time = (type(timestamp) in (int, float) and math.isfinite(timestamp)
                       and type(sequence_id) is int and sequence_id >= 0)
@@ -285,8 +319,11 @@ the separately validated, versioned estimators; the UI gate stays external.
             self._break_stall()
             info["visual_reward_suppressed"] = "ineligible_frame"
         else:
-            fuel = self.fuel_estimator(pixels, known_gameplay=True)
-            pose = self.pose_estimator(pixels, known_gameplay=True)
+            if prepared_measurement is None:
+                fuel = self.fuel_estimator(pixels, known_gameplay=True)
+                pose = self.pose_estimator(pixels, known_gameplay=True)
+            else:
+                fuel, pose = prepared_measurement.fuel, prepared_measurement.pose
             fraction = fuel.get("fill_fraction") if fuel.get("accepted") is True else None
             angle = pose.get("body_angle_deg") if pose.get("pose_accepted") is True else None
             if fraction is not None and (not math.isfinite(fraction) or not 0 <= fraction <= 1):
@@ -354,6 +391,7 @@ the separately validated, versioned estimators; the UI gate stays external.
                                         eligible=eligible and trusted_distance))
         info.update(stall_penalty_episode_total=self._stall_paid,
                     refuel_events_paid=self._paid_events,
-                    visual_measurement_ms=(time.perf_counter()-started)*1000)
+                    visual_measurement_ms=(time.perf_counter()-started)*1000
+                    + (prepared_measurement.elapsed_ms if prepared_measurement is not None else 0.0))
         self.last_info = info
         return info["reward_refuel"]+info["reward_stall"]+info["reward_topple_risk"]

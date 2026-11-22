@@ -1,0 +1,250 @@
+{
+  "schema_version": 1,
+  "created_at_utc": "2026-11-22T13:44:51.946754+00:00",
+  "kind": "final_offline_archived_native_recorder_check_summary",
+  "module_sha256": "46aa2428f15a598b80c46b35f06244f514a79519de8815b4c577e67b7614e2ff",
+  "benchmark_script_sha256": "6a087d38daffb93b886d1c760165ee4e471b33414336120e546afc30d650bc02",
+  "report_references": [
+    {
+      "path": "artifacts/pipeline-repair-20261122/trajectory-evidence-checks/archive-strict-final/report.json",
+      "sha256": "d3668db7a8f8561b129f8fdb0a6cef6c078105a0f56ba01b8d272f284658ba29",
+      "bytes": 42449
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/trajectory-evidence-checks/archive-pinned-final/report.json",
+      "sha256": "354efd0d26e57820e6a6fbdb9555231655ddb73cb1cf3ce77559bb8bed7ab3c2",
+      "bytes": 56059
+    }
+  ],
+  "dataset_provenance_references": [
+    {
+      "path": "artifacts/pipeline-repair-20261122/trajectory-evidence-checks/archive-strict-final/dataset-provenance.json",
+      "sha256": "e15d724f58196decb9b51a792c4a0c60a46e64d8d408543442a346f9444fb56b",
+      "bytes": 378350
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/trajectory-evidence-checks/archive-pinned-final/dataset-provenance.json",
+      "sha256": "b22c1292afe857e972aa0fe13d8a267b503ec4c8e838e809b9a336db864eca86",
+      "bytes": 415749
+    }
+  ],
+  "source_inputs_unchanged_during_and_after_checks": true,
+  "genuine_native_input_pngs": 158,
+  "input_geometry_wh": [
+    1200,
+    540
+  ],
+  "unique_exact_source_identity_transition_joins": 158,
+  "strict_metadata": {
+    "eligible_inputs": 0,
+    "missing_original_numeric_state_confidence": 158,
+    "status": "insufficient_historical_eligibility_metadata_no_sample_copy_benchmark",
+    "record_rejection_wall_ms": {
+      "samples": 790,
+      "mean_ms": 0.00828972151898734,
+      "p50_ms": 0.008208,
+      "p95_ms": 0.012253649999999996,
+      "p99_ms": 0.014143370000000002,
+      "max_ms": 0.02
+    },
+    "copy_benchmark_available": false
+  },
+  "explicit_offline_state_recomputation": {
+    "calibration": {
+      "path": "configs/calibrations/hcr1-1200x540-v5.json",
+      "sha256": "0da771724b84ccb1c2b6bc9f845f196e56684bd8462c9d92fbdc32a21432a92e",
+      "bytes": 350740
+    },
+    "eligible_inputs": 158,
+    "original_metadata_preserved": true,
+    "confidence_is_historical": false,
+    "iterations": 5,
+    "record_calls": 790,
+    "actual_crop_copy_calls": 315,
+    "exported_exact_crops": 63,
+    "config": {
+      "enabled": true,
+      "sample_hz": 5.0,
+      "max_bytes": 100663296,
+      "regions": [
+        [
+          0.0,
+          10000.0
+        ]
+      ],
+      "pin_first_tilt_window": true,
+      "pin_window_seconds": 2.0,
+      "pin_abs_angle_deg": 45.0,
+      "region_override_scope": "Broad0..10000m coverage benchmark, explicitly different from default operating regions"
+    },
+    "timing": {
+      "record_wall_ms": {
+        "samples": 790,
+        "mean_ms": 0.03545769113924051,
+        "p50_ms": 0.0181245,
+        "p95_ms": 0.0831291,
+        "p99_ms": 0.09655175000000005,
+        "max_ms": 0.159083
+      },
+      "record_calling_thread_cpu_ms": {
+        "samples": 790,
+        "mean_ms": 0.0338069582278481,
+        "p50_ms": 0.0161045,
+        "p95_ms": 0.08135975000000001,
+        "p99_ms": 0.09102375000000004,
+        "max_ms": 0.156166
+      },
+      "selected_crop_copy_wall_ms": {
+        "samples": 315,
+        "mean_ms": 0.06634364761904762,
+        "p50_ms": 0.064958,
+        "p95_ms": 0.0893043,
+        "p99_ms": 0.10825250000000002,
+        "max_ms": 0.159083
+      },
+      "disabled_record_wall_ms": {
+        "samples": 790,
+        "mean_ms": 0.00029763037974683544,
+        "p50_ms": 0.000291,
+        "p95_ms": 0.000417,
+        "p99_ms": 0.000542,
+        "max_ms": 0.002292
+      },
+      "skipped_or_ineligible_wall_ms": {
+        "samples": 475,
+        "mean_ms": 0.014975425263157895,
+        "p50_ms": 0.014834,
+        "p95_ms": 0.0206793,
+        "p99_ms": 0.025558419999999988,
+        "max_ms": 0.042791
+      },
+      "export_wall_ms": {
+        "samples": 3,
+        "mean_ms": 100.099153,
+        "p50_ms": 77.776167,
+        "p95_ms": 139.718667,
+        "p99_ms": 145.224667,
+        "max_ms": 146.601167
+      }
+    },
+    "integrity": {
+      "checks_passed": true,
+      "input_buffers_unchanged": true,
+      "exported_exact_crop_count": 63,
+      "lossless_decoded_png_equals_source_crop": true,
+      "png_bytes_match_manifest_and_independent_encoding": true,
+      "sample_copy_benchmark_available": true
+    },
+    "pin_coverage": [
+      {
+        "episode_id": 1,
+        "stream_epoch": 0,
+        "input_frames": 39,
+        "retained_crops": 16,
+        "pinned_crops": 11,
+        "rolling_tail_crops": 5,
+        "pin_status": "collecting",
+        "pin": {
+          "status": "collecting",
+          "triggered": true,
+          "pre_window_omitted_capacity": 0,
+          "post_window_omitted_capacity": 0,
+          "trigger_frame_retained": true,
+          "trigger_captured_at": 93282.10606665231,
+          "trigger_source_sequence_id": 2300,
+          "trigger_body_angle_deg": 46.82361065291651,
+          "recorder_continuity_segment": 0,
+          "requested_pre_start_captured_at": 93280.10606665231,
+          "requested_post_end_captured_at": 93284.10606665231,
+          "first_pinned_captured_at": 93280.1062576256,
+          "pinned_pre_frames": 8,
+          "last_pinned_captured_at": 93282.60600657083,
+          "pinned_post_frames": 2,
+          "capacity_truncated": false,
+          "post_window_observation_finished": false
+        },
+        "source_time_gaps": 0,
+        "high_water_crop_bytes": 7615488,
+        "coverage_complete": false
+      },
+      {
+        "episode_id": 2,
+        "stream_epoch": 1,
+        "input_frames": 40,
+        "retained_crops": 15,
+        "pinned_crops": 8,
+        "rolling_tail_crops": 7,
+        "pin_status": "window_elapsed",
+        "pin": {
+          "status": "window_elapsed",
+          "triggered": true,
+          "pre_window_omitted_capacity": 0,
+          "post_window_omitted_capacity": 0,
+          "trigger_frame_retained": true,
+          "trigger_captured_at": 93310.07278461076,
+          "trigger_source_sequence_id": 635,
+          "trigger_body_angle_deg": 103.71042960618155,
+          "recorder_continuity_segment": 0,
+          "requested_pre_start_captured_at": 93308.07278461076,
+          "requested_post_end_captured_at": 93312.07278461076,
+          "pinned_pre_frames": 0,
+          "first_pinned_captured_at": 93310.07278461076,
+          "last_pinned_captured_at": 93311.87275070764,
+          "pinned_post_frames": 7,
+          "end_reason": "requested_source_time_elapsed",
+          "capacity_truncated": false,
+          "post_window_observation_finished": true
+        },
+        "source_time_gaps": 0,
+        "high_water_crop_bytes": 7139520,
+        "coverage_complete": false
+      },
+      {
+        "episode_id": 3,
+        "stream_epoch": 2,
+        "input_frames": 79,
+        "retained_crops": 32,
+        "pinned_crops": 16,
+        "rolling_tail_crops": 16,
+        "pin_status": "interrupted",
+        "pin": {
+          "status": "interrupted",
+          "triggered": true,
+          "pre_window_omitted_capacity": 0,
+          "post_window_omitted_capacity": 0,
+          "trigger_frame_retained": true,
+          "trigger_captured_at": 93391.73915524103,
+          "trigger_source_sequence_id": 2428,
+          "trigger_body_angle_deg": 50.23143371934433,
+          "recorder_continuity_segment": 0,
+          "requested_pre_start_captured_at": 93389.73915524103,
+          "requested_post_end_captured_at": 93393.73915524103,
+          "first_pinned_captured_at": 93389.73984427072,
+          "pinned_pre_frames": 8,
+          "last_pinned_captured_at": 93393.63912934877,
+          "pinned_post_frames": 7,
+          "end_reason": "source_time_gap",
+          "capacity_truncated": false,
+          "post_window_observation_finished": false
+        },
+        "source_time_gaps": 1,
+        "high_water_crop_bytes": 15230976,
+        "coverage_complete": false
+      }
+    ]
+  },
+  "native_admission": false,
+  "production_or_live_configuration_modified": false,
+  "target026_027_trajectory_coverage": false,
+  "limitations": [
+    "No live native pipeline, lease, frame-age or scheduling admission is established by this isolated benchmark.",
+    "PNG decode, metadata join, optional state inference, hashing and correctness checks occur outside record() timing.",
+    "Repeated offline calls use decoded warm frames without simultaneous live pipeline contention; long-run scheduling tails remain unmeasured.",
+    "Export encoding/disk timing is measured separately with caller-asserted stopped=True; no device operation occurs.",
+    "Wall minus calling-thread CPU is not evidence of a specific host/producer/transport cause.",
+    "These older frames do not cover run026/027 target trajectories and do not validate a reward or contact estimator.",
+    "Numeric state confidence missing from the archive is never filled by treating state_confident=true as1.0.",
+    "Two diagnostic pinning windows are unfinished/interrupted, and the elapsed window has no pre-trigger frames in the sparse archive. No complete pre/post target trajectory coverage is established.",
+    "Broad benchmark regions0..10000m differ from candidate regions; sampling geometry and memory limits are exercised, not target-region coverage or a full96MiB pressure scenario."
+  ]
+}

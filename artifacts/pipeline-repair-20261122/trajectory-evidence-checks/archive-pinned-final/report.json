@@ -1,0 +1,1495 @@
+{
+  "schema_version": 1,
+  "kind": "offline_archived_native_frame_recorder_benchmark",
+  "created_at_utc": "2026-11-22T13:43:14.372617+00:00",
+  "mode": "explicit_offline_state_recomputation",
+  "dataset": {
+    "path": "artifacts/vision-prototype-v2-20261122/native-validation-reserved",
+    "archive_started_at_utc": "2026-11-21T20:37:43.904916+00:00",
+    "archive_reported_passed": true,
+    "event_image_count": 158,
+    "png_hashes_verified": 158,
+    "unique_exact_transition_joins": 158,
+    "source_geometry_rgb": [
+      1200,
+      540,
+      3
+    ],
+    "original_missing_numeric_fields": {
+      "state_confidence": 158
+    },
+    "eligible_input_frames": 158,
+    "eligibility_exclusions": {},
+    "archive_frame_selection": "Sparse event-triggered images; not a continuous source recording"
+  },
+  "source_evidence": [
+    {
+      "path": "artifacts/vision-prototype-v2-20261122/native-validation-reserved/event-images.json",
+      "sha256": "218b80865d316bd5ca51ee34e1e15a2abf74819adf8ab014a63fe0b9e15eaf5c",
+      "bytes": 163051
+    },
+    {
+      "path": "artifacts/vision-prototype-v2-20261122/native-validation-reserved/report.json",
+      "sha256": "fd6f544ea4ce62ef2ad2f43ccdb332fee5444b127ac78ed646154174de7598ae",
+      "bytes": 4596493
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/trajectory-evidence-checks/benchmark_archived_frames.py",
+      "sha256": "6a087d38daffb93b886d1c760165ee4e471b33414336120e546afc30d650bc02",
+      "bytes": 19522
+    },
+    {
+      "path": "src/dawn_rl/trajectory_evidence.py",
+      "sha256": "46aa2428f15a598b80c46b35f06244f514a79519de8815b4c577e67b7614e2ff",
+      "bytes": 20379
+    },
+    {
+      "path": "configs/calibrations/hcr1-1200x540-v5.json",
+      "sha256": "0da771724b84ccb1c2b6bc9f845f196e56684bd8462c9d92fbdc32a21432a92e",
+      "bytes": 350740
+    },
+    {
+      "path": "src/dawn_rl/race_vision.py",
+      "sha256": "1e875907544eba01fbd1a6ac3b1cdc1b890b192107809b8fa767e79d94b519c5",
+      "bytes": 32078
+    }
+  ],
+  "preserved_source_snapshots": [
+    {
+      "path": "artifacts/pipeline-repair-20261122/trajectory-evidence-checks/archive-pinned-final/source-benchmark_archived_frames.py",
+      "sha256": "6a087d38daffb93b886d1c760165ee4e471b33414336120e546afc30d650bc02",
+      "bytes": 19522
+    },
+    {
+      "path": "artifacts/pipeline-repair-20261122/trajectory-evidence-checks/archive-pinned-final/source-trajectory_evidence.py",
+      "sha256": "46aa2428f15a598b80c46b35f06244f514a79519de8815b4c577e67b7614e2ff",
+      "bytes": 20379
+    }
+  ],
+  "benchmark_config": {
+    "enabled": true,
+    "sample_hz": 5.0,
+    "max_bytes": 100663296,
+    "regions": [
+      [
+        0.0,
+        10000.0
+      ]
+    ],
+    "pin_first_tilt_window": true,
+    "pin_window_seconds": 2.0,
+    "pin_abs_angle_deg": 45.0,
+    "region_override_scope": "Broad0..10000m coverage benchmark, explicitly different from default operating regions"
+  },
+  "iterations": 5,
+  "timing": {
+    "record_wall_ms": {
+      "samples": 790,
+      "mean_ms": 0.03545769113924051,
+      "p50_ms": 0.0181245,
+      "p95_ms": 0.0831291,
+      "p99_ms": 0.09655175000000005,
+      "max_ms": 0.159083
+    },
+    "record_calling_thread_cpu_ms": {
+      "samples": 790,
+      "mean_ms": 0.0338069582278481,
+      "p50_ms": 0.0161045,
+      "p95_ms": 0.08135975000000001,
+      "p99_ms": 0.09102375000000004,
+      "max_ms": 0.156166
+    },
+    "selected_crop_copy_wall_ms": {
+      "samples": 315,
+      "mean_ms": 0.06634364761904762,
+      "p50_ms": 0.064958,
+      "p95_ms": 0.0893043,
+      "p99_ms": 0.10825250000000002,
+      "max_ms": 0.159083
+    },
+    "disabled_record_wall_ms": {
+      "samples": 790,
+      "mean_ms": 0.00029763037974683544,
+      "p50_ms": 0.000291,
+      "p95_ms": 0.000417,
+      "p99_ms": 0.000542,
+      "max_ms": 0.002292
+    },
+    "skipped_or_ineligible_wall_ms": {
+      "samples": 475,
+      "mean_ms": 0.014975425263157895,
+      "p50_ms": 0.014834,
+      "p95_ms": 0.0206793,
+      "p99_ms": 0.025558419999999988,
+      "max_ms": 0.042791
+    },
+    "export_wall_ms": {
+      "samples": 3,
+      "mean_ms": 100.099153,
+      "p50_ms": 77.776167,
+      "p95_ms": 139.718667,
+      "p99_ms": 145.224667,
+      "max_ms": 146.601167
+    }
+  },
+  "integrity": {
+    "checks_passed": true,
+    "input_buffers_unchanged": true,
+    "exported_exact_crop_count": 63,
+    "lossless_decoded_png_equals_source_crop": true,
+    "png_bytes_match_manifest_and_independent_encoding": true,
+    "sample_copy_benchmark_available": true
+  },
+  "status": "offline_checks_passed_no_native_admission",
+  "exports": [
+    {
+      "episode_id": 1,
+      "stream_epoch": 0,
+      "export_wall_ms": 77.776167,
+      "manifest": {
+        "path": "artifacts/pipeline-repair-20261122/trajectory-evidence-checks/archive-pinned-final/export-episode-1-epoch-0/manifest.json",
+        "sha256": "4df7626808e326810f7e5fe18ea930edcbb5c3a6565e59d48eabcc6a950606b5",
+        "bytes": 16561
+      },
+      "verified_exact_crops": 16
+    },
+    {
+      "episode_id": 2,
+      "stream_epoch": 1,
+      "export_wall_ms": 75.920125,
+      "manifest": {
+        "path": "artifacts/pipeline-repair-20261122/trajectory-evidence-checks/archive-pinned-final/export-episode-2-epoch-1/manifest.json",
+        "sha256": "7964058f810dfb55b2059937a2d1c7eb1995745e69a594c4a2201cb20aa27ceb",
+        "bytes": 15591
+      },
+      "verified_exact_crops": 15
+    },
+    {
+      "episode_id": 3,
+      "stream_epoch": 2,
+      "export_wall_ms": 146.601167,
+      "manifest": {
+        "path": "artifacts/pipeline-repair-20261122/trajectory-evidence-checks/archive-pinned-final/export-episode-3-epoch-2/manifest.json",
+        "sha256": "da7ce4272e177a46d9676ac6745d1c659f72a7746bf071532d5e896674209e86",
+        "bytes": 30240
+      },
+      "verified_exact_crops": 32
+    }
+  ],
+  "cycles": [
+    {
+      "iteration": 0,
+      "episode_id": 1,
+      "stream_epoch": 0,
+      "input_frames": 39,
+      "summary": {
+        "schema_version": 1,
+        "kind": "bounded_source_scene_crops",
+        "enabled": true,
+        "native_shape_hwc": [
+          540,
+          1200,
+          3
+        ],
+        "crop_xyxy": [
+          64,
+          90,
+          600,
+          386
+        ],
+        "sample_hz_upper_bound_per_contiguous_context": null,
+        "periodic_sample_hz_upper_bound": 5.0,
+        "maximum_extra_trigger_samples_per_region": 1,
+        "pin_first_tilt_window": true,
+        "pin_window_seconds_each_side": 2.0,
+        "pin_abs_angle_deg": 45.0,
+        "pin_scope": "Sampling trigger only, not risk, contact or reward; first eligible high-tilt frame may override the periodic sampler once per region",
+        "maximum_observed_call_gap_seconds": 0.25,
+        "max_owned_crop_bytes": 100663296,
+        "retained_crop_bytes": 7615488,
+        "high_water_crop_bytes": 7615488,
+        "retained_frames": 16,
+        "counts": {
+          "observed_calls": 39,
+          "sampled": 16,
+          "rate_limited": 23,
+          "pin_triggers": 1,
+          "pin_trigger_sample_overrides": 1
+        },
+        "regions": [
+          {
+            "index": 0,
+            "distance_bounds_m_inclusive": [
+              0.0,
+              10000.0
+            ],
+            "capacity_frames": 211,
+            "retained_frames": 16,
+            "rolling_tail_frames": 5,
+            "pinned_frames": 11,
+            "pin_capacity_frames": 105,
+            "pin": {
+              "status": "collecting",
+              "triggered": true,
+              "pre_window_omitted_capacity": 0,
+              "post_window_omitted_capacity": 0,
+              "trigger_frame_retained": true,
+              "trigger_captured_at": 93282.10606665231,
+              "trigger_source_sequence_id": 2300,
+              "trigger_body_angle_deg": 46.82361065291651,
+              "recorder_continuity_segment": 0,
+              "requested_pre_start_captured_at": 93280.10606665231,
+              "requested_post_end_captured_at": 93284.10606665231,
+              "first_pinned_captured_at": 93280.1062576256,
+              "pinned_pre_frames": 8,
+              "last_pinned_captured_at": 93282.60600657083,
+              "pinned_post_frames": 2,
+              "capacity_truncated": false,
+              "post_window_observation_finished": false
+            },
+            "counts": {
+              "eligible_calls": 39,
+              "sampled": 16,
+              "rate_limited": 23,
+              "pin_triggers": 1,
+              "pin_trigger_sample_overrides": 1
+            }
+          }
+        ],
+        "coverage_complete": false,
+        "coverage_scope": "Distance-filtered, source-time-subsampled bounded rings; evictions and gaps are not reconstructable",
+        "pixel_scope": "Exact unscaled RGB scene crops; neither full source images nor model observations",
+        "measurement_scope": "Image geometry only; no terrain, contact, airborne state, action causality or reward conclusion",
+        "memory_scope": "Budget covers owned crop arrays; Python metadata and caller-owned source frames are separate"
+      }
+    },
+    {
+      "iteration": 0,
+      "episode_id": 2,
+      "stream_epoch": 1,
+      "input_frames": 40,
+      "summary": {
+        "schema_version": 1,
+        "kind": "bounded_source_scene_crops",
+        "enabled": true,
+        "native_shape_hwc": [
+          540,
+          1200,
+          3
+        ],
+        "crop_xyxy": [
+          64,
+          90,
+          600,
+          386
+        ],
+        "sample_hz_upper_bound_per_contiguous_context": null,
+        "periodic_sample_hz_upper_bound": 5.0,
+        "maximum_extra_trigger_samples_per_region": 1,
+        "pin_first_tilt_window": true,
+        "pin_window_seconds_each_side": 2.0,
+        "pin_abs_angle_deg": 45.0,
+        "pin_scope": "Sampling trigger only, not risk, contact or reward; first eligible high-tilt frame may override the periodic sampler once per region",
+        "maximum_observed_call_gap_seconds": 0.25,
+        "max_owned_crop_bytes": 100663296,
+        "retained_crop_bytes": 7139520,
+        "high_water_crop_bytes": 7139520,
+        "retained_frames": 15,
+        "counts": {
+          "observed_calls": 40,
+          "pin_triggers": 1,
+          "sampled": 15,
+          "rate_limited": 25
+        },
+        "regions": [
+          {
+            "index": 0,
+            "distance_bounds_m_inclusive": [
+              0.0,
+              10000.0
+            ],
+            "capacity_frames": 211,
+            "retained_frames": 15,
+            "rolling_tail_frames": 7,
+            "pinned_frames": 8,
+            "pin_capacity_frames": 105,
+            "pin": {
+              "status": "window_elapsed",
+              "triggered": true,
+              "pre_window_omitted_capacity": 0,
+              "post_window_omitted_capacity": 0,
+              "trigger_frame_retained": true,
+              "trigger_captured_at": 93310.07278461076,
+              "trigger_source_sequence_id": 635,
+              "trigger_body_angle_deg": 103.71042960618155,
+              "recorder_continuity_segment": 0,
+              "requested_pre_start_captured_at": 93308.07278461076,
+              "requested_post_end_captured_at": 93312.07278461076,
+              "pinned_pre_frames": 0,
+              "first_pinned_captured_at": 93310.07278461076,
+              "last_pinned_captured_at": 93311.87275070764,
+              "pinned_post_frames": 7,
+              "end_reason": "requested_source_time_elapsed",
+              "capacity_truncated": false,
+              "post_window_observation_finished": true
+            },
+            "counts": {
+              "eligible_calls": 40,
+              "pin_triggers": 1,
+              "sampled": 15,
+              "rate_limited": 25
+            }
+          }
+        ],
+        "coverage_complete": false,
+        "coverage_scope": "Distance-filtered, source-time-subsampled bounded rings; evictions and gaps are not reconstructable",
+        "pixel_scope": "Exact unscaled RGB scene crops; neither full source images nor model observations",
+        "measurement_scope": "Image geometry only; no terrain, contact, airborne state, action causality or reward conclusion",
+        "memory_scope": "Budget covers owned crop arrays; Python metadata and caller-owned source frames are separate"
+      }
+    },
+    {
+      "iteration": 0,
+      "episode_id": 3,
+      "stream_epoch": 2,
+      "input_frames": 79,
+      "summary": {
+        "schema_version": 1,
+        "kind": "bounded_source_scene_crops",
+        "enabled": true,
+        "native_shape_hwc": [
+          540,
+          1200,
+          3
+        ],
+        "crop_xyxy": [
+          64,
+          90,
+          600,
+          386
+        ],
+        "sample_hz_upper_bound_per_contiguous_context": null,
+        "periodic_sample_hz_upper_bound": 5.0,
+        "maximum_extra_trigger_samples_per_region": 1,
+        "pin_first_tilt_window": true,
+        "pin_window_seconds_each_side": 2.0,
+        "pin_abs_angle_deg": 45.0,
+        "pin_scope": "Sampling trigger only, not risk, contact or reward; first eligible high-tilt frame may override the periodic sampler once per region",
+        "maximum_observed_call_gap_seconds": 0.25,
+        "max_owned_crop_bytes": 100663296,
+        "retained_crop_bytes": 15230976,
+        "high_water_crop_bytes": 15230976,
+        "retained_frames": 32,
+        "counts": {
+          "observed_calls": 79,
+          "sampled": 32,
+          "rate_limited": 47,
+          "pin_triggers": 1,
+          "pin_trigger_sample_overrides": 1,
+          "source_time_gaps": 1,
+          "temporal_breaks": 1
+        },
+        "regions": [
+          {
+            "index": 0,
+            "distance_bounds_m_inclusive": [
+              0.0,
+              10000.0
+            ],
+            "capacity_frames": 211,
+            "retained_frames": 32,
+            "rolling_tail_frames": 16,
+            "pinned_frames": 16,
+            "pin_capacity_frames": 105,
+            "pin": {
+              "status": "interrupted",
+              "triggered": true,
+              "pre_window_omitted_capacity": 0,
+              "post_window_omitted_capacity": 0,
+              "trigger_frame_retained": true,
+              "trigger_captured_at": 93391.73915524103,
+              "trigger_source_sequence_id": 2428,
+              "trigger_body_angle_deg": 50.23143371934433,
+              "recorder_continuity_segment": 0,
+              "requested_pre_start_captured_at": 93389.73915524103,
+              "requested_post_end_captured_at": 93393.73915524103,
+              "first_pinned_captured_at": 93389.73984427072,
+              "pinned_pre_frames": 8,
+              "last_pinned_captured_at": 93393.63912934877,
+              "pinned_post_frames": 7,
+              "end_reason": "source_time_gap",
+              "capacity_truncated": false,
+              "post_window_observation_finished": false
+            },
+            "counts": {
+              "eligible_calls": 79,
+              "sampled": 32,
+              "rate_limited": 47,
+              "pin_triggers": 1,
+              "pin_trigger_sample_overrides": 1
+            }
+          }
+        ],
+        "coverage_complete": false,
+        "coverage_scope": "Distance-filtered, source-time-subsampled bounded rings; evictions and gaps are not reconstructable",
+        "pixel_scope": "Exact unscaled RGB scene crops; neither full source images nor model observations",
+        "measurement_scope": "Image geometry only; no terrain, contact, airborne state, action causality or reward conclusion",
+        "memory_scope": "Budget covers owned crop arrays; Python metadata and caller-owned source frames are separate"
+      }
+    },
+    {
+      "iteration": 1,
+      "episode_id": 1,
+      "stream_epoch": 0,
+      "input_frames": 39,
+      "summary": {
+        "schema_version": 1,
+        "kind": "bounded_source_scene_crops",
+        "enabled": true,
+        "native_shape_hwc": [
+          540,
+          1200,
+          3
+        ],
+        "crop_xyxy": [
+          64,
+          90,
+          600,
+          386
+        ],
+        "sample_hz_upper_bound_per_contiguous_context": null,
+        "periodic_sample_hz_upper_bound": 5.0,
+        "maximum_extra_trigger_samples_per_region": 1,
+        "pin_first_tilt_window": true,
+        "pin_window_seconds_each_side": 2.0,
+        "pin_abs_angle_deg": 45.0,
+        "pin_scope": "Sampling trigger only, not risk, contact or reward; first eligible high-tilt frame may override the periodic sampler once per region",
+        "maximum_observed_call_gap_seconds": 0.25,
+        "max_owned_crop_bytes": 100663296,
+        "retained_crop_bytes": 7615488,
+        "high_water_crop_bytes": 7615488,
+        "retained_frames": 16,
+        "counts": {
+          "observed_calls": 39,
+          "sampled": 16,
+          "rate_limited": 23,
+          "pin_triggers": 1,
+          "pin_trigger_sample_overrides": 1
+        },
+        "regions": [
+          {
+            "index": 0,
+            "distance_bounds_m_inclusive": [
+              0.0,
+              10000.0
+            ],
+            "capacity_frames": 211,
+            "retained_frames": 16,
+            "rolling_tail_frames": 5,
+            "pinned_frames": 11,
+            "pin_capacity_frames": 105,
+            "pin": {
+              "status": "collecting",
+              "triggered": true,
+              "pre_window_omitted_capacity": 0,
+              "post_window_omitted_capacity": 0,
+              "trigger_frame_retained": true,
+              "trigger_captured_at": 93282.10606665231,
+              "trigger_source_sequence_id": 2300,
+              "trigger_body_angle_deg": 46.82361065291651,
+              "recorder_continuity_segment": 0,
+              "requested_pre_start_captured_at": 93280.10606665231,
+              "requested_post_end_captured_at": 93284.10606665231,
+              "first_pinned_captured_at": 93280.1062576256,
+              "pinned_pre_frames": 8,
+              "last_pinned_captured_at": 93282.60600657083,
+              "pinned_post_frames": 2,
+              "capacity_truncated": false,
+              "post_window_observation_finished": false
+            },
+            "counts": {
+              "eligible_calls": 39,
+              "sampled": 16,
+              "rate_limited": 23,
+              "pin_triggers": 1,
+              "pin_trigger_sample_overrides": 1
+            }
+          }
+        ],
+        "coverage_complete": false,
+        "coverage_scope": "Distance-filtered, source-time-subsampled bounded rings; evictions and gaps are not reconstructable",
+        "pixel_scope": "Exact unscaled RGB scene crops; neither full source images nor model observations",
+        "measurement_scope": "Image geometry only; no terrain, contact, airborne state, action causality or reward conclusion",
+        "memory_scope": "Budget covers owned crop arrays; Python metadata and caller-owned source frames are separate"
+      }
+    },
+    {
+      "iteration": 1,
+      "episode_id": 2,
+      "stream_epoch": 1,
+      "input_frames": 40,
+      "summary": {
+        "schema_version": 1,
+        "kind": "bounded_source_scene_crops",
+        "enabled": true,
+        "native_shape_hwc": [
+          540,
+          1200,
+          3
+        ],
+        "crop_xyxy": [
+          64,
+          90,
+          600,
+          386
+        ],
+        "sample_hz_upper_bound_per_contiguous_context": null,
+        "periodic_sample_hz_upper_bound": 5.0,
+        "maximum_extra_trigger_samples_per_region": 1,
+        "pin_first_tilt_window": true,
+        "pin_window_seconds_each_side": 2.0,
+        "pin_abs_angle_deg": 45.0,
+        "pin_scope": "Sampling trigger only, not risk, contact or reward; first eligible high-tilt frame may override the periodic sampler once per region",
+        "maximum_observed_call_gap_seconds": 0.25,
+        "max_owned_crop_bytes": 100663296,
+        "retained_crop_bytes": 7139520,
+        "high_water_crop_bytes": 7139520,
+        "retained_frames": 15,
+        "counts": {
+          "observed_calls": 40,
+          "pin_triggers": 1,
+          "sampled": 15,
+          "rate_limited": 25
+        },
+        "regions": [
+          {
+            "index": 0,
+            "distance_bounds_m_inclusive": [
+              0.0,
+              10000.0
+            ],
+            "capacity_frames": 211,
+            "retained_frames": 15,
+            "rolling_tail_frames": 7,
+            "pinned_frames": 8,
+            "pin_capacity_frames": 105,
+            "pin": {
+              "status": "window_elapsed",
+              "triggered": true,
+              "pre_window_omitted_capacity": 0,
+              "post_window_omitted_capacity": 0,
+              "trigger_frame_retained": true,
+              "trigger_captured_at": 93310.07278461076,
+              "trigger_source_sequence_id": 635,
+              "trigger_body_angle_deg": 103.71042960618155,
+              "recorder_continuity_segment": 0,
+              "requested_pre_start_captured_at": 93308.07278461076,
+              "requested_post_end_captured_at": 93312.07278461076,
+              "pinned_pre_frames": 0,
+              "first_pinned_captured_at": 93310.07278461076,
+              "last_pinned_captured_at": 93311.87275070764,
+              "pinned_post_frames": 7,
+              "end_reason": "requested_source_time_elapsed",
+              "capacity_truncated": false,
+              "post_window_observation_finished": true
+            },
+            "counts": {
+              "eligible_calls": 40,
+              "pin_triggers": 1,
+              "sampled": 15,
+              "rate_limited": 25
+            }
+          }
+        ],
+        "coverage_complete": false,
+        "coverage_scope": "Distance-filtered, source-time-subsampled bounded rings; evictions and gaps are not reconstructable",
+        "pixel_scope": "Exact unscaled RGB scene crops; neither full source images nor model observations",
+        "measurement_scope": "Image geometry only; no terrain, contact, airborne state, action causality or reward conclusion",
+        "memory_scope": "Budget covers owned crop arrays; Python metadata and caller-owned source frames are separate"
+      }
+    },
+    {
+      "iteration": 1,
+      "episode_id": 3,
+      "stream_epoch": 2,
+      "input_frames": 79,
+      "summary": {
+        "schema_version": 1,
+        "kind": "bounded_source_scene_crops",
+        "enabled": true,
+        "native_shape_hwc": [
+          540,
+          1200,
+          3
+        ],
+        "crop_xyxy": [
+          64,
+          90,
+          600,
+          386
+        ],
+        "sample_hz_upper_bound_per_contiguous_context": null,
+        "periodic_sample_hz_upper_bound": 5.0,
+        "maximum_extra_trigger_samples_per_region": 1,
+        "pin_first_tilt_window": true,
+        "pin_window_seconds_each_side": 2.0,
+        "pin_abs_angle_deg": 45.0,
+        "pin_scope": "Sampling trigger only, not risk, contact or reward; first eligible high-tilt frame may override the periodic sampler once per region",
+        "maximum_observed_call_gap_seconds": 0.25,
+        "max_owned_crop_bytes": 100663296,
+        "retained_crop_bytes": 15230976,
+        "high_water_crop_bytes": 15230976,
+        "retained_frames": 32,
+        "counts": {
+          "observed_calls": 79,
+          "sampled": 32,
+          "rate_limited": 47,
+          "pin_triggers": 1,
+          "pin_trigger_sample_overrides": 1,
+          "source_time_gaps": 1,
+          "temporal_breaks": 1
+        },
+        "regions": [
+          {
+            "index": 0,
+            "distance_bounds_m_inclusive": [
+              0.0,
+              10000.0
+            ],
+            "capacity_frames": 211,
+            "retained_frames": 32,
+            "rolling_tail_frames": 16,
+            "pinned_frames": 16,
+            "pin_capacity_frames": 105,
+            "pin": {
+              "status": "interrupted",
+              "triggered": true,
+              "pre_window_omitted_capacity": 0,
+              "post_window_omitted_capacity": 0,
+              "trigger_frame_retained": true,
+              "trigger_captured_at": 93391.73915524103,
+              "trigger_source_sequence_id": 2428,
+              "trigger_body_angle_deg": 50.23143371934433,
+              "recorder_continuity_segment": 0,
+              "requested_pre_start_captured_at": 93389.73915524103,
+              "requested_post_end_captured_at": 93393.73915524103,
+              "first_pinned_captured_at": 93389.73984427072,
+              "pinned_pre_frames": 8,
+              "last_pinned_captured_at": 93393.63912934877,
+              "pinned_post_frames": 7,
+              "end_reason": "source_time_gap",
+              "capacity_truncated": false,
+              "post_window_observation_finished": false
+            },
+            "counts": {
+              "eligible_calls": 79,
+              "sampled": 32,
+              "rate_limited": 47,
+              "pin_triggers": 1,
+              "pin_trigger_sample_overrides": 1
+            }
+          }
+        ],
+        "coverage_complete": false,
+        "coverage_scope": "Distance-filtered, source-time-subsampled bounded rings; evictions and gaps are not reconstructable",
+        "pixel_scope": "Exact unscaled RGB scene crops; neither full source images nor model observations",
+        "measurement_scope": "Image geometry only; no terrain, contact, airborne state, action causality or reward conclusion",
+        "memory_scope": "Budget covers owned crop arrays; Python metadata and caller-owned source frames are separate"
+      }
+    },
+    {
+      "iteration": 2,
+      "episode_id": 1,
+      "stream_epoch": 0,
+      "input_frames": 39,
+      "summary": {
+        "schema_version": 1,
+        "kind": "bounded_source_scene_crops",
+        "enabled": true,
+        "native_shape_hwc": [
+          540,
+          1200,
+          3
+        ],
+        "crop_xyxy": [
+          64,
+          90,
+          600,
+          386
+        ],
+        "sample_hz_upper_bound_per_contiguous_context": null,
+        "periodic_sample_hz_upper_bound": 5.0,
+        "maximum_extra_trigger_samples_per_region": 1,
+        "pin_first_tilt_window": true,
+        "pin_window_seconds_each_side": 2.0,
+        "pin_abs_angle_deg": 45.0,
+        "pin_scope": "Sampling trigger only, not risk, contact or reward; first eligible high-tilt frame may override the periodic sampler once per region",
+        "maximum_observed_call_gap_seconds": 0.25,
+        "max_owned_crop_bytes": 100663296,
+        "retained_crop_bytes": 7615488,
+        "high_water_crop_bytes": 7615488,
+        "retained_frames": 16,
+        "counts": {
+          "observed_calls": 39,
+          "sampled": 16,
+          "rate_limited": 23,
+          "pin_triggers": 1,
+          "pin_trigger_sample_overrides": 1
+        },
+        "regions": [
+          {
+            "index": 0,
+            "distance_bounds_m_inclusive": [
+              0.0,
+              10000.0
+            ],
+            "capacity_frames": 211,
+            "retained_frames": 16,
+            "rolling_tail_frames": 5,
+            "pinned_frames": 11,
+            "pin_capacity_frames": 105,
+            "pin": {
+              "status": "collecting",
+              "triggered": true,
+              "pre_window_omitted_capacity": 0,
+              "post_window_omitted_capacity": 0,
+              "trigger_frame_retained": true,
+              "trigger_captured_at": 93282.10606665231,
+              "trigger_source_sequence_id": 2300,
+              "trigger_body_angle_deg": 46.82361065291651,
+              "recorder_continuity_segment": 0,
+              "requested_pre_start_captured_at": 93280.10606665231,
+              "requested_post_end_captured_at": 93284.10606665231,
+              "first_pinned_captured_at": 93280.1062576256,
+              "pinned_pre_frames": 8,
+              "last_pinned_captured_at": 93282.60600657083,
+              "pinned_post_frames": 2,
+              "capacity_truncated": false,
+              "post_window_observation_finished": false
+            },
+            "counts": {
+              "eligible_calls": 39,
+              "sampled": 16,
+              "rate_limited": 23,
+              "pin_triggers": 1,
+              "pin_trigger_sample_overrides": 1
+            }
+          }
+        ],
+        "coverage_complete": false,
+        "coverage_scope": "Distance-filtered, source-time-subsampled bounded rings; evictions and gaps are not reconstructable",
+        "pixel_scope": "Exact unscaled RGB scene crops; neither full source images nor model observations",
+        "measurement_scope": "Image geometry only; no terrain, contact, airborne state, action causality or reward conclusion",
+        "memory_scope": "Budget covers owned crop arrays; Python metadata and caller-owned source frames are separate"
+      }
+    },
+    {
+      "iteration": 2,
+      "episode_id": 2,
+      "stream_epoch": 1,
+      "input_frames": 40,
+      "summary": {
+        "schema_version": 1,
+        "kind": "bounded_source_scene_crops",
+        "enabled": true,
+        "native_shape_hwc": [
+          540,
+          1200,
+          3
+        ],
+        "crop_xyxy": [
+          64,
+          90,
+          600,
+          386
+        ],
+        "sample_hz_upper_bound_per_contiguous_context": null,
+        "periodic_sample_hz_upper_bound": 5.0,
+        "maximum_extra_trigger_samples_per_region": 1,
+        "pin_first_tilt_window": true,
+        "pin_window_seconds_each_side": 2.0,
+        "pin_abs_angle_deg": 45.0,
+        "pin_scope": "Sampling trigger only, not risk, contact or reward; first eligible high-tilt frame may override the periodic sampler once per region",
+        "maximum_observed_call_gap_seconds": 0.25,
+        "max_owned_crop_bytes": 100663296,
+        "retained_crop_bytes": 7139520,
+        "high_water_crop_bytes": 7139520,
+        "retained_frames": 15,
+        "counts": {
+          "observed_calls": 40,
+          "pin_triggers": 1,
+          "sampled": 15,
+          "rate_limited": 25
+        },
+        "regions": [
+          {
+            "index": 0,
+            "distance_bounds_m_inclusive": [
+              0.0,
+              10000.0
+            ],
+            "capacity_frames": 211,
+            "retained_frames": 15,
+            "rolling_tail_frames": 7,
+            "pinned_frames": 8,
+            "pin_capacity_frames": 105,
+            "pin": {
+              "status": "window_elapsed",
+              "triggered": true,
+              "pre_window_omitted_capacity": 0,
+              "post_window_omitted_capacity": 0,
+              "trigger_frame_retained": true,
+              "trigger_captured_at": 93310.07278461076,
+              "trigger_source_sequence_id": 635,
+              "trigger_body_angle_deg": 103.71042960618155,
+              "recorder_continuity_segment": 0,
+              "requested_pre_start_captured_at": 93308.07278461076,
+              "requested_post_end_captured_at": 93312.07278461076,
+              "pinned_pre_frames": 0,
+              "first_pinned_captured_at": 93310.07278461076,
+              "last_pinned_captured_at": 93311.87275070764,
+              "pinned_post_frames": 7,
+              "end_reason": "requested_source_time_elapsed",
+              "capacity_truncated": false,
+              "post_window_observation_finished": true
+            },
+            "counts": {
+              "eligible_calls": 40,
+              "pin_triggers": 1,
+              "sampled": 15,
+              "rate_limited": 25
+            }
+          }
+        ],
+        "coverage_complete": false,
+        "coverage_scope": "Distance-filtered, source-time-subsampled bounded rings; evictions and gaps are not reconstructable",
+        "pixel_scope": "Exact unscaled RGB scene crops; neither full source images nor model observations",
+        "measurement_scope": "Image geometry only; no terrain, contact, airborne state, action causality or reward conclusion",
+        "memory_scope": "Budget covers owned crop arrays; Python metadata and caller-owned source frames are separate"
+      }
+    },
+    {
+      "iteration": 2,
+      "episode_id": 3,
+      "stream_epoch": 2,
+      "input_frames": 79,
+      "summary": {
+        "schema_version": 1,
+        "kind": "bounded_source_scene_crops",
+        "enabled": true,
+        "native_shape_hwc": [
+          540,
+          1200,
+          3
+        ],
+        "crop_xyxy": [
+          64,
+          90,
+          600,
+          386
+        ],
+        "sample_hz_upper_bound_per_contiguous_context": null,
+        "periodic_sample_hz_upper_bound": 5.0,
+        "maximum_extra_trigger_samples_per_region": 1,
+        "pin_first_tilt_window": true,
+        "pin_window_seconds_each_side": 2.0,
+        "pin_abs_angle_deg": 45.0,
+        "pin_scope": "Sampling trigger only, not risk, contact or reward; first eligible high-tilt frame may override the periodic sampler once per region",
+        "maximum_observed_call_gap_seconds": 0.25,
+        "max_owned_crop_bytes": 100663296,
+        "retained_crop_bytes": 15230976,
+        "high_water_crop_bytes": 15230976,
+        "retained_frames": 32,
+        "counts": {
+          "observed_calls": 79,
+          "sampled": 32,
+          "rate_limited": 47,
+          "pin_triggers": 1,
+          "pin_trigger_sample_overrides": 1,
+          "source_time_gaps": 1,
+          "temporal_breaks": 1
+        },
+        "regions": [
+          {
+            "index": 0,
+            "distance_bounds_m_inclusive": [
+              0.0,
+              10000.0
+            ],
+            "capacity_frames": 211,
+            "retained_frames": 32,
+            "rolling_tail_frames": 16,
+            "pinned_frames": 16,
+            "pin_capacity_frames": 105,
+            "pin": {
+              "status": "interrupted",
+              "triggered": true,
+              "pre_window_omitted_capacity": 0,
+              "post_window_omitted_capacity": 0,
+              "trigger_frame_retained": true,
+              "trigger_captured_at": 93391.73915524103,
+              "trigger_source_sequence_id": 2428,
+              "trigger_body_angle_deg": 50.23143371934433,
+              "recorder_continuity_segment": 0,
+              "requested_pre_start_captured_at": 93389.73915524103,
+              "requested_post_end_captured_at": 93393.73915524103,
+              "first_pinned_captured_at": 93389.73984427072,
+              "pinned_pre_frames": 8,
+              "last_pinned_captured_at": 93393.63912934877,
+              "pinned_post_frames": 7,
+              "end_reason": "source_time_gap",
+              "capacity_truncated": false,
+              "post_window_observation_finished": false
+            },
+            "counts": {
+              "eligible_calls": 79,
+              "sampled": 32,
+              "rate_limited": 47,
+              "pin_triggers": 1,
+              "pin_trigger_sample_overrides": 1
+            }
+          }
+        ],
+        "coverage_complete": false,
+        "coverage_scope": "Distance-filtered, source-time-subsampled bounded rings; evictions and gaps are not reconstructable",
+        "pixel_scope": "Exact unscaled RGB scene crops; neither full source images nor model observations",
+        "measurement_scope": "Image geometry only; no terrain, contact, airborne state, action causality or reward conclusion",
+        "memory_scope": "Budget covers owned crop arrays; Python metadata and caller-owned source frames are separate"
+      }
+    },
+    {
+      "iteration": 3,
+      "episode_id": 1,
+      "stream_epoch": 0,
+      "input_frames": 39,
+      "summary": {
+        "schema_version": 1,
+        "kind": "bounded_source_scene_crops",
+        "enabled": true,
+        "native_shape_hwc": [
+          540,
+          1200,
+          3
+        ],
+        "crop_xyxy": [
+          64,
+          90,
+          600,
+          386
+        ],
+        "sample_hz_upper_bound_per_contiguous_context": null,
+        "periodic_sample_hz_upper_bound": 5.0,
+        "maximum_extra_trigger_samples_per_region": 1,
+        "pin_first_tilt_window": true,
+        "pin_window_seconds_each_side": 2.0,
+        "pin_abs_angle_deg": 45.0,
+        "pin_scope": "Sampling trigger only, not risk, contact or reward; first eligible high-tilt frame may override the periodic sampler once per region",
+        "maximum_observed_call_gap_seconds": 0.25,
+        "max_owned_crop_bytes": 100663296,
+        "retained_crop_bytes": 7615488,
+        "high_water_crop_bytes": 7615488,
+        "retained_frames": 16,
+        "counts": {
+          "observed_calls": 39,
+          "sampled": 16,
+          "rate_limited": 23,
+          "pin_triggers": 1,
+          "pin_trigger_sample_overrides": 1
+        },
+        "regions": [
+          {
+            "index": 0,
+            "distance_bounds_m_inclusive": [
+              0.0,
+              10000.0
+            ],
+            "capacity_frames": 211,
+            "retained_frames": 16,
+            "rolling_tail_frames": 5,
+            "pinned_frames": 11,
+            "pin_capacity_frames": 105,
+            "pin": {
+              "status": "collecting",
+              "triggered": true,
+              "pre_window_omitted_capacity": 0,
+              "post_window_omitted_capacity": 0,
+              "trigger_frame_retained": true,
+              "trigger_captured_at": 93282.10606665231,
+              "trigger_source_sequence_id": 2300,
+              "trigger_body_angle_deg": 46.82361065291651,
+              "recorder_continuity_segment": 0,
+              "requested_pre_start_captured_at": 93280.10606665231,
+              "requested_post_end_captured_at": 93284.10606665231,
+              "first_pinned_captured_at": 93280.1062576256,
+              "pinned_pre_frames": 8,
+              "last_pinned_captured_at": 93282.60600657083,
+              "pinned_post_frames": 2,
+              "capacity_truncated": false,
+              "post_window_observation_finished": false
+            },
+            "counts": {
+              "eligible_calls": 39,
+              "sampled": 16,
+              "rate_limited": 23,
+              "pin_triggers": 1,
+              "pin_trigger_sample_overrides": 1
+            }
+          }
+        ],
+        "coverage_complete": false,
+        "coverage_scope": "Distance-filtered, source-time-subsampled bounded rings; evictions and gaps are not reconstructable",
+        "pixel_scope": "Exact unscaled RGB scene crops; neither full source images nor model observations",
+        "measurement_scope": "Image geometry only; no terrain, contact, airborne state, action causality or reward conclusion",
+        "memory_scope": "Budget covers owned crop arrays; Python metadata and caller-owned source frames are separate"
+      }
+    },
+    {
+      "iteration": 3,
+      "episode_id": 2,
+      "stream_epoch": 1,
+      "input_frames": 40,
+      "summary": {
+        "schema_version": 1,
+        "kind": "bounded_source_scene_crops",
+        "enabled": true,
+        "native_shape_hwc": [
+          540,
+          1200,
+          3
+        ],
+        "crop_xyxy": [
+          64,
+          90,
+          600,
+          386
+        ],
+        "sample_hz_upper_bound_per_contiguous_context": null,
+        "periodic_sample_hz_upper_bound": 5.0,
+        "maximum_extra_trigger_samples_per_region": 1,
+        "pin_first_tilt_window": true,
+        "pin_window_seconds_each_side": 2.0,
+        "pin_abs_angle_deg": 45.0,
+        "pin_scope": "Sampling trigger only, not risk, contact or reward; first eligible high-tilt frame may override the periodic sampler once per region",
+        "maximum_observed_call_gap_seconds": 0.25,
+        "max_owned_crop_bytes": 100663296,
+        "retained_crop_bytes": 7139520,
+        "high_water_crop_bytes": 7139520,
+        "retained_frames": 15,
+        "counts": {
+          "observed_calls": 40,
+          "pin_triggers": 1,
+          "sampled": 15,
+          "rate_limited": 25
+        },
+        "regions": [
+          {
+            "index": 0,
+            "distance_bounds_m_inclusive": [
+              0.0,
+              10000.0
+            ],
+            "capacity_frames": 211,
+            "retained_frames": 15,
+            "rolling_tail_frames": 7,
+            "pinned_frames": 8,
+            "pin_capacity_frames": 105,
+            "pin": {
+              "status": "window_elapsed",
+              "triggered": true,
+              "pre_window_omitted_capacity": 0,
+              "post_window_omitted_capacity": 0,
+              "trigger_frame_retained": true,
+              "trigger_captured_at": 93310.07278461076,
+              "trigger_source_sequence_id": 635,
+              "trigger_body_angle_deg": 103.71042960618155,
+              "recorder_continuity_segment": 0,
+              "requested_pre_start_captured_at": 93308.07278461076,
+              "requested_post_end_captured_at": 93312.07278461076,
+              "pinned_pre_frames": 0,
+              "first_pinned_captured_at": 93310.07278461076,
+              "last_pinned_captured_at": 93311.87275070764,
+              "pinned_post_frames": 7,
+              "end_reason": "requested_source_time_elapsed",
+              "capacity_truncated": false,
+              "post_window_observation_finished": true
+            },
+            "counts": {
+              "eligible_calls": 40,
+              "pin_triggers": 1,
+              "sampled": 15,
+              "rate_limited": 25
+            }
+          }
+        ],
+        "coverage_complete": false,
+        "coverage_scope": "Distance-filtered, source-time-subsampled bounded rings; evictions and gaps are not reconstructable",
+        "pixel_scope": "Exact unscaled RGB scene crops; neither full source images nor model observations",
+        "measurement_scope": "Image geometry only; no terrain, contact, airborne state, action causality or reward conclusion",
+        "memory_scope": "Budget covers owned crop arrays; Python metadata and caller-owned source frames are separate"
+      }
+    },
+    {
+      "iteration": 3,
+      "episode_id": 3,
+      "stream_epoch": 2,
+      "input_frames": 79,
+      "summary": {
+        "schema_version": 1,
+        "kind": "bounded_source_scene_crops",
+        "enabled": true,
+        "native_shape_hwc": [
+          540,
+          1200,
+          3
+        ],
+        "crop_xyxy": [
+          64,
+          90,
+          600,
+          386
+        ],
+        "sample_hz_upper_bound_per_contiguous_context": null,
+        "periodic_sample_hz_upper_bound": 5.0,
+        "maximum_extra_trigger_samples_per_region": 1,
+        "pin_first_tilt_window": true,
+        "pin_window_seconds_each_side": 2.0,
+        "pin_abs_angle_deg": 45.0,
+        "pin_scope": "Sampling trigger only, not risk, contact or reward; first eligible high-tilt frame may override the periodic sampler once per region",
+        "maximum_observed_call_gap_seconds": 0.25,
+        "max_owned_crop_bytes": 100663296,
+        "retained_crop_bytes": 15230976,
+        "high_water_crop_bytes": 15230976,
+        "retained_frames": 32,
+        "counts": {
+          "observed_calls": 79,
+          "sampled": 32,
+          "rate_limited": 47,
+          "pin_triggers": 1,
+          "pin_trigger_sample_overrides": 1,
+          "source_time_gaps": 1,
+          "temporal_breaks": 1
+        },
+        "regions": [
+          {
+            "index": 0,
+            "distance_bounds_m_inclusive": [
+              0.0,
+              10000.0
+            ],
+            "capacity_frames": 211,
+            "retained_frames": 32,
+            "rolling_tail_frames": 16,
+            "pinned_frames": 16,
+            "pin_capacity_frames": 105,
+            "pin": {
+              "status": "interrupted",
+              "triggered": true,
+              "pre_window_omitted_capacity": 0,
+              "post_window_omitted_capacity": 0,
+              "trigger_frame_retained": true,
+              "trigger_captured_at": 93391.73915524103,
+              "trigger_source_sequence_id": 2428,
+              "trigger_body_angle_deg": 50.23143371934433,
+              "recorder_continuity_segment": 0,
+              "requested_pre_start_captured_at": 93389.73915524103,
+              "requested_post_end_captured_at": 93393.73915524103,
+              "first_pinned_captured_at": 93389.73984427072,
+              "pinned_pre_frames": 8,
+              "last_pinned_captured_at": 93393.63912934877,
+              "pinned_post_frames": 7,
+              "end_reason": "source_time_gap",
+              "capacity_truncated": false,
+              "post_window_observation_finished": false
+            },
+            "counts": {
+              "eligible_calls": 79,
+              "sampled": 32,
+              "rate_limited": 47,
+              "pin_triggers": 1,
+              "pin_trigger_sample_overrides": 1
+            }
+          }
+        ],
+        "coverage_complete": false,
+        "coverage_scope": "Distance-filtered, source-time-subsampled bounded rings; evictions and gaps are not reconstructable",
+        "pixel_scope": "Exact unscaled RGB scene crops; neither full source images nor model observations",
+        "measurement_scope": "Image geometry only; no terrain, contact, airborne state, action causality or reward conclusion",
+        "memory_scope": "Budget covers owned crop arrays; Python metadata and caller-owned source frames are separate"
+      }
+    },
+    {
+      "iteration": 4,
+      "episode_id": 1,
+      "stream_epoch": 0,
+      "input_frames": 39,
+      "summary": {
+        "schema_version": 1,
+        "kind": "bounded_source_scene_crops",
+        "enabled": true,
+        "native_shape_hwc": [
+          540,
+          1200,
+          3
+        ],
+        "crop_xyxy": [
+          64,
+          90,
+          600,
+          386
+        ],
+        "sample_hz_upper_bound_per_contiguous_context": null,
+        "periodic_sample_hz_upper_bound": 5.0,
+        "maximum_extra_trigger_samples_per_region": 1,
+        "pin_first_tilt_window": true,
+        "pin_window_seconds_each_side": 2.0,
+        "pin_abs_angle_deg": 45.0,
+        "pin_scope": "Sampling trigger only, not risk, contact or reward; first eligible high-tilt frame may override the periodic sampler once per region",
+        "maximum_observed_call_gap_seconds": 0.25,
+        "max_owned_crop_bytes": 100663296,
+        "retained_crop_bytes": 7615488,
+        "high_water_crop_bytes": 7615488,
+        "retained_frames": 16,
+        "counts": {
+          "observed_calls": 39,
+          "sampled": 16,
+          "rate_limited": 23,
+          "pin_triggers": 1,
+          "pin_trigger_sample_overrides": 1
+        },
+        "regions": [
+          {
+            "index": 0,
+            "distance_bounds_m_inclusive": [
+              0.0,
+              10000.0
+            ],
+            "capacity_frames": 211,
+            "retained_frames": 16,
+            "rolling_tail_frames": 5,
+            "pinned_frames": 11,
+            "pin_capacity_frames": 105,
+            "pin": {
+              "status": "collecting",
+              "triggered": true,
+              "pre_window_omitted_capacity": 0,
+              "post_window_omitted_capacity": 0,
+              "trigger_frame_retained": true,
+              "trigger_captured_at": 93282.10606665231,
+              "trigger_source_sequence_id": 2300,
+              "trigger_body_angle_deg": 46.82361065291651,
+              "recorder_continuity_segment": 0,
+              "requested_pre_start_captured_at": 93280.10606665231,
+              "requested_post_end_captured_at": 93284.10606665231,
+              "first_pinned_captured_at": 93280.1062576256,
+              "pinned_pre_frames": 8,
+              "last_pinned_captured_at": 93282.60600657083,
+              "pinned_post_frames": 2,
+              "capacity_truncated": false,
+              "post_window_observation_finished": false
+            },
+            "counts": {
+              "eligible_calls": 39,
+              "sampled": 16,
+              "rate_limited": 23,
+              "pin_triggers": 1,
+              "pin_trigger_sample_overrides": 1
+            }
+          }
+        ],
+        "coverage_complete": false,
+        "coverage_scope": "Distance-filtered, source-time-subsampled bounded rings; evictions and gaps are not reconstructable",
+        "pixel_scope": "Exact unscaled RGB scene crops; neither full source images nor model observations",
+        "measurement_scope": "Image geometry only; no terrain, contact, airborne state, action causality or reward conclusion",
+        "memory_scope": "Budget covers owned crop arrays; Python metadata and caller-owned source frames are separate"
+      }
+    },
+    {
+      "iteration": 4,
+      "episode_id": 2,
+      "stream_epoch": 1,
+      "input_frames": 40,
+      "summary": {
+        "schema_version": 1,
+        "kind": "bounded_source_scene_crops",
+        "enabled": true,
+        "native_shape_hwc": [
+          540,
+          1200,
+          3
+        ],
+        "crop_xyxy": [
+          64,
+          90,
+          600,
+          386
+        ],
+        "sample_hz_upper_bound_per_contiguous_context": null,
+        "periodic_sample_hz_upper_bound": 5.0,
+        "maximum_extra_trigger_samples_per_region": 1,
+        "pin_first_tilt_window": true,
+        "pin_window_seconds_each_side": 2.0,
+        "pin_abs_angle_deg": 45.0,
+        "pin_scope": "Sampling trigger only, not risk, contact or reward; first eligible high-tilt frame may override the periodic sampler once per region",
+        "maximum_observed_call_gap_seconds": 0.25,
+        "max_owned_crop_bytes": 100663296,
+        "retained_crop_bytes": 7139520,
+        "high_water_crop_bytes": 7139520,
+        "retained_frames": 15,
+        "counts": {
+          "observed_calls": 40,
+          "pin_triggers": 1,
+          "sampled": 15,
+          "rate_limited": 25
+        },
+        "regions": [
+          {
+            "index": 0,
+            "distance_bounds_m_inclusive": [
+              0.0,
+              10000.0
+            ],
+            "capacity_frames": 211,
+            "retained_frames": 15,
+            "rolling_tail_frames": 7,
+            "pinned_frames": 8,
+            "pin_capacity_frames": 105,
+            "pin": {
+              "status": "window_elapsed",
+              "triggered": true,
+              "pre_window_omitted_capacity": 0,
+              "post_window_omitted_capacity": 0,
+              "trigger_frame_retained": true,
+              "trigger_captured_at": 93310.07278461076,
+              "trigger_source_sequence_id": 635,
+              "trigger_body_angle_deg": 103.71042960618155,
+              "recorder_continuity_segment": 0,
+              "requested_pre_start_captured_at": 93308.07278461076,
+              "requested_post_end_captured_at": 93312.07278461076,
+              "pinned_pre_frames": 0,
+              "first_pinned_captured_at": 93310.07278461076,
+              "last_pinned_captured_at": 93311.87275070764,
+              "pinned_post_frames": 7,
+              "end_reason": "requested_source_time_elapsed",
+              "capacity_truncated": false,
+              "post_window_observation_finished": true
+            },
+            "counts": {
+              "eligible_calls": 40,
+              "pin_triggers": 1,
+              "sampled": 15,
+              "rate_limited": 25
+            }
+          }
+        ],
+        "coverage_complete": false,
+        "coverage_scope": "Distance-filtered, source-time-subsampled bounded rings; evictions and gaps are not reconstructable",
+        "pixel_scope": "Exact unscaled RGB scene crops; neither full source images nor model observations",
+        "measurement_scope": "Image geometry only; no terrain, contact, airborne state, action causality or reward conclusion",
+        "memory_scope": "Budget covers owned crop arrays; Python metadata and caller-owned source frames are separate"
+      }
+    },
+    {
+      "iteration": 4,
+      "episode_id": 3,
+      "stream_epoch": 2,
+      "input_frames": 79,
+      "summary": {
+        "schema_version": 1,
+        "kind": "bounded_source_scene_crops",
+        "enabled": true,
+        "native_shape_hwc": [
+          540,
+          1200,
+          3
+        ],
+        "crop_xyxy": [
+          64,
+          90,
+          600,
+          386
+        ],
+        "sample_hz_upper_bound_per_contiguous_context": null,
+        "periodic_sample_hz_upper_bound": 5.0,
+        "maximum_extra_trigger_samples_per_region": 1,
+        "pin_first_tilt_window": true,
+        "pin_window_seconds_each_side": 2.0,
+        "pin_abs_angle_deg": 45.0,
+        "pin_scope": "Sampling trigger only, not risk, contact or reward; first eligible high-tilt frame may override the periodic sampler once per region",
+        "maximum_observed_call_gap_seconds": 0.25,
+        "max_owned_crop_bytes": 100663296,
+        "retained_crop_bytes": 15230976,
+        "high_water_crop_bytes": 15230976,
+        "retained_frames": 32,
+        "counts": {
+          "observed_calls": 79,
+          "sampled": 32,
+          "rate_limited": 47,
+          "pin_triggers": 1,
+          "pin_trigger_sample_overrides": 1,
+          "source_time_gaps": 1,
+          "temporal_breaks": 1
+        },
+        "regions": [
+          {
+            "index": 0,
+            "distance_bounds_m_inclusive": [
+              0.0,
+              10000.0
+            ],
+            "capacity_frames": 211,
+            "retained_frames": 32,
+            "rolling_tail_frames": 16,
+            "pinned_frames": 16,
+            "pin_capacity_frames": 105,
+            "pin": {
+              "status": "interrupted",
+              "triggered": true,
+              "pre_window_omitted_capacity": 0,
+              "post_window_omitted_capacity": 0,
+              "trigger_frame_retained": true,
+              "trigger_captured_at": 93391.73915524103,
+              "trigger_source_sequence_id": 2428,
+              "trigger_body_angle_deg": 50.23143371934433,
+              "recorder_continuity_segment": 0,
+              "requested_pre_start_captured_at": 93389.73915524103,
+              "requested_post_end_captured_at": 93393.73915524103,
+              "first_pinned_captured_at": 93389.73984427072,
+              "pinned_pre_frames": 8,
+              "last_pinned_captured_at": 93393.63912934877,
+              "pinned_post_frames": 7,
+              "end_reason": "source_time_gap",
+              "capacity_truncated": false,
+              "post_window_observation_finished": false
+            },
+            "counts": {
+              "eligible_calls": 79,
+              "sampled": 32,
+              "rate_limited": 47,
+              "pin_triggers": 1,
+              "pin_trigger_sample_overrides": 1
+            }
+          }
+        ],
+        "coverage_complete": false,
+        "coverage_scope": "Distance-filtered, source-time-subsampled bounded rings; evictions and gaps are not reconstructable",
+        "pixel_scope": "Exact unscaled RGB scene crops; neither full source images nor model observations",
+        "measurement_scope": "Image geometry only; no terrain, contact, airborne state, action causality or reward conclusion",
+        "memory_scope": "Budget covers owned crop arrays; Python metadata and caller-owned source frames are separate"
+      }
+    }
+  ],
+  "limitations": [
+    "No live native pipeline, lease, frame-age or scheduling admission is established by this isolated benchmark.",
+    "PNG decode, metadata join, optional state inference, hashing and correctness checks occur outside record() timing.",
+    "Repeated offline calls use decoded warm frames without simultaneous live pipeline contention; long-run scheduling tails remain unmeasured.",
+    "Export encoding/disk timing is measured separately with caller-asserted stopped=True; no device operation occurs.",
+    "Wall minus calling-thread CPU is not evidence of a specific host/producer/transport cause.",
+    "These older frames do not cover run026/027 target trajectories and do not validate a reward or contact estimator.",
+    "Numeric state confidence missing from the archive is never filled by treating state_confident=true as1.0."
+  ],
+  "dataset_provenance": {
+    "path": "artifacts/pipeline-repair-20261122/trajectory-evidence-checks/archive-pinned-final/dataset-provenance.json",
+    "sha256": "b22c1292afe857e972aa0fe13d8a267b503ec4c8e838e809b9a336db864eca86",
+    "bytes": 415749
+  }
+}

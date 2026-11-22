@@ -117,7 +117,7 @@ def test_failed_cleanup_never_permits_image_export(clocked_env, tmp_path):
         raise RuntimeError("release was not acknowledged")
 
     env.transport.release = fail_release
-    with pytest.raises(RuntimeError, match="release was not acknowledged"):
+    with pytest.raises(LiveEnvironmentError, match="cannot confirm the failed release acknowledgement"):
         env.close()
     with pytest.raises(LiveEnvironmentError, match="completed environment cleanup"):
         env.save_failure_frames(tmp_path / "failure-frames")

@@ -284,8 +284,40 @@ def _install_collection_stage_hooks(profile, training, model_class, env_class, i
  return restore
 
 
+def _export_trajectory_evidence(env, directory, *, collection_passed):
+ archive=env.save_trajectory_evidence(directory)
+ manifest_file=directory/'manifest.json'
+ # A successful collection is not proof of a checkpointed PPO update.
+ # Match source IDs/epoch/index to completed events in downstream analysis.
+ return {'directory':str(directory),'collection_passed':collection_passed,
+     'training_status':'not_asserted_by_diagnostic_archive','manifest_file':str(manifest_file),
+     'manifest_sha256':_sha256(manifest_file),'retained_frames':archive['retained_frames'],
+     'retained_crop_bytes':archive['retained_crop_bytes'],'counts':archive['counts'],
+     'export_complete':archive['export_complete'],'coverage_complete':False}
+
+
+def _record_final_trajectory_evidence(run, env, collections):
+ """Recover a failed collection's ring only after close confirms release."""
+ if getattr(env,'_trajectory_evidence',None) is None or not getattr(env,'_closed',False):return
+ last=collections[-1] if collections else {}
+ if (last.get('trajectory_evidence') or {}).get('export_complete') is True:return
+ try:
+  report=_export_trajectory_evidence(env,run/'trajectory-evidence'/'final-cleanup',
+      collection_passed=last.get('passed'))
+ except BaseException as error:
+  report={'available':False,'error_type':_diagnostic_error_type(error)}
+ report['collection_index']=len(collections)-1 if collections else None
+ _atomic_write_diagnostics(run/'trajectory-evidence-final.json',report)
+
+
 def _record_collection_profile(run, env, record, *, gc_events, inference, image_copy, collections, diagnostic_errors, stages=None):
  """Never replace a collector result/error with a post-halt reporting failure."""
+ if getattr(env,'_trajectory_evidence',None) is not None:
+  try:
+   directory=run/'trajectory-evidence'/f'collection-{len(collections):04d}'
+   record['trajectory_evidence']=_export_trajectory_evidence(env,directory,collection_passed=record['passed'])
+  except BaseException as error:
+   record['trajectory_evidence']={'available':False,'error_type':_diagnostic_error_type(error)}
  try:
   record['capture_diagnostics']=_export_capture_diagnostics(
       run,env,collection_index=len(collections),passed=record['passed'])
@@ -1194,6 +1226,7 @@ def main():
   try:
    env=last_environment[0]
    if env is not None and getattr(env,'_closed',False) is True:
+    _record_final_trajectory_evidence(run,env,collections)
     _atomic_write_diagnostics(run/'runtime-profile-stages-final.json',stages.snapshot(env))
   except BaseException:pass
 

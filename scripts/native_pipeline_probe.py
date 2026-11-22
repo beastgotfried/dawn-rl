@@ -18,6 +18,7 @@ from pathlib import Path
 import signal
 import threading
 import time
+import weakref
 
 
 def digest(path):
@@ -31,6 +32,15 @@ def diagnostic_error_type(error):
         if isinstance(error, kind):
             return kind.__name__
     return 'ExternalError'
+
+
+def export_trajectory_evidence(env, directory):
+    archive = env.save_trajectory_evidence(directory)
+    return {'manifest_file': str(directory/'manifest.json'),
+            'manifest_sha256': digest(directory/'manifest.json'),
+            'retained_frames': archive['retained_frames'], 'counts': archive['counts'],
+            'export_complete': archive['export_complete'], 'coverage_complete': False,
+            'optimizer_updates': 0, 'scope': 'diagnostic no-learning collection'}
 
 
 def main():
@@ -175,6 +185,7 @@ def main():
 
     env = transport = None
     exported_perception_epochs = set()
+    last_exported_recorder = None
 
     def export_perception_trace():
         if env is None or not config['environment'].get('diagnostic_trace'):
@@ -200,7 +211,9 @@ def main():
         transport = factory()
         env = LiveRaceEnv(transport, vision, reward, hud,
                           timing=timing, config=environment, controls=controls,
-                          transport_factory=factory, visual_reward=visual)
+                          transport_factory=factory, visual_reward=visual,
+                          **({'trajectory_evidence_config':config['trajectory_evidence']}
+                             if 'trajectory_evidence' in config else {}))
         if args.diagnostic_stages:
             env.step = measured('environment_step', env.step)
             env._advance_reward = measured('visual_reward', env._advance_reward)
@@ -210,6 +223,12 @@ def main():
             metrics = {**env.metrics(), **rollout.metrics, 'transitions': rollout.batch.size}
             failures = validate_measurements(metrics, timing=TimingConfig(**config['timing']))
             record = {'index': index, 'metrics': metrics, 'passed': not failures, 'failures': failures}
+            if getattr(env, '_trajectory_evidence', None) is not None:
+                directory=args.output/'trajectory-evidence'/f'collection-{index:04d}'
+                record['trajectory_evidence']=export_trajectory_evidence(env,directory)
+                # Do not retain the previous episode's pixel budget through
+                # reset while the next recorder is collecting another one.
+                last_exported_recorder=weakref.ref(env._trajectory_evidence)
             report['episodes'].append(record)
             if config['environment'].get('diagnostic_trace'):
                 read_diagnostic('post_halt_perception_tail', lambda: env.capture.recent_metadata())
@@ -249,6 +268,13 @@ def main():
                 report['environment_closed'] = True
             except BaseException as exc:
                 report.update(environment_closed=False, passed=False, cleanup_error_type=diagnostic_error_type(exc))
+            if (getattr(env, '_trajectory_evidence', None) is not None
+                    and (last_exported_recorder is None
+                         or env._trajectory_evidence is not last_exported_recorder())):
+                # Retain accepted pre-failure frames if mandatory close now
+                # confirms release; the env still enforces its stopped gate.
+                read_diagnostic('final_trajectory_evidence', lambda: export_trajectory_evidence(
+                    env, args.output/'trajectory-evidence'/'final-cleanup'))
             read_diagnostic('cleanup_transport_diagnostics', lambda: _transport_diagnostics(env.transport))
             if config['environment'].get('diagnostic_trace'):
                 read_diagnostic('post_cleanup_perception_tail', lambda: env.capture.recent_metadata())

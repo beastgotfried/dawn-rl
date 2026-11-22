@@ -1,0 +1,167 @@
+{
+  "schema_version": 1,
+  "kind": "optional_trajectory_evidence_offline_readiness",
+  "created_at_utc": "2026-11-22T13:51:23.195803+00:00",
+  "status": "offline_checks_passed_native_admission_pending",
+  "production_configuration": {
+    "path": "configs/hcr-live-10hz-visual-v5.json",
+    "sha256": "8ffe334c9503298d1e8fffaf76af925b281a2f8599ce6f798e938128e69d40d3"
+  },
+  "prepared_configuration": {
+    "path": "configs/hcr-live-10hz-visual-v5-evidence.json",
+    "sha256": "be7a6b720984450235cc9ec48bc9ae83f53e34f23d89bea4982371b859fe532f"
+  },
+  "changed_sections": [
+    "trajectory_evidence"
+  ],
+  "candidate_settings": {
+    "enabled": true,
+    "max_bytes": 100663296,
+    "sample_hz": 5.0,
+    "regions": [
+      [
+        0.0,
+        30.0
+      ],
+      [
+        120.0,
+        180.0
+      ],
+      [
+        500.0,
+        550.0
+      ]
+    ],
+    "pin_first_tilt_window": true,
+    "pin_window_seconds": 2.0,
+    "pin_abs_angle_deg": 45.0
+  },
+  "source_files": [
+    {
+      "path": "src/dawn_rl/trajectory_evidence.py",
+      "sha256": "46aa2428f15a598b80c46b35f06244f514a79519de8815b4c577e67b7614e2ff"
+    },
+    {
+      "path": "src/dawn_rl/live_env.py",
+      "sha256": "90b65a83b0ad327fd6b9130ce4f23cf0671e81c76840434680af141990441c66"
+    },
+    {
+      "path": "src/dawn_rl/live_cli.py",
+      "sha256": "adb23f667c6082568e10ff760a6b1c02b3db455ca4900e12c9d3ce7a98a1b2ca"
+    },
+    {
+      "path": "scripts/native_pipeline_probe.py",
+      "sha256": "20b9cde729f2659d6d989dcd2a30071972a6f7479e5541b5a081471de2d215bd"
+    },
+    {
+      "path": "scripts/hcr_monitor/launch_recovered_training.py",
+      "sha256": "b7b53bd2a8f24c02264dbc5bd61c33f9502ca406ac81fa0872e482bd074d300f"
+    },
+    {
+      "path": "tests/test_trajectory_evidence.py",
+      "sha256": "c1a2a9cdb2669fc972c028df249cae3b9d89ced07687b4167277e2ac612867d0"
+    },
+    {
+      "path": "tests/test_live_trajectory_evidence.py",
+      "sha256": "8e8db840add71f3365da6237a69703f6e026da216873b2517c093a2f69d1e7f6"
+    },
+    {
+      "path": "tests/test_live_failure_frames.py",
+      "sha256": "ef90d4015fc73cfeb6e8bad5a3e65487b1fbb426b2d2001716d1d5b4fea499be"
+    },
+    {
+      "path": "tests/test_launcher_stage_diagnostics.py",
+      "sha256": "f5aa4d72ed01a726888919e6ba348c997164f479383ee2da0e76bf2cffeb0f86"
+    },
+    {
+      "path": "tests/test_live_cli.py",
+      "sha256": "7e391d51a4e6109701dad63c82880891438aeeb8d71f4a19239879a00672ba7c"
+    },
+    {
+      "path": "tests/test_live_env.py",
+      "sha256": "7b8bf79c1eff8a8c0137d3855255c2218e1052d6c6d382f7c431e72fef0d5306"
+    }
+  ],
+  "tests": {
+    "tests": 261,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "result": {
+      "path": "artifacts/pipeline-repair-20261122/trajectory-evidence-checks/combined-final-v2.xml",
+      "sha256": "c3c3ccae23f26273f80054d0ed868ee66944cd53acdb107bed07077402acdec0"
+    },
+    "baseline_fixture_failure_evidence": {
+      "path": "artifacts/pipeline-repair-20261122/trajectory-evidence-checks/baseline-existing-failures.json",
+      "sha256": "063b3b37caa5c9711808093406ab1a1030493559a858ac737397910fea82d7ed"
+    },
+    "corrected_invocation_error": "An intermediate pytest command named a nonexistent file and exited4 before collecting tests; the recorded final command uses the six actual focused test files."
+  },
+  "benchmark_summary": {
+    "path": "artifacts/pipeline-repair-20261122/trajectory-evidence-checks/archived-benchmark-final-summary.json",
+    "sha256": "ba9a0f4d92e69f35a6b1893bee6ad5fec88aaa79f105329cfd68378c4ed665ff"
+  },
+  "target_pixel_coverage": {
+    "path": "artifacts/pipeline-repair-20261122/trajectory-evidence-checks/target-pixel-coverage.json",
+    "sha256": "e3cbdf6367266b7df00ea6f18442a6f463336ac455d7f63668140c10e8eee931"
+  },
+  "native_admission": {
+    "performed": false,
+    "passed": null,
+    "reason": "Previous fixed window expired and its explicit restart request is consumed. No new request was created."
+  },
+  "new_reward_applied": false,
+  "model_ppo_reward_and_timing_unchanged": true,
+  "completed_window": {
+    "window_id": "20261122T105805447206Z",
+    "cutoff_utc": "2026-11-22T12:58:05.447206+00:00",
+    "state": "completed",
+    "run_dir": "artifacts/hcr-10hz-027",
+    "checkpoint": {
+      "path": "artifacts/hcr-10hz-027/checkpoint-preserved-policy-244.pt",
+      "policy_version": 244,
+      "sha256": "453347253bfeb4e55af1238091afa77f43e2feb5b1149bfc47421d4cd1a7c018"
+    },
+    "checkpoint_hash_verified": true,
+    "scheduled_monitor_enabled": false,
+    "next_monitor_run_at_utc": null,
+    "process_checks": {
+      "trainer": {
+        "pid": 18163,
+        "ps_exit_code": 1,
+        "pid_absent": true
+      },
+      "guardian": {
+        "pid": 96901,
+        "ps_exit_code": 1,
+        "pid_absent": true
+      }
+    },
+    "monitor_verification": {
+      "path": "artifacts/hcr-10hz-027/monitor-verification.json",
+      "sha256": "29fbbdf85050f7e06eac95e3ec92a620bec54eeae27ddb92c6cf5dca46bc8803"
+    },
+    "component_audit_passed": true,
+    "deadline_guardian": {
+      "path": "artifacts/native-session-002/deadline-20261122T105805447206Z.json",
+      "sha256": "180a0b08ace951a2096ac7c382e5b0248e173aa20bac40366024a7aa958f4826"
+    }
+  },
+  "review": {
+    "concrete_finding": "Probe export deduplication held the previous recorder strongly across reset, potentially doubling retained crop storage.",
+    "resolution": "Use a weak reference; independent reviewer checked the fix.",
+    "remaining_control_path_blockers": [],
+    "limitations": [
+      "Archive usefulness, target coverage and zero recorder errors require independent native checks; a timing pass alone is insufficient.",
+      "A harmless earlier tilt may consume a region pin; target capture must be verified.",
+      "A partially written manifest must not be accepted without parsing and verifying image hashes.",
+      "Automatic export requires the generic launcher or native probe; direct CLI alone does not export."
+    ]
+  },
+  "preview": {
+    "operated_by_this_preparation": false,
+    "closed_by_this_preparation": false,
+    "current_live_state_independently_inspected": false
+  },
+  "next_step": "Obtain a new explicit bounded session instruction, then no-learning native evidence admission with exact identities and independent audits before a new fixed training window. No automatic deadline extension or failed-partial learning."
+}

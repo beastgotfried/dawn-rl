@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "created_at_utc": "2026-11-22T13:34:53.973799+00:00",
+  "kind": "pre_recorder_committed_source_failure_audit",
+  "baseline_commit": "25f99b4642c19b3c77be19bf6211a7ba0e0a7a79",
+  "archive_paths": [
+    "src",
+    "tests",
+    "configs",
+    "scripts",
+    "pyproject.toml"
+  ],
+  "source_sha256": {
+    "src/dawn_rl/live_env.py": "7728700922f50bdf09c20d9769e070961cc55b6bfc1a691de5cef8390f599473",
+    "src/dawn_rl/live_cli.py": "2d80f6cd36a291c3f415f2b8ba2d12d87a7e673b968a1be7518adc765d1e684c",
+    "src/dawn_rl/live_training.py": "da33fc41c2b771910c0314bc925508b50ea84db4bbcd1f831d3f2f8214d559b7",
+    "tests/test_live_env.py": "8a188972b320fddfdd920a8703ee7cef73f1bbff4c079736804fff623b590db5",
+    "tests/test_live_cli.py": "143420ab95830f08475cd1ac47cf827c0d640f7b9856d637272c08b753f39ddd",
+    "tests/test_live_failure_frames.py": "a7308d6d75a371f85ab98a7570f11b0cca67b6e8d40059d09b79ea6abfc0fbd6"
+  },
+  "module_imports_verified_inside_temporary_archive": true,
+  "temporary_directory_removed": true,
+  "pytest_exit_code": 1,
+  "wall_seconds": 1.493640166008845,
+  "test_count": 6,
+  "failed_count": 6,
+  "error_count": 0,
+  "cases": [
+    {
+      "test": "tests.test_live_failure_frames::test_failure_pixels_survive_release_and_only_export_after_cleanup",
+      "failed": true,
+      "error": false,
+      "message": "AttributeError: 'LiveRaceEnv' object has no attribute '_close_release_attempted'"
+    },
+    {
+      "test": "tests.test_live_failure_frames::test_failed_cleanup_never_permits_image_export",
+      "failed": true,
+      "error": false,
+      "message": "AttributeError: 'LiveRaceEnv' object has no attribute '_close_release_attempted'"
+    },
+    {
+      "test": "tests.test_live_cli::test_cli_retains_only_allowlisted_prior_collection_failure[True]",
+      "failed": true,
+      "error": false,
+      "message": "AssertionError: assert {'prior_error...n': None, ...} == {'prior_error...reason': None}\n  \n  Omitting 4 identical items, use -vv to show\n  Left contains 1 more item:\n  {'halt_confirmed': False}\n  Use -v to get more diff"
+    },
+    {
+      "test": "tests.test_live_cli::test_cli_retains_only_allowlisted_prior_collection_failure[False]",
+      "failed": true,
+      "error": false,
+      "message": "AssertionError: assert {'prior_error...n': None, ...} == {'prior_error...reason': None}\n  \n  Omitting 4 identical items, use -vv to show\n  Left contains 1 more item:\n  {'halt_confirmed': False}\n  Use -v to get more diff"
+    },
+    {
+      "test": "tests.test_live_env::test_capture_metrics_exclude_menu_and_optimizer_pause_time",
+      "failed": true,
+      "error": false,
+      "message": "AttributeError: 'RaceCapture' object has no attribute '_thread_qos'"
+    },
+    {
+      "test": "tests.test_live_env::test_episode_factory_failure_leaves_old_workers_closed_and_no_new_gameplay",
+      "failed": true,
+      "error": false,
+      "message": "assert (None is None and not True)\n +  where None = <dawn_rl.live_env.LiveRaceEnv object at 0x10af802d0>._decision\n +  and   True = <dawn_rl.live_env.LiveRaceEnv object at 0x10af802d0>._halted"
+    }
+  ],
+  "all_six_failures_reproduced_before_recorder": true,
+  "scope": "Same existing venv, committed baseline sources and tests in temporary git archive; no worktree/source/test/device/monitor mutation. Pytest paths came from archive rather than installed editable checkout."
+}

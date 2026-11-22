@@ -801,11 +801,23 @@ class LiveRaceEnv:
 
     def __init__(self, transport, vision, reward, calibration: HudCalibration,
                  *, timing: TimingConfig | None = None, config: LiveEnvConfig | None = None,
-                 controls: RaceControls | None = None, transport_factory=None, visual_reward=None):
+                 controls: RaceControls | None = None, transport_factory=None, visual_reward=None,
+                 trajectory_evidence_config=None):
         if transport_factory is not None and not callable(transport_factory):
             raise TypeError("transport_factory must be callable")
         self.transport, self.reward = transport, reward
         self.visual_reward = visual_reward
+        self._trajectory_evidence = None
+        if trajectory_evidence_config is not None:
+            from .trajectory_evidence import TrajectoryEvidenceConfig, TrajectoryEvidenceRecorder
+            evidence_config = (TrajectoryEvidenceConfig(**trajectory_evidence_config)
+                               if isinstance(trajectory_evidence_config, dict) else trajectory_evidence_config)
+            if not isinstance(evidence_config, TrajectoryEvidenceConfig):
+                raise TypeError("trajectory_evidence_config must be a validated configuration")
+            if evidence_config.enabled:
+                self._trajectory_evidence = TrajectoryEvidenceRecorder(evidence_config)
+        self._trajectory_record_times = deque(maxlen=2048)
+        self._trajectory_record_errors = 0
         self._transport_factory = transport_factory
         self._vision, self._calibration = vision, calibration
         self.timing, self.config = timing or TimingConfig(), config or LiveEnvConfig()
@@ -919,6 +931,14 @@ class LiveRaceEnv:
         deadline = time.monotonic() + self.config.reset_timeout_seconds
         if not self._stream_retired:
             self._release()
+        # Previous collection export is the caller's stopped-boundary work.
+        # Allocate a fresh bounded recorder before starting the next episode;
+        # a new epoch alone must never silently reset an in-flight archive.
+        evidence = getattr(self, "_trajectory_evidence", None)
+        if evidence is not None:
+            self._trajectory_evidence = type(evidence)(evidence.config)
+            self._trajectory_record_times.clear()
+            self._trajectory_record_errors = 0
         if self._transport_factory is not None and self._episode:
             self._renew_episode_stream(deadline)
         self._lease_expirations = None
@@ -1327,6 +1347,8 @@ class LiveRaceEnv:
             # image if the terminal overlay hides all policy inputs.
             observation = self._copy_images(previous if terminal else sample)
             self._clock_renewal_pending |= clock_renewal
+            if getattr(self, "_trajectory_evidence", None) is not None:
+                self._record_trajectory_evidence(sample, action, info)
             return observation, reward, terminal, truncated, info
         except TerminalBeforeDispatch:
             raise
@@ -1335,6 +1357,47 @@ class LiveRaceEnv:
             self._decision = None
             self._release()
             raise
+
+    def _record_trajectory_evidence(self, sample, action, info):
+        """Copy a bounded optional crop of the actual selected outcome only.
+
+        This does no image encoding, filesystem work, device access or reward
+        inference. Its cost remains inside the unchanged next-action guards.
+        Evidence errors do not change learning rows or hide control failures.
+        """
+        started = time.perf_counter()
+        try:
+            reading = sample.reading
+            self._trajectory_evidence.record(sample.diagnostic_pixels, {
+                "captured_at": sample.captured_at,
+                "source_sequence_id": sample.sequence_id,
+                "stream_epoch": self._stream_epoch,
+                "observation_generation": sample.generation,
+                "history_invalidations": sample.invalidations,
+                "episode_id": self._episode,
+                "index": len(self._actions)-1,
+                "state": reading.state,
+                "state_confidence": getattr(reading, "state_confidence", 0.0),
+                "distance_m": None if info.get("reward_deferred") else info.get("distance_m"),
+                "distance_confidence": info.get("distance_confidence"),
+                "body_angle_deg": info.get("body_angle_deg"),
+                "action": int(action),
+            })
+        except Exception:
+            self._trajectory_record_errors += 1
+        finally:
+            self._trajectory_record_times.append((time.perf_counter()-started)*1000)
+
+    def save_trajectory_evidence(self, directory) -> dict:
+        """Encode retained scene pixels after a verified stopped boundary."""
+        recorder = getattr(self, "_trajectory_evidence", None)
+        if recorder is None:
+            return {"available": False, "reason": "trajectory_evidence_disabled"}
+        stopped = ((self._halted or self._diagnostic_export_ready)
+                   and not self._close_release_failed)
+        if not stopped:
+            raise LiveEnvironmentError("trajectory evidence export requires confirmed stopped controls")
+        return recorder.export(directory, stopped=True)
 
     def _latch_step_failure(self, previous, current, action, error):
         # Preserve evidence BEFORE release/halt/reset changes the current frame.
@@ -1566,6 +1629,14 @@ class LiveRaceEnv:
             wake_lateness = [row[2] for row in rows]
             metrics["control_wake_lateness_p95_ms"] = float(np.percentile(wake_lateness, 95))
             metrics["control_wake_lateness_max_ms"] = float(np.max(wake_lateness))
+        if getattr(self, "_trajectory_evidence", None) is not None:
+            evidence = self._trajectory_evidence.summary()
+            metrics["trajectory_evidence"] = evidence
+            metrics["trajectory_evidence_record_errors"] = self._trajectory_record_errors
+            times = list(self._trajectory_record_times)
+            if times:
+                metrics["trajectory_evidence_record_p95_ms"] = float(np.percentile(times, 95))
+                metrics["trajectory_evidence_record_max_ms"] = max(times)
         return metrics
 
     def close(self):

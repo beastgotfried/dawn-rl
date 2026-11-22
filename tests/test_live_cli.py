@@ -518,6 +518,7 @@ def test_cli_retains_only_allowlisted_prior_collection_failure(tmp_path, monkeyp
         "phase": "inference" if valid else "unknown",
         "completed_partial_steps": 2 if valid else None,
         "termination_reason": None,
+        "halt_confirmed": False,
     }
     assert report["error_type"] == "LiveEnvironmentError"
     assert "private-session-token" not in json.dumps(report)

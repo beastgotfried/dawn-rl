@@ -375,6 +375,8 @@ def clocked_env(monkeypatch):
     env.reward.reset(env._decision.reading, env._decision.captured_at)
     env._episode, env._episode_started, env._next_tick = 1, 100.0, 100.05
     env._halted = env._closed = env._closing = False
+    env._close_release_attempted = env._close_release_failed = False
+    env._diagnostic_export_ready = False
     env._stream_retired = False
     env._clock_renewal_pending = False
     env._held_action, env._held_until, env._lease_expirations = HCRAction.COAST, 0.0, None
@@ -548,10 +550,14 @@ def test_uncertain_distance_is_logged_as_candidate_not_measurement(clocked_env):
 def test_capture_metrics_exclude_menu_and_optimizer_pause_time():
     capture = RaceCapture.__new__(RaceCapture)
     capture._condition = threading.Condition()
+    capture._thread_qos = {}
+    capture._preprocessor = SimpleNamespace(qos={})
+    def metric_row(captured, published, state):
+        return (captured, published, state, (published,)*8, (0.0, 0.0), (None, None, None))
     capture._metrics = deque([
-        (1.0, 1.1, "menu"),
-        *[(10.0 + i / 30, 10.002 + i / 30, "gameplay") for i in range(31)],
-        (20.0, 20.2, "paused"),
+        metric_row(1.0, 1.1, "menu"),
+        *[metric_row(10.0 + i / 30, 10.002 + i / 30, "gameplay") for i in range(31)],
+        metric_row(20.0, 20.2, "paused"),
     ])
     metrics = capture.metrics(started_at=10.0, ended_at=11.0)
     assert metrics["observations_processed"] == 31
@@ -1263,7 +1269,9 @@ def test_episode_factory_failure_leaves_old_workers_closed_and_no_new_gameplay()
             env.reset()
         assert old.closed and not env.capture._thread.is_alive()
         assert created == [] and env.transport is old
-        assert env._decision is None and not env._halted
+        # The already-confirmed halt remains true while the old transport is
+        # retired. Factory failure has not resumed gameplay or opened input.
+        assert env._decision is None and env._halted and env._stream_retired
         diagnostic = env.diagnostics()
         assert diagnostic["failure_kind"] == "stream_renewal"
         assert diagnostic["renewal_stage"] == "transport_create"

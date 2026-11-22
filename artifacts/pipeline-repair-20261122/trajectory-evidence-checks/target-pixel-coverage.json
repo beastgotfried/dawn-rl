@@ -1,0 +1,332 @@
+{
+  "schema_version": 1,
+  "created_at_utc": "2026-11-22T13:38:08.257963+00:00",
+  "scope": "Read-only repository artifact inventory; no device/preview/session operations. External preview storage was not inspected.",
+  "finding": "Exact gameplay pixels for run026 behavior222 and run027 behaviors228/234 are not retained in the inspected repository; scalar transitions cannot reconstruct terrain/contact pixels.",
+  "targets": [
+    {
+      "run": "artifacts/hcr-10hz-026",
+      "behavior_policy": 222,
+      "result_policy": 223,
+      "rollout_index": 11,
+      "maximum_trusted_distance_m": 517.0,
+      "episode": {
+        "row_count": 729,
+        "row_index_bounds": [
+          0,
+          728
+        ],
+        "source_sequence_bounds": [
+          140,
+          4508
+        ],
+        "captured_at_host_monotonic_bounds": [
+          144783.61951393698,
+          144856.4191109619
+        ],
+        "stream_epochs": [
+          12
+        ]
+      },
+      "hill480_to530": {
+        "row_count": 165,
+        "row_index_bounds": [
+          561,
+          727
+        ],
+        "source_sequence_bounds": [
+          3506,
+          4502
+        ],
+        "captured_at_host_monotonic_bounds": [
+          144839.71914691542,
+          144856.31909794424
+        ],
+        "stream_epochs": [
+          12
+        ]
+      },
+      "observed_source_hz": 60.000294124807255,
+      "scheduled_action_hz": 9.99986222717282,
+      "pixel_archive_available_in_repository": false
+    },
+    {
+      "run": "artifacts/hcr-10hz-027",
+      "behavior_policy": 228,
+      "result_policy": 229,
+      "rollout_index": 5,
+      "maximum_trusted_distance_m": 518.0,
+      "episode": {
+        "row_count": 571,
+        "row_index_bounds": [
+          0,
+          570
+        ],
+        "source_sequence_bounds": [
+          133,
+          3553
+        ],
+        "captured_at_host_monotonic_bounds": [
+          145758.76960558508,
+          145815.76941365813
+        ],
+        "stream_epochs": [
+          6
+        ]
+      },
+      "hill480_to530": {
+        "row_count": 76,
+        "row_index_bounds": [
+          486,
+          569
+        ],
+        "source_sequence_bounds": [
+          3049,
+          3547
+        ],
+        "captured_at_host_monotonic_bounds": [
+          145807.36944670294,
+          145815.6692506752
+        ],
+        "stream_epochs": [
+          6
+        ]
+      },
+      "observed_source_hz": 60.00011312091621,
+      "scheduled_action_hz": 9.999673190503376,
+      "pixel_archive_available_in_repository": false
+    },
+    {
+      "run": "artifacts/hcr-10hz-027",
+      "behavior_policy": 234,
+      "result_policy": 235,
+      "rollout_index": 11,
+      "maximum_trusted_distance_m": 538.0,
+      "episode": {
+        "row_count": 914,
+        "row_index_bounds": [
+          0,
+          913
+        ],
+        "source_sequence_bounds": [
+          130,
+          5608
+        ],
+        "captured_at_host_monotonic_bounds": [
+          146008.60325164412,
+          146099.90244073485
+        ],
+        "stream_epochs": [
+          12
+        ]
+      },
+      "hill480_to530": {
+        "row_count": 264,
+        "row_index_bounds": [
+          514,
+          779
+        ],
+        "source_sequence_bounds": [
+          3214,
+          4804
+        ],
+        "captured_at_host_monotonic_bounds": [
+          146060.00259561156,
+          146086.50242871855
+        ],
+        "stream_epochs": [
+          12
+        ]
+      },
+      "observed_source_hz": 60.00020987519031,
+      "scheduled_action_hz": 9.99952899261062,
+      "pixel_archive_available_in_repository": false
+    }
+  ],
+  "capture_metadata": [
+    {
+      "run": "artifacts/hcr-10hz-026",
+      "collection_index": 12,
+      "stream_epoch": 12,
+      "observed_at_utc": "2026-11-22T12:28:58.353476+00:00",
+      "scope": "Scalar timing, source identity and recognition only; no pixel paths, payloads or image hashes",
+      "capture_trace_retained": 36490,
+      "capture_trace_overwritten": 0,
+      "native_geometry_configured_wh": [
+        1200,
+        540
+      ]
+    },
+    {
+      "run": "artifacts/hcr-10hz-027",
+      "collection_index": 21,
+      "stream_epoch": 21,
+      "observed_at_utc": "2026-11-22T12:56:57.454840+00:00",
+      "scope": "Scalar timing, source identity and recognition only; no pixel paths, payloads or image hashes",
+      "capture_trace_retained": 16154,
+      "capture_trace_overwritten": 0,
+      "native_geometry_configured_wh": [
+        1200,
+        540
+      ]
+    }
+  ],
+  "cleanup_images": [
+    {
+      "image": {
+        "path": "artifacts/hcr-10hz-026/post-failure-cleanup-20261122T123643Z/stopped.png",
+        "sha256": "3c4db4c6799da07afd5ee773bb6027642dec2bc1add3eb09df2888613df1a9f6",
+        "bytes": 319077
+      },
+      "size_wh": [
+        1200,
+        540
+      ],
+      "state": "menu",
+      "captured_at_utc": "2026-11-22T12:36:43.745671+00:00",
+      "scope": "Post-run stopped-state evidence, not target gameplay pixels"
+    },
+    {
+      "image": {
+        "path": "artifacts/hcr-10hz-027/normal-completion-cleanup-20261122T125852709739Z/stopped.png",
+        "sha256": "d04a00eadf77583716e3ec38b158868f80ba9a84e2fb2a9b08e12d7f1f9981fe",
+        "bytes": 151312
+      },
+      "size_wh": [
+        1200,
+        540
+      ],
+      "state": "paused",
+      "captured_at_utc": "2026-11-22T12:58:53.355588+00:00",
+      "scope": "Post-run stopped-state evidence, not target gameplay pixels"
+    }
+  ],
+  "older_videos": [
+    {
+      "path": "artifacts/native-session-002/hill-behavior-review.mp4",
+      "bytes": 63231815,
+      "metadata": {
+        "programs": [],
+        "stream_groups": [],
+        "streams": [
+          {
+            "width": 2400,
+            "height": 1080,
+            "r_frame_rate": "60/1",
+            "avg_frame_rate": "7072500/117973",
+            "duration": "62.918933",
+            "nb_frames": "3772"
+          }
+        ],
+        "format": {
+          "duration": "62.918933",
+          "tags": {
+            "creation_time": "2026-11-21T15:02:55.000000Z"
+          }
+        }
+      },
+      "binding_to_target_transitions": null
+    },
+    {
+      "path": "artifacts/live-setup/calibration-race.mp4",
+      "bytes": 236976453,
+      "metadata": {
+        "programs": [],
+        "stream_groups": [],
+        "streams": [
+          {
+            "width": 2400,
+            "height": 1080,
+            "r_frame_rate": "90000/1",
+            "avg_frame_rate": "13410000/392021",
+            "duration": "169.875767",
+            "nb_frames": "5811"
+          }
+        ],
+        "format": {
+          "duration": "169.875767",
+          "tags": {
+            "creation_time": "2026-11-21T10:07:17.000000Z"
+          }
+        }
+      },
+      "binding_to_target_transitions": null
+    },
+    {
+      "path": "artifacts/live-setup/calibration-race.part-002.mp4",
+      "bytes": 28170851,
+      "metadata": {
+        "programs": [],
+        "stream_groups": [],
+        "streams": [
+          {
+            "width": 2400,
+            "height": 1080,
+            "r_frame_rate": "90000/1",
+            "avg_frame_rate": "5428125/166024",
+            "duration": "29.515378",
+            "nb_frames": "965"
+          }
+        ],
+        "format": {
+          "duration": "29.515378",
+          "tags": {
+            "creation_time": "2026-11-21T10:07:47.000000Z"
+          }
+        }
+      },
+      "binding_to_target_transitions": null
+    }
+  ],
+  "source_evidence": [
+    {
+      "path": "artifacts/hcr-10hz-026/events.jsonl",
+      "sha256": "7af394050a25643f6d5ec07af6b7c5670fcf624eb35ff4c7be3aa33f7d82b6d4",
+      "bytes": 21696256
+    },
+    {
+      "path": "artifacts/hcr-10hz-026/configuration.json",
+      "sha256": "8ffe334c9503298d1e8fffaf76af925b281a2f8599ce6f798e938128e69d40d3",
+      "bytes": 2634
+    },
+    {
+      "path": "artifacts/hcr-10hz-026/capture-diagnostics-latest.json",
+      "sha256": "76bed0911981637d8086f6f31a490e08d513aee7ef7c30ad35ec87bcf74c2350",
+      "bytes": 17254936
+    },
+    {
+      "path": "artifacts/hcr-10hz-027/events.jsonl",
+      "sha256": "1d048fdd863a4af2da5e49b6e3ae3b7df1efc3b33abf7d576bf541671f0ac5f0",
+      "bytes": 23037576
+    },
+    {
+      "path": "artifacts/hcr-10hz-027/configuration.json",
+      "sha256": "8ffe334c9503298d1e8fffaf76af925b281a2f8599ce6f798e938128e69d40d3",
+      "bytes": 2634
+    },
+    {
+      "path": "artifacts/hcr-10hz-027/capture-diagnostics-latest.json",
+      "sha256": "826c0a50a699a0a5d2d71a30bb7aea92c6297e406698ea4f9da85bb093ef4d65",
+      "bytes": 9249107
+    }
+  ],
+  "implementation_evidence": [
+    {
+      "path": "scripts/hcr_monitor/launch_recovered_training.py",
+      "symbol": "_export_capture_diagnostics",
+      "meaning": "Exports current-epoch scalar trace to latest file after halt/close; latest is overwritten each collection."
+    },
+    {
+      "path": "src/dawn_rl/live_env.py",
+      "symbol": "_latch_failure_frames/save_failure_frames",
+      "meaning": "At most four frames retained on mechanical fault; not ordinary terminal trajectory archiving."
+    }
+  ],
+  "limitations": [
+    "All selected trajectories have scalar source identity and time; no matching image hash/pixel payload is retained.",
+    "Run026 latest scalar trace covers targetepoch12; run027 latest covers onlyfinalepoch21, not targetepochs6/12.",
+    "The three repository videos report creation dates21November, predating these22November target runs.",
+    "Configured geometry and measured cadence do not substitute for retained selected source pixels.",
+    "No image interpolation, replay reconstruction or synthetic target scene is evidence for the missing frames."
+  ]
+}

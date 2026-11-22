@@ -37,7 +37,7 @@ def read_configuration(path: Path) -> dict:
     keys = {"schema_version", "transport", "timing", "hud_calibration", "race_calibration",
             "controls", "environment", "reward", "ppo"}
     if (not isinstance(payload, dict) or not keys <= set(payload)
-            or set(payload)-keys-{"visual_reward"} or payload["schema_version"] != 1):
+            or set(payload)-keys-{"visual_reward", "trajectory_evidence"} or payload["schema_version"] != 1):
         raise ValueError("live configuration requires schema 1 and all documented fields")
     forbidden = {"authorization", "tls_root_certificates"} & set(payload["transport"])
     if forbidden:
@@ -65,6 +65,9 @@ def read_configuration(path: Path) -> dict:
     if "visual_reward" in payload:
         from .visual_reward import VisualRewardConfig
         VisualRewardConfig(**payload["visual_reward"])
+    if "trajectory_evidence" in payload:
+        from .trajectory_evidence import TrajectoryEvidenceConfig
+        TrajectoryEvidenceConfig(**payload["trajectory_evidence"])
     return payload
 
 
@@ -354,7 +357,9 @@ def main(argv=None) -> int:
                           ProgressReward(**payload["reward"]), HudCalibration(**payload["hud_calibration"]),
                           timing=TimingConfig(**payload["timing"]), config=LiveEnvConfig(**payload["environment"]),
                           controls=RaceControls(**payload["controls"]), transport_factory=create_transport,
-                          visual_reward=visual_reward)
+                          visual_reward=visual_reward,
+                          **({"trajectory_evidence_config": payload["trajectory_evidence"]}
+                             if "trajectory_evidence" in payload else {}))
         rollout = collect_rollout(trainer, env, CollectorConfig(args.validation_steps, 120), stop_event=stop)
         measurements = {**env.metrics(), "transitions": rollout.batch.size}
         failures = validate_measurements(measurements, timing=TimingConfig(**payload["timing"]))

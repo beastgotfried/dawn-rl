@@ -1,0 +1,55 @@
+{
+  "snapshot_transitions": 1723,
+  "rollouts": 3,
+  "checked_deltas": 1723,
+  "mismatches": 0,
+  "exclusions": {
+    "first_measurements": 0,
+    "terminal_transitions": 0,
+    "missing_distance_observations": 3
+  },
+  "distance_scale": 0.1,
+  "passed": true,
+  "component_audit": {
+    "enabled_by_configuration": true,
+    "shaped_transitions": 1723,
+    "component_totals": {
+      "reward_progress": 126.69999999999793,
+      "reward_terminal": -15.0,
+      "reward_refuel": 12.0,
+      "reward_stall": -0.02499014139175415,
+      "reward_topple_risk": -1.4249268770217896
+    },
+    "recorded_total_reward": 122.2500829815844,
+    "refuel_events_detected": 12,
+    "refuel_events_paid": 12,
+    "refuel_reward_total": 12.0,
+    "stall_penalty_total": 0.02499014139175415,
+    "topple_risk_enabled": true,
+    "topple_penalty_total": 1.4249268770217896,
+    "topple_detector_version": 2,
+    "topple_charges_checked": 1723,
+    "topple_confirmations_reconstructed": 71,
+    "maximum_episode_topple_penalty": 0.704291820526123,
+    "maximum_incident_topple_penalty": 0.5,
+    "episode_topple_cap": 1.0,
+    "incident_topple_cap": 0.5,
+    "maximum_episode_stall_penalty": 0.02499014139175415,
+    "episode_stall_cap": 2.0,
+    "deferred_transitions": 0,
+    "evidence_errors": 0,
+    "evidence_error_counts": {},
+    "evidence_error_examples": [],
+    "passed": true,
+    "stall_charges_checked": 1723,
+    "fuel_detections_reconstructed_from_samples": true,
+    "scope": "Independent reconstruction from retained fuel fractions, posture, distance and timestamps; every stall/topple charge including zeros, with source continuity and separate incident/episode topple caps. Not independent source-pixel ground truth. Rollout boundaries are episode resets."
+  },
+  "coverage": {
+    "terminal_distance_unavailable": 3,
+    "terminal_progress_checked": 3
+  },
+  "coverage_complete": true,
+  "fully_verified": true,
+  "scope": "All measurable progress including terminal and missing-distance zero terms, plus first rows with explicit reset baselines. Legacy missing baselines remain unverified; passed only describes checked evidence, fully_verified requires complete baseline coverage."
+}

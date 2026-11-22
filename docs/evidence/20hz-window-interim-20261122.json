@@ -1,0 +1,70 @@
+{
+  "schema_version": 1,
+  "stage": "INTERIM; authorized window still active",
+  "verified_at_utc": "2026-11-22T06:03:33.022522+00:00",
+  "current_window_progress": {
+    "verified_at_utc": "2026-11-22T06:03:33.022522+00:00",
+    "window_id": "20261122T054242979817Z",
+    "runs": [
+      "artifacts/hcr-20hz-020",
+      "artifacts/hcr-20hz-021",
+      "artifacts/hcr-20hz-022"
+    ],
+    "completed_ppo_updates": 2,
+    "trained_transitions": 1543,
+    "checkpoint_policy_version": 167,
+    "max_measured_training_distance_m": 348.0,
+    "known_failed_partial_steps_excluded": 1130,
+    "failed_partial_steps_excluded": 1130,
+    "additional_failed_partial_rollouts_with_unknown_step_count": 0,
+    "optimizer_steps": 72,
+    "optimizer_exposures": 2272,
+    "unique_rows_optimized": 1392,
+    "unoptimized_submitted_rows": 151,
+    "completed_terminal_rollouts": 2,
+    "completed_environment_truncations": 0,
+    "all_completed_halts_confirmed": true,
+    "completed_policy_versions_contiguous": true,
+    "measured_progress_metres": 645.000000000006,
+    "reward_components": {
+      "reward_progress": 64.50000000000061,
+      "reward_terminal": -10.0,
+      "reward_refuel": 6.0,
+      "reward_stall": -0.12748130559921267
+    },
+    "scope": "Completed checkpointed learning batches only; startup/native validation and failed partials excluded. trained_transitions denotes submitted batch rows; unique_rows_optimized reports actual direct optimizer coverage."
+  },
+  "current_window_integrity_audit": {
+    "verified_at_utc": "2026-11-22T06:03:33.022522+00:00",
+    "window_id": "20261122T054242979817Z",
+    "trained_transitions": 1543,
+    "invalid_decision_histories": 0,
+    "invalid_nonterminal_outcomes": 0,
+    "max_lease_expirations": 0,
+    "crossed_stream_epochs": 0,
+    "reward_delta_audit_passed": true,
+    "reward_component_audit_passed": true,
+    "scope": "Completed rows from run021;020 startup failure and022failed partials have no trained transition evidence."
+  },
+  "run022": {
+    "startup_validation_passed": true,
+    "startup_decisions": 256,
+    "completed_updates": 0,
+    "discarded_partial_steps": 1130,
+    "failure": "control_slot_outcome_selection_timeout",
+    "last_rejected_publication_age_ms": 45.24243588093668,
+    "last_rejected_receipt_age_ms": 35.09193587524351,
+    "selection_limit_ms": 20,
+    "lease_remaining_at_failure_ms": 87.32147960108705,
+    "gc_overlap": false,
+    "underlying_latency_cause_proven": false,
+    "recovery_validated": false,
+    "environment_closed": true,
+    "release_acknowledgements": 3,
+    "fresh_stopped_frames": 30,
+    "stopped_state": "paused"
+  },
+  "diagnosis_sha256": "c7bb5b0840ffd6f0e6b8e95b273ff4ea4e8cf440d954a6576fce4d65e403f6b6",
+  "local_report_sha256": "8787a0b872f6b19bfea73d41e8d9555ff55a850166004bf4e24b8cb757614f96",
+  "caution": "452m in the failed partial is excluded; two completed episodes cannot establish policy improvement."
+}

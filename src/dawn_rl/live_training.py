@@ -332,14 +332,14 @@ _ENV_METRICS = (
 )
 
 
-def _collection_measurements(rows, inference_times, env) -> dict:
+def _collection_measurements(rows, inference_times, env, *, environment_metrics=None) -> dict:
     metrics = _action_metrics(rows)
     metrics.update(inference_samples=len(inference_times),
                    inference_p95_ms=float(np.percentile(inference_times, 95)) if inference_times else None,
                    inference_p99_ms=float(np.percentile(inference_times, 99)) if inference_times else None,
                    inference_max_ms=max(inference_times) if inference_times else None)
-    if callable(getattr(env, "metrics", None)):
-        measured = env.metrics()
+    if environment_metrics is not None or callable(getattr(env, "metrics", None)):
+        measured = environment_metrics if environment_metrics is not None else env.metrics()
         if not isinstance(measured, dict):
             raise CollectionError("environment metrics must be a dictionary")
         for name in _ENV_METRICS:
@@ -556,6 +556,9 @@ def _collect_rollout(
     halt_started = started
     timing_error: LiveTimingError | None = None
     collection_error: BaseException | None = None
+    environment_metrics: dict = {}
+    prepare_optimization_seconds: float | None = None
+    maintenance_ready = False
     _attempt["phase"] = "pre_reset"
 
     def check_policy():
@@ -593,8 +596,9 @@ def _collect_rollout(
 
     # Cyclic GC can stall Python inference and native-frame perception together.
     # Reference counting remains active; defer only automatic cyclic collection
-    # for this bounded episode and its final halt. Reclaim only after the
-    # physical stopped-state acknowledgement, never by relaxing live guards.
+    # for this bounded episode and its final halt. Retire an owned transport
+    # before explicit reclamation so a paused reader cannot hold its frame lock
+    # across GC. Never relax the physical stopped-state or worker-join guards.
     gc_was_enabled = gc.isenabled()
     halt_confirmed = False
     halt_processing_completed = False
@@ -792,6 +796,25 @@ def _collect_rollout(
                     pass  # Diagnostic attachment cannot replace the halt failure.
                 raise
             halt_seconds = max(0.0, clock() - halt_started)
+            if collection_error is None:
+                _attempt["phase"] = "post_halt"
+                # Read the completed epoch once while automatic GC is disabled.
+                # Later batch/metrics work must not touch a retired transport.
+                read_metrics = getattr(env, "metrics", None)
+                if callable(read_metrics):
+                    measured = read_metrics()
+                    if not isinstance(measured, dict):
+                        raise CollectionError("environment metrics must be a dictionary")
+                    environment_metrics = dict(measured)
+                prepare_optimization = getattr(env, "prepare_optimization", None)
+                if callable(prepare_optimization):
+                    _attempt["phase"] = "prepare_optimization"
+                    before = clock()
+                    prepare_optimization()
+                    prepare_optimization_seconds = max(0.0, clock()-before)
+                # Retirement failures cannot reach this point or release a
+                # usable rollout. Legacy offline adapters may have no hook.
+                maintenance_ready = True
             if timing_error is not None:
                 # A timing failure cannot mask concurrent parameter mutation.
                 # Failed halt or changed policy prevents the retry annotation.
@@ -814,7 +837,10 @@ def _collect_rollout(
             # maintenance failure must not replace an existing collector error.
             unwinding_error = collection_error is not None or not halt_processing_completed
             try:
-                if gc_was_enabled and halt_confirmed:
+                # Failed collections have not established clean transport
+                # retirement; defer explicit GC to cleanup instead of freezing
+                # a live producer/consumer inside stopped-state maintenance.
+                if gc_was_enabled and halt_confirmed and maintenance_ready:
                     try:
                         gc.collect()
                     except BaseException:
@@ -846,8 +872,10 @@ def _collect_rollout(
         "termination_reason": cutoff_reason, "halt_confirmed": True,
         "episode_complete": bool(rows[-1]["terminated"]),
         "reward_deferred_steps": sum(row["audit"]["reward_deferred"] for row in rows),
-        **_collection_measurements(rows, inference_times, env),
+        **_collection_measurements(rows, inference_times, env, environment_metrics=environment_metrics),
     }
+    if prepare_optimization_seconds is not None:
+        metrics["prepare_optimization_seconds"] = prepare_optimization_seconds
     if rows and "reward_progress" in rows[0]["audit"]:
         metrics.update({name: sum(row["audit"][name] for row in rows) for name in _REWARD_COMPONENTS})
         metrics["refuel_events_detected"] = sum(row["audit"]["refuel_detected"] for row in rows)
@@ -864,17 +892,6 @@ def _collect_rollout(
     # Keep audit flags aligned with the final, actual rollout boundary.
     for row in rows:
         row["audit"]["truncated"] = row["truncated"]
-    prepare_optimization = getattr(env, "prepare_optimization", None)
-    if callable(prepare_optimization):
-        # Metrics above describe the completed transport epoch. An environment
-        # may now retire that confirmed-stopped epoch before the optimizer's
-        # longer pause. A failed retirement discards the complete pending batch.
-        _attempt["phase"] = "prepare_optimization"
-        before = clock()
-        prepare_optimization()
-        metrics["prepare_optimization_seconds"] = max(0.0, clock()-before)
-        check_cancel()
-        check_policy()
     return CollectedRollout(batch, metrics, tuple(row["audit"] for row in rows))
 
 

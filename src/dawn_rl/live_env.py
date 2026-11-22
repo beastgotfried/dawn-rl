@@ -820,15 +820,16 @@ class LiveRaceEnv:
                 and sample.clock_offset_drift_seconds >= 0.001)
 
     def prepare_optimization(self):
-        """Retire a warned, cleanly halted stream after rollout metrics.
+        """Retire a cleanly halted stream before GC and optimizer maintenance.
 
-        A fixed mapper must not keep aging through an unbounded optimizer
-        pause after its early-warning margin was reached. No replacement is
-        created here; reset creates and verifies it after optimization.
+        The capture reader must not hold the interprocess frame lock when
+        learner-wide GC can stop it beyond the producer's lock deadline.
+        Callers consume rollout metrics first. No replacement is created here;
+        reset creates and verifies it after stopped maintenance finishes.
         """
         if self._closed or self._closing:
             raise LiveEnvironmentError("environment is closed")
-        if not self._clock_renewal_pending or self._stream_retired:
+        if self._transport_factory is None or self._stream_retired:
             return
         self._release()
         self._renew_episode_stream(time.monotonic() + self.config.reset_timeout_seconds,

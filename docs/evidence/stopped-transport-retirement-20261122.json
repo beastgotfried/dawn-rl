@@ -1,0 +1,146 @@
+{
+  "schema_version": 1,
+  "scope": "Interim scoped mechanical repair evidence; not completed two-hour training results",
+  "window_id": "20261122T054242979817Z",
+  "cutoff_utc": "2026-11-22T07:42:42.979817+00:00",
+  "diagnosis": {
+    "run": "hcr-20hz-021",
+    "failure_stage": "publish",
+    "failure_reason": "shared_frame_lock_timeout",
+    "gc_duration_ms": 91.904208,
+    "last_terminal_publication_to_gc_ms": 0.110583,
+    "shared_frame_lock_timeout_ms": 50,
+    "exact_lock_owner_proven": false,
+    "causal_limit": "Unsafe live-capture exposure during stopped maintenance is established by code and timing. The precise lock holder was not instrumented."
+  },
+  "repair": {
+    "order": [
+      "halt",
+      "capture_epoch_metrics_once",
+      "retire_cleanly_halted_stream",
+      "explicit_gc",
+      "batch_construction",
+      "ppo"
+    ],
+    "source_sha256": {
+      "src/dawn_rl/live_env.py": "67768cbe62e474b3a788b22fa4bd920e4663994847196b4dcf38ba43b2fe9a8d",
+      "src/dawn_rl/live_training.py": "03b4feea445e467b5bf91376d60e1161b154c56b83c8ff068528d6a78152a2df"
+    },
+    "config_sha256": "b136f9a9e39ffd9d6f5dbbff848ccff22224e0490250b392674d348f439e7b29",
+    "guards_unchanged": true
+  },
+  "validation": {
+    "native_passed": true,
+    "collections": 2,
+    "transitions": 240,
+    "epochs": [
+      0,
+      1
+    ],
+    "termination_reasons": [
+      "rollout_limit",
+      "rollout_limit"
+    ],
+    "action_hz": [
+      20.009881070934615,
+      19.99182911098724
+    ],
+    "source_hz": [
+      60.003073439507766,
+      60.000544954111845
+    ],
+    "retirement_seconds": [
+      0.17522058299800847,
+      0.17590124999696855
+    ],
+    "reward_progress": 9.799999999999983,
+    "reward_delta_mismatches": 0,
+    "reward_component_evidence_errors": 0,
+    "guard_errors": [],
+    "optimizer_updates": 0,
+    "initial_counters": [
+      167,
+      5922,
+      63486
+    ],
+    "final_counters": [
+      167,
+      5922,
+      63486
+    ],
+    "environment_closed": true,
+    "cleanup_transport_diagnostics": {
+      "failure_code": null,
+      "closed": true,
+      "stop_requested": true,
+      "bridge_alive": false,
+      "guardian_alive": false
+    },
+    "ordering_check": {
+      "scope": "isolated stopped-maintenance ordering with retained actual observation; no native device or optimizer update",
+      "passed": true,
+      "outcomes": [
+        {
+          "retirement_failure_injected": false,
+          "calls": [
+            "halt",
+            "metrics",
+            "retire",
+            "gc"
+          ],
+          "failure": null,
+          "gc_setting_restored": true,
+          "optimizer_updates": 0
+        },
+        {
+          "retirement_failure_injected": true,
+          "calls": [
+            "halt",
+            "metrics",
+            "retire"
+          ],
+          "failure": {
+            "prior_error": {
+              "error_type": "LiveEnvironmentError",
+              "reason": "environment_guard"
+            },
+            "phase": "prepare_optimization",
+            "completed_partial_steps": 2,
+            "termination_reason": "rollout_limit",
+            "halt_confirmed": true
+          },
+          "gc_setting_restored": true,
+          "optimizer_updates": 0
+        }
+      ]
+    },
+    "limits": [
+      "Two rollout-limit boundaries, not verified terminal episodes",
+      "No optimizer updates or learned quality measurement",
+      "Does not exclude later unrelated latency failures"
+    ]
+  },
+  "run022_followup": {
+    "startup_validation_passed": true,
+    "startup_decisions": 256,
+    "completed_updates": 0,
+    "trained_transitions": 0,
+    "discarded_partial_steps": 1130,
+    "failure": "frame_stream_timeout",
+    "phase": "action",
+    "halt_confirmed": true,
+    "environment_closed": true,
+    "durable_policy_version": 167,
+    "interpretation": "Separate collection timeout after startup validation; cause under diagnosis at this evidence snapshot."
+  },
+  "local_evidence_sha256": {
+    "artifacts/hcr-20hz-021/recovery-022/diagnosis.json": "235df09b2f90da22832d2e399e007dce6697cd0e8ffbe3489b2ec0a0d5fd068e",
+    "artifacts/hcr-20hz-021/recovery-022/repair-report.json": "9291c45dc336ae488269f888ff518fe7bd7be58330b3a551164c578a653fb6d1",
+    "artifacts/hcr-20hz-021/recovery-022/checks.json": "0f312050a11590489311f21c8c18093fb4e4b1e9ead96c044d75737c076836da",
+    "artifacts/hcr-20hz-021/recovery-022/native-boundary-probe/report.json": "ee2e74952917d6662d40a69b2cb3bd4595a323458530a5a654194d24306b5bae",
+    "artifacts/hcr-20hz-021/recovery-022/native-boundary-probe/independent-audit.json": "611a9a67df52b7c5f23c0d328ca82bfac8df69976c74a77ba04168109e53f169",
+    "artifacts/pipeline-repair-20261122/learning/stopped-maintenance-ordering.json": "0c359c8d67d6c45cb852dc25f3076eb6a9420a64b1eea6cf34b4a49c5b33e7e5",
+    "artifacts/hcr-20hz-022/status.json": "ea415d32432fc572f8a74278ea445775c9945ab27a930537620dbc8d8163150a",
+    "artifacts/hcr-20hz-022/validation.json": "1a90d2e9f51eb005c6116aad3d92a510e3333a14800602a9de0e0de67d9fbfb5"
+  }
+}

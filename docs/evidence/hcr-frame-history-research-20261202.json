@@ -1,0 +1,233 @@
+{
+  "created_at_utc": "2026-12-02T06:24:28.820555+00:00",
+  "kind": "analytical_frame_history_costs_and_retained_timing",
+  "new_model_execution": false,
+  "new_training": false,
+  "runtime_configuration_changed": false,
+  "checkpoint": {
+    "path": "/Users/beastgotfried/.t3/projects/dawn-rl/artifacts/hcr-10hz-029/checkpoint-preserved-policy-307.pt",
+    "sha256": "333fd2aa6e8b1e25c36c3605f195edc35263d329a6568087f229008904b110d8",
+    "bytes": 19588683
+  },
+  "method": "Batch-one convolution/linear dot products; one multiply-accumulate is one MAC. Excludes biases, nonlinearities, pooling, copies, normalization, sampling, preprocessing, transport and all training arithmetic.",
+  "formulae": {
+    "parameters": "1626356 + 432*(F-4)",
+    "macs": "101637632 + 4976640*(F-4)",
+    "observation_uint8_bytes": "34560*F + 13824",
+    "span_ms_at_30hz": "1000*(F-1)/30"
+  },
+  "frame_variants": [
+    {
+      "frames": 4,
+      "history_hz": 30,
+      "span_ms": 100.0,
+      "parameters": 1626356,
+      "conv_linear_macs": 101637632,
+      "mac_ratio_to_four": 1.0,
+      "observation_uint8_bytes": 152064,
+      "raw_2048_observations_mib": 297.0,
+      "measured_latency_ms": null
+    },
+    {
+      "frames": 6,
+      "history_hz": 30,
+      "span_ms": 166.66666666666666,
+      "parameters": 1627220,
+      "conv_linear_macs": 111590912,
+      "mac_ratio_to_four": 1.0979290820156062,
+      "observation_uint8_bytes": 221184,
+      "raw_2048_observations_mib": 432.0,
+      "measured_latency_ms": null
+    },
+    {
+      "frames": 8,
+      "history_hz": 30,
+      "span_ms": 233.33333333333334,
+      "parameters": 1628084,
+      "conv_linear_macs": 121544192,
+      "mac_ratio_to_four": 1.1958581640312125,
+      "observation_uint8_bytes": 290304,
+      "raw_2048_observations_mib": 567.0,
+      "measured_latency_ms": null
+    },
+    {
+      "frames": 12,
+      "history_hz": 30,
+      "span_ms": 366.66666666666663,
+      "parameters": 1629812,
+      "conv_linear_macs": 141450752,
+      "mac_ratio_to_four": 1.3917163280624247,
+      "observation_uint8_bytes": 428544,
+      "raw_2048_observations_mib": 837.0,
+      "measured_latency_ms": null
+    },
+    {
+      "frames": 16,
+      "history_hz": 30,
+      "span_ms": 500.0,
+      "parameters": 1631540,
+      "conv_linear_macs": 161357312,
+      "mac_ratio_to_four": 1.5875744920936372,
+      "observation_uint8_bytes": 566784,
+      "raw_2048_observations_mib": 1107.0,
+      "measured_latency_ms": null
+    }
+  ],
+  "four_frame_spacing_variants": [
+    {
+      "history_hz": 30,
+      "span_ms": 100.0,
+      "macs": 101637632
+    },
+    {
+      "history_hz": 15,
+      "span_ms": 200.0,
+      "macs": 101637632
+    },
+    {
+      "history_hz": 10,
+      "span_ms": 300.0,
+      "macs": 101637632
+    }
+  ],
+  "baseline_block_macs": {
+    "screen_stage_1": 46448640,
+    "screen_stage_2": 39813120,
+    "screen_stage_3": 13271040,
+    "screen_projection": 1474560,
+    "fuel": 197632,
+    "rpm": 391168,
+    "fusion_and_heads": 41472
+  },
+  "retained_profile": {
+    "path": "artifacts/hcr-10hz-029/runtime-profile-stages-final.json",
+    "sha256": "236fdff46281e8ce7fc8884f7f97fda228b8b36fb9061fef742a02651ff31389",
+    "scope": "bounded_recent_collection_stages_only",
+    "retained_entries": 8192,
+    "total_entries": 225927,
+    "retained_seconds": 87.49571312501212,
+    "timings": {
+      "model_forward": {
+        "count": 682,
+        "median_ms": 3.8961874815868214,
+        "p95_ms": 4.957385105080903,
+        "p99_ms": 5.875421535456552,
+        "max_ms": 9.181000001262873
+      },
+      "prepared_forward": {
+        "count": 681,
+        "median_ms": 4.1310410015285015,
+        "p95_ms": 5.240124999545515,
+        "p99_ms": 6.186075613368309,
+        "max_ms": 9.241749998182058
+      },
+      "action_distribution_finish": {
+        "count": 683,
+        "median_ms": 0.1425420050509274,
+        "p95_ms": 0.17101698904298246,
+        "p99_ms": 0.19994813133962447,
+        "max_ms": 0.28179201763123274
+      },
+      "visual_measurement": {
+        "count": 681,
+        "median_ms": 2.9047499992884696,
+        "p95_ms": 4.634790995623916,
+        "p99_ms": 5.272191402036698,
+        "max_ms": 8.392250019824132
+      },
+      "inference": {
+        "count": 683,
+        "median_ms": 0.1787919900380075,
+        "p95_ms": 0.21385390427894888,
+        "p99_ms": 0.24750792130362181,
+        "max_ms": 4.203124990453944
+      }
+    },
+    "caveats": [
+      "Recent historical window, not a new or full-run benchmark.",
+      "Nested and overlapping spans must not be summed.",
+      "Legacy inference is largely sampling/validation after a separately measured overlapped forward."
+    ]
+  },
+  "source_files": [
+    {
+      "path": "src/dawn_rl/policy.py",
+      "sha256": "59d71b87567f77751935e22ea48e487ddab76ab8a2949acd285d869e373aa61a"
+    },
+    {
+      "path": "src/dawn_rl/hud_policy.py",
+      "sha256": "d61b0230bfe6d2af3f642a80863a4e61f0cf2429d13a21242a35a7a07ab3d3e1"
+    },
+    {
+      "path": "src/dawn_rl/hud_observations.py",
+      "sha256": "b3056fa1d8590df5f264b031f7e6a4edf438917b4bb161aa93d369f936d0d26a"
+    },
+    {
+      "path": "src/dawn_rl/live_env.py",
+      "sha256": "28ef39d2fab6556e3a2f49c6d21a65a18991a11706415b0b7d8a3f959ac5c5ae"
+    },
+    {
+      "path": "src/dawn_rl/live_training.py",
+      "sha256": "6504685604cb37ba66bb8bb4f97df631729e30dd18bfe7a720de9a0d1d0d6b92"
+    },
+    {
+      "path": "src/dawn_rl/live_cli.py",
+      "sha256": "adb23f667c6082568e10ff760a6b1c02b3db455ca4900e12c9d3ce7a98a1b2ca"
+    },
+    {
+      "path": "src/dawn_rl/ppo.py",
+      "sha256": "2fbeee7c7282331eb37d1605e9fc3b3fdc0048a3ad0da101aebc3bc1615157c8"
+    },
+    {
+      "path": "src/dawn_rl/visual_reward.py",
+      "sha256": "4a8cd55a860010c101563c4aa1cd01eb62100b06d20bf2cfdbda867e0b0435b0"
+    },
+    {
+      "path": "configs/hcr-live-10hz-visual-v5-evidence.json",
+      "sha256": "be7a6b720984450235cc9ec48bc9ae83f53e34f23d89bea4982371b859fe532f"
+    }
+  ],
+  "research_sources": [
+    {
+      "title": "Deep Recurrent Q-Learning for Partially Observable MDPs",
+      "url": "https://arxiv.org/abs/1507.06527"
+    },
+    {
+      "title": "Playing Atari with Deep Reinforcement Learning",
+      "url": "https://arxiv.org/abs/1312.5602"
+    },
+    {
+      "title": "Proximal Policy Optimization Algorithms",
+      "url": "https://arxiv.org/abs/1707.06347"
+    },
+    {
+      "title": "Generalized Advantage Estimation",
+      "url": "https://arxiv.org/abs/1506.02438"
+    },
+    {
+      "title": "What Matters In On-Policy Reinforcement Learning?",
+      "url": "https://arxiv.org/abs/2006.05990"
+    },
+    {
+      "title": "PyTorch benchmarking tutorial source",
+      "url": "https://github.com/pytorch/tutorials/blob/main/recipes_source/recipes/benchmark.py"
+    },
+    {
+      "title": "SB3 PPO guidance, version 2.4.1",
+      "url": "https://github.com/DLR-RM/stable-baselines3/blob/v2.4.1/docs/modules/ppo.rst"
+    },
+    {
+      "title": "Recurrent PPO documentation, version 2.4.0",
+      "url": "https://github.com/Stable-Baselines-Team/stable-baselines3-contrib/blob/v2.4.0/docs/modules/ppo_recurrent.rst"
+    },
+    {
+      "title": "Memory Gym",
+      "url": "https://arxiv.org/abs/2309.17207"
+    },
+    {
+      "title": "DrQ",
+      "url": "https://arxiv.org/abs/2004.13649"
+    }
+  ],
+  "research_access": "Web gateway returned Unknown gateway endpoint; original papers and official source documentation retrieved directly using HTTPS. Some current documentation pages returned403/404; cited SB3 documentation is explicitly version-pinned."
+}

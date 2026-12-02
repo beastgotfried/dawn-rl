@@ -1,0 +1,1956 @@
+{
+  "schema_version": 1,
+  "kind": "archived_full_frame_ocr_padding_replay",
+  "scope": "Offline frozen-image replay only; no native-device operation or driving-improvement claim.",
+  "source_sha256": {
+    "script": "979e90ffd90413f1beb6521b3f601e1460f58f6b0f1f0010a80c981abc3e03f1",
+    "race_vision": "83150a11f85e3a477b7ed5fab603ada6d933e476c636e070a936952da0d0c2f8"
+  },
+  "calibrations": {
+    "baseline": {
+      "path": "configs/calibrations/hcr1-1200x540-v5.json",
+      "sha256": "0da771724b84ccb1c2b6bc9f845f196e56684bd8462c9d92fbdc32a21432a92e",
+      "distance_padding_pixels": 0
+    },
+    "padded": {
+      "path": "configs/calibrations/hcr1-1200x540-v6-ocr-padding.json",
+      "sha256": "689dd2b855dd743c02c2a32ae6a14e69ff3efb27c514f2070782906a2ab55c6f",
+      "distance_padding_pixels": 6
+    }
+  },
+  "calibration_fitting_subset": {
+    "summary": {
+      "label_records": 45,
+      "included_label_records": 16,
+      "included_unique_images": 16,
+      "excluded": {
+        "not exact calibrated native full-frame geometry; no resampling": 29
+      },
+      "core_boundary_touch_records": 4,
+      "baseline": {
+        "distance_label_records": 14,
+        "distance_labels_correct": 14,
+        "positive_distance_records": 10,
+        "positive_distance_correct": 10,
+        "negative_distance_controls": 4,
+        "negative_distance_controls_abstained": 4,
+        "state_label_records": 6,
+        "state_labels_correct": 6,
+        "numeric_false_readings": 0
+      },
+      "padded": {
+        "distance_label_records": 14,
+        "distance_labels_correct": 14,
+        "positive_distance_records": 10,
+        "positive_distance_correct": 10,
+        "negative_distance_controls": 4,
+        "negative_distance_controls_abstained": 4,
+        "state_label_records": 6,
+        "state_labels_correct": 6,
+        "numeric_false_readings": 0
+      },
+      "correct_distance_gain": 0,
+      "distance_or_state_changes": 0
+    },
+    "records": [
+      {
+        "source": "artifacts/hcr1/accelerate-smoke/before.png",
+        "label_basis": "existing calibration fitting metadata; not held-out",
+        "expected_distance_m": 0.0,
+        "source_sha256": "17b2ea5897793baa7f543074785de3ca966ce401a011741a21ac36e4c9c1b472",
+        "source_size_wh": [
+          2400,
+          1080
+        ],
+        "excluded": "not exact calibrated native full-frame geometry; no resampling"
+      },
+      {
+        "source": "artifacts/hcr1/accelerate-smoke/after.png",
+        "label_basis": "existing calibration fitting metadata; not held-out",
+        "expected_distance_m": 6.0,
+        "source_sha256": "2b6890f863afc9bd5fcfeeadcd495931ab321357194c2817d94c7aa5cdd460df",
+        "source_size_wh": [
+          2400,
+          1080
+        ],
+        "excluded": "not exact calibrated native full-frame geometry; no resampling"
+      },
+      {
+        "source": "artifacts/hcr1/brake-smoke/before.png",
+        "label_basis": "existing calibration fitting metadata; not held-out",
+        "expected_distance_m": 11.0,
+        "source_sha256": "1d9d56c9b2727e2e202a5fd29c71a0c98ac9af776a14e330988cb1b4de3e0beb",
+        "source_size_wh": [
+          2400,
+          1080
+        ],
+        "excluded": "not exact calibrated native full-frame geometry; no resampling"
+      },
+      {
+        "source": "artifacts/hcr1/brake-smoke/after.png",
+        "label_basis": "existing calibration fitting metadata; not held-out",
+        "expected_distance_m": 20.0,
+        "source_sha256": "02898d2f9bbbf32ce4b94a9fc775f5aadb71e3e954ef23cc9984ebf2a5075d92",
+        "source_size_wh": [
+          2400,
+          1080
+        ],
+        "excluded": "not exact calibrated native full-frame geometry; no resampling"
+      },
+      {
+        "source": "artifacts/hcr1/coast-smoke/before.png",
+        "label_basis": "existing calibration fitting metadata; not held-out",
+        "expected_distance_m": 20.0,
+        "source_sha256": "4467fce6fc877d44a52bb6ba7a46278a6326b8669ccca012f973f93cf78a8fd2",
+        "source_size_wh": [
+          2400,
+          1080
+        ],
+        "excluded": "not exact calibrated native full-frame geometry; no resampling"
+      },
+      {
+        "source": "artifacts/hcr1/coast-smoke/after.png",
+        "label_basis": "existing calibration fitting metadata; not held-out",
+        "expected_distance_m": 20.0,
+        "source_sha256": "d1f1e51109e4fa8ccdc52454be7702b9036b9eedd278871b44cdda7d3a5be7ec",
+        "source_size_wh": [
+          2400,
+          1080
+        ],
+        "excluded": "not exact calibrated native full-frame geometry; no resampling"
+      },
+      {
+        "source": "artifacts/hcr1/gas-1000.png",
+        "label_basis": "existing calibration fitting metadata; not held-out",
+        "expected_distance_m": 28.0,
+        "source_sha256": "5743f049230c3ecf8d7f60f8795a8d73be8b99bc3d3ed7513c5e2807435af754",
+        "source_size_wh": [
+          2400,
+          1080
+        ],
+        "excluded": "not exact calibrated native full-frame geometry; no resampling"
+      },
+      {
+        "source": "artifacts/hcr1/gas-1000.png",
+        "label_basis": "existing calibration fitting metadata; not held-out",
+        "expected_state": "gameplay",
+        "source_sha256": "5743f049230c3ecf8d7f60f8795a8d73be8b99bc3d3ed7513c5e2807435af754",
+        "source_size_wh": [
+          2400,
+          1080
+        ],
+        "excluded": "not exact calibrated native full-frame geometry; no resampling"
+      },
+      {
+        "source": "artifacts/hcr1/paused-calibration.png",
+        "label_basis": "existing calibration fitting metadata; not held-out",
+        "expected_state": "paused",
+        "expected_distance_m": null,
+        "source_sha256": "314bebe77e5a7d8fa4886003fb7ee51b785cb2c0b46bb46381fdfef60e91c80d",
+        "source_size_wh": [
+          2400,
+          1080
+        ],
+        "excluded": "not exact calibrated native full-frame geometry; no resampling"
+      },
+      {
+        "source": "artifacts/training-preflight/capture-0.png",
+        "label_basis": "existing calibration fitting metadata; not held-out",
+        "expected_state": "menu",
+        "expected_distance_m": null,
+        "source_sha256": "46c51c3133fb595c8b52f546063db5d281fc46a0f650fdaf297628933fd3e1f2",
+        "source_size_wh": [
+          2400,
+          1080
+        ],
+        "excluded": "not exact calibrated native full-frame geometry; no resampling"
+      },
+      {
+        "source": "artifacts/live-setup/raw-frames/frame-0001.png",
+        "label_basis": "existing calibration fitting metadata; not held-out",
+        "expected_distance_m": 0.0,
+        "source_sha256": "3b27b20fd17648ba94b9eb0ca64bedeac0b4204b15a2aec987885ec61cdb35a6",
+        "source_size_wh": [
+          2400,
+          1080
+        ],
+        "excluded": "not exact calibrated native full-frame geometry; no resampling"
+      },
+      {
+        "source": "artifacts/live-setup/raw-frames/frame-0005.png",
+        "label_basis": "existing calibration fitting metadata; not held-out",
+        "expected_distance_m": 1.0,
+        "source_sha256": "6493ab3c51224aadf7a5081e7aad8734e843327866ad8a3898edd8cf6be7c844",
+        "source_size_wh": [
+          2400,
+          1080
+        ],
+        "excluded": "not exact calibrated native full-frame geometry; no resampling"
+      },
+      {
+        "source": "artifacts/live-setup/raw-frames/frame-0008.png",
+        "label_basis": "existing calibration fitting metadata; not held-out",
+        "expected_distance_m": 2.0,
+        "source_sha256": "21240d11d206820f63c32370805b3b17f6ac93a1f280a0c431087922688e65bc",
+        "source_size_wh": [
+          2400,
+          1080
+        ],
+        "excluded": "not exact calibrated native full-frame geometry; no resampling"
+      },
+      {
+        "source": "artifacts/live-setup/raw-frames/frame-0009.png",
+        "label_basis": "existing calibration fitting metadata; not held-out",
+        "expected_distance_m": 3.0,
+        "source_sha256": "9efc7214ff6031b2459f990fa885dc7f9f77218a65f4e0c7047376e84c8bc72a",
+        "source_size_wh": [
+          2400,
+          1080
+        ],
+        "excluded": "not exact calibrated native full-frame geometry; no resampling"
+      },
+      {
+        "source": "artifacts/live-setup/raw-frames/frame-0011.png",
+        "label_basis": "existing calibration fitting metadata; not held-out",
+        "expected_distance_m": 4.0,
+        "source_sha256": "29bade91e11dbee7d98f7c91c74c172517c70989def4909d0ad6c3ea49755c50",
+        "source_size_wh": [
+          2400,
+          1080
+        ],
+        "excluded": "not exact calibrated native full-frame geometry; no resampling"
+      },
+      {
+        "source": "artifacts/live-setup/raw-frames/frame-0012.png",
+        "label_basis": "existing calibration fitting metadata; not held-out",
+        "expected_distance_m": 5.0,
+        "source_sha256": "0128d6206257fc81b384714483bbacc5f24f481c7c1ad301bee0367e70376645",
+        "source_size_wh": [
+          2400,
+          1080
+        ],
+        "excluded": "not exact calibrated native full-frame geometry; no resampling"
+      },
+      {
+        "source": "artifacts/live-setup/raw-frames/frame-0013.png",
+        "label_basis": "existing calibration fitting metadata; not held-out",
+        "expected_distance_m": 6.0,
+        "source_sha256": "04313e986dced1852ba74630716ae36c4761532a573427d33ea46f8d7fe33d01",
+        "source_size_wh": [
+          2400,
+          1080
+        ],
+        "excluded": "not exact calibrated native full-frame geometry; no resampling"
+      },
+      {
+        "source": "artifacts/live-setup/raw-frames/frame-0014.png",
+        "label_basis": "existing calibration fitting metadata; not held-out",
+        "expected_distance_m": 7.0,
+        "source_sha256": "255118f002d2a701afec992de292f9f5cbaab21c5b686e068b56be2c32b1d631",
+        "source_size_wh": [
+          2400,
+          1080
+        ],
+        "excluded": "not exact calibrated native full-frame geometry; no resampling"
+      },
+      {
+        "source": "artifacts/live-setup/raw-frames/frame-0015.png",
+        "label_basis": "existing calibration fitting metadata; not held-out",
+        "expected_distance_m": 8.0,
+        "source_sha256": "20d26974f1777920ba7840f2e2acb75ef74beefd254440c8aeec4a0697cb14fe",
+        "source_size_wh": [
+          2400,
+          1080
+        ],
+        "excluded": "not exact calibrated native full-frame geometry; no resampling"
+      },
+      {
+        "source": "artifacts/live-setup/raw-frames/frame-0016.png",
+        "label_basis": "existing calibration fitting metadata; not held-out",
+        "expected_distance_m": 9.0,
+        "source_sha256": "4f1852f1989ab0663f29e8bdc111089c2c7abc73b415318a9e913adf5bcc98ca",
+        "source_size_wh": [
+          2400,
+          1080
+        ],
+        "excluded": "not exact calibrated native full-frame geometry; no resampling"
+      },
+      {
+        "source": "artifacts/live-setup/raw-frames/frame-0155.png",
+        "label_basis": "existing calibration fitting metadata; not held-out",
+        "expected_distance_m": 34.0,
+        "source_sha256": "cf88e3bf4dc92a04afd307cd38be18c30f9416167ae05e3668562b4858df99db",
+        "source_size_wh": [
+          2400,
+          1080
+        ],
+        "excluded": "not exact calibrated native full-frame geometry; no resampling"
+      },
+      {
+        "source": "artifacts/live-setup/raw-frames/frame-0158.png",
+        "label_basis": "existing calibration fitting metadata; not held-out",
+        "expected_distance_m": 43.0,
+        "source_sha256": "713b21d53ce2f23cc4f9b1c5be56202898e18a90d6d7a808999aa2c5f731c4f5",
+        "source_size_wh": [
+          2400,
+          1080
+        ],
+        "excluded": "not exact calibrated native full-frame geometry; no resampling"
+      },
+      {
+        "source": "artifacts/live-setup/raw-frames/frame-0160.png",
+        "label_basis": "existing calibration fitting metadata; not held-out",
+        "expected_distance_m": 49.0,
+        "source_sha256": "fe689bad2d3119056af627a7e0b9ebe327f3af3664ffa637e46ef9c56860cd80",
+        "source_size_wh": [
+          2400,
+          1080
+        ],
+        "excluded": "not exact calibrated native full-frame geometry; no resampling"
+      },
+      {
+        "source": "artifacts/live-setup/terminal-fuel.png",
+        "label_basis": "existing calibration fitting metadata; not held-out",
+        "expected_state": "terminal",
+        "expected_distance_m": null,
+        "source_sha256": "a47796f7886f087854fab4442db074585c2e4db79263a43e53d42694239ab250",
+        "source_size_wh": [
+          2400,
+          1080
+        ],
+        "excluded": "not exact calibrated native full-frame geometry; no resampling"
+      },
+      {
+        "source": "artifacts/live-setup/bonus.png",
+        "label_basis": "existing calibration fitting metadata; not held-out",
+        "expected_state": "bonus",
+        "expected_distance_m": null,
+        "source_sha256": "3e5422f54b618227e9c2699503275537ebc8f1d5a3507ef587d10cf49f984c91",
+        "source_size_wh": [
+          2400,
+          1080
+        ],
+        "excluded": "not exact calibrated native full-frame geometry; no resampling"
+      },
+      {
+        "source": "artifacts/live-setup/promotion.png",
+        "label_basis": "existing calibration fitting metadata; not held-out",
+        "expected_state": "promotion",
+        "expected_distance_m": null,
+        "source_sha256": "b47e13b7445d12b487059ffff05448f6e1d6309fa4217d5b608a004eb5829d04",
+        "source_size_wh": [
+          2400,
+          1080
+        ],
+        "excluded": "not exact calibrated native full-frame geometry; no resampling"
+      },
+      {
+        "source": "artifacts/live-setup/menu-tune.png",
+        "label_basis": "existing calibration fitting metadata; not held-out",
+        "expected_state": "menu",
+        "expected_distance_m": null,
+        "source_sha256": "8c3b8121be6af9816512f13984c42e34c2f11da7f43da1b3027fbf7acb00708b",
+        "source_size_wh": [
+          2400,
+          1080
+        ],
+        "excluded": "not exact calibrated native full-frame geometry; no resampling"
+      },
+      {
+        "source": "artifacts/live-setup/revive.png",
+        "label_basis": "existing calibration fitting metadata; not held-out",
+        "expected_state": "terminal",
+        "expected_distance_m": null,
+        "source_sha256": "7a67d6e5bf21b76d055afc51c24ad420894ec6e9f37b56d223985df78e01b7eb",
+        "source_size_wh": [
+          2400,
+          1080
+        ],
+        "excluded": "not exact calibrated native full-frame geometry; no resampling"
+      },
+      {
+        "source": "artifacts/native-session-002/missing-distance-0.png",
+        "label_basis": "existing calibration fitting metadata; not held-out",
+        "expected_distance_m": 24.0,
+        "source_sha256": "620722891566a3fec81b7f1746c3962fe9525f0cc52ec9365419eb760158e6e8",
+        "source_size_wh": [
+          1200,
+          540
+        ],
+        "core_component_bboxes_xyxy": [
+          [
+            96,
+            4,
+            110,
+            32
+          ],
+          [
+            113,
+            4,
+            128,
+            32
+          ],
+          [
+            132,
+            14,
+            151,
+            32
+          ]
+        ],
+        "core_components_touch_roi_boundary": false,
+        "predictions": {
+          "baseline": {
+            "state": "gameplay",
+            "distance_m": 24.0,
+            "confidence": 1.0,
+            "terminal_reason": null,
+            "detail": "labelled glyph-template match",
+            "state_confidence": 1.0,
+            "distance_label_correct": true
+          },
+          "padded": {
+            "state": "gameplay",
+            "distance_m": 24.0,
+            "confidence": 1.0,
+            "terminal_reason": null,
+            "detail": "labelled glyph-template match",
+            "state_confidence": 1.0,
+            "distance_label_correct": true
+          }
+        }
+      },
+      {
+        "source": "artifacts/native-session-002/native-74m-probe/frame.png",
+        "label_basis": "existing calibration fitting metadata; not held-out",
+        "expected_distance_m": 74.0,
+        "source_sha256": "0c7f9091c1df1e24629ebba4c29ddd1f74c312b04fe696566d518e886feee5a2",
+        "source_size_wh": [
+          1200,
+          540
+        ],
+        "core_component_bboxes_xyxy": [
+          [
+            96,
+            4,
+            110,
+            32
+          ],
+          [
+            113,
+            4,
+            127,
+            32
+          ],
+          [
+            131,
+            14,
+            150,
+            32
+          ]
+        ],
+        "core_components_touch_roi_boundary": false,
+        "predictions": {
+          "baseline": {
+            "state": "gameplay",
+            "distance_m": 74.0,
+            "confidence": 1.0,
+            "terminal_reason": null,
+            "detail": "labelled glyph-template match",
+            "state_confidence": 1.0,
+            "distance_label_correct": true
+          },
+          "padded": {
+            "state": "gameplay",
+            "distance_m": 74.0,
+            "confidence": 1.0,
+            "terminal_reason": null,
+            "detail": "labelled glyph-template match",
+            "state_confidence": 1.0,
+            "distance_label_correct": true
+          }
+        }
+      },
+      {
+        "source": "artifacts/native-session-002/native-254m-probe/frame.png",
+        "label_basis": "existing calibration fitting metadata; not held-out",
+        "expected_distance_m": 254.0,
+        "source_sha256": "31e1d825a5cb7ceab87eb64cfd5cdef5dbc9f43bce21400fcb2ecada8745f782",
+        "source_size_wh": [
+          1200,
+          540
+        ],
+        "core_component_bboxes_xyxy": [
+          [
+            87,
+            4,
+            101,
+            32
+          ],
+          [
+            105,
+            4,
+            118,
+            32
+          ],
+          [
+            122,
+            4,
+            137,
+            32
+          ],
+          [
+            140,
+            14,
+            160,
+            32
+          ]
+        ],
+        "core_components_touch_roi_boundary": false,
+        "predictions": {
+          "baseline": {
+            "state": "gameplay",
+            "distance_m": 254.0,
+            "confidence": 1.0,
+            "terminal_reason": null,
+            "detail": "labelled glyph-template match",
+            "state_confidence": 1.0,
+            "distance_label_correct": true
+          },
+          "padded": {
+            "state": "gameplay",
+            "distance_m": 254.0,
+            "confidence": 1.0,
+            "terminal_reason": null,
+            "detail": "labelled glyph-template match",
+            "state_confidence": 1.0,
+            "distance_label_correct": true
+          }
+        }
+      },
+      {
+        "source": "artifacts/live-setup/frames/frame-0173.png",
+        "label_basis": "existing calibration fitting metadata; not held-out",
+        "expected_distance_m": 87.0,
+        "source_sha256": "a780e3e110e4a660bbd11d3de0a3d76d0379f434432985b93f5b84768075d0fd",
+        "source_size_wh": [
+          1200,
+          540
+        ],
+        "core_component_bboxes_xyxy": [
+          [
+            96,
+            4,
+            109,
+            32
+          ],
+          [
+            114,
+            4,
+            127,
+            32
+          ],
+          [
+            131,
+            14,
+            151,
+            32
+          ]
+        ],
+        "core_components_touch_roi_boundary": false,
+        "predictions": {
+          "baseline": {
+            "state": "gameplay",
+            "distance_m": 87.0,
+            "confidence": 0.9901628880718955,
+            "terminal_reason": null,
+            "detail": "labelled glyph-template match",
+            "state_confidence": 0.9901628880718955,
+            "distance_label_correct": true
+          },
+          "padded": {
+            "state": "gameplay",
+            "distance_m": 87.0,
+            "confidence": 0.9901628880718955,
+            "terminal_reason": null,
+            "detail": "labelled glyph-template match",
+            "state_confidence": 0.9901628880718955,
+            "distance_label_correct": true
+          }
+        }
+      },
+      {
+        "source": "artifacts/live-setup/frames/frame-0198.png",
+        "label_basis": "existing calibration fitting metadata; not held-out",
+        "expected_distance_m": 157.0,
+        "source_sha256": "2a0db48e3344075d19dc2de517eaa0706823254ba2bd27859a85ed2e5a17766e",
+        "source_size_wh": [
+          1200,
+          540
+        ],
+        "core_component_bboxes_xyxy": [
+          [
+            92,
+            4,
+            97,
+            32
+          ],
+          [
+            101,
+            4,
+            114,
+            32
+          ],
+          [
+            118,
+            4,
+            132,
+            32
+          ],
+          [
+            136,
+            14,
+            155,
+            32
+          ]
+        ],
+        "core_components_touch_roi_boundary": false,
+        "predictions": {
+          "baseline": {
+            "state": "gameplay",
+            "distance_m": 157.0,
+            "confidence": 0.9901807598039216,
+            "terminal_reason": null,
+            "detail": "labelled glyph-template match",
+            "state_confidence": 0.9901807598039216,
+            "distance_label_correct": true
+          },
+          "padded": {
+            "state": "gameplay",
+            "distance_m": 157.0,
+            "confidence": 0.9901807598039216,
+            "terminal_reason": null,
+            "detail": "labelled glyph-template match",
+            "state_confidence": 0.9901807598039216,
+            "distance_label_correct": true
+          }
+        }
+      },
+      {
+        "source": "artifacts/live-setup/frames/frame-0192.png",
+        "label_basis": "existing calibration fitting metadata; not held-out",
+        "expected_distance_m": 140.0,
+        "source_sha256": "050bb6766165f19327e3dc3baa2c1a6648823fed98dfc43c526c6bb0dc4b253e",
+        "source_size_wh": [
+          1200,
+          540
+        ],
+        "core_component_bboxes_xyxy": [
+          [
+            91,
+            4,
+            96,
+            32
+          ],
+          [
+            100,
+            4,
+            115,
+            32
+          ],
+          [
+            119,
+            4,
+            132,
+            32
+          ],
+          [
+            136,
+            14,
+            156,
+            32
+          ]
+        ],
+        "core_components_touch_roi_boundary": false,
+        "predictions": {
+          "baseline": {
+            "state": "gameplay",
+            "distance_m": 140.0,
+            "confidence": 0.9901807598039216,
+            "terminal_reason": null,
+            "detail": "labelled glyph-template match",
+            "state_confidence": 0.9901807598039216,
+            "distance_label_correct": true
+          },
+          "padded": {
+            "state": "gameplay",
+            "distance_m": 140.0,
+            "confidence": 0.9901807598039216,
+            "terminal_reason": null,
+            "detail": "labelled glyph-template match",
+            "state_confidence": 0.9901807598039216,
+            "distance_label_correct": true
+          }
+        }
+      },
+      {
+        "source": "artifacts/live-setup/frames/frame-0193.png",
+        "label_basis": "existing calibration fitting metadata; not held-out",
+        "expected_distance_m": 142.0,
+        "source_sha256": "9f29ffdc2b1e271e0cdcbf28240d2d308379cee1ef35bb336b39be94ac0542f0",
+        "source_size_wh": [
+          1200,
+          540
+        ],
+        "core_component_bboxes_xyxy": [
+          [
+            91,
+            4,
+            96,
+            32
+          ],
+          [
+            100,
+            4,
+            115,
+            32
+          ],
+          [
+            118,
+            4,
+            132,
+            32
+          ],
+          [
+            136,
+            14,
+            156,
+            32
+          ]
+        ],
+        "core_components_touch_roi_boundary": false,
+        "predictions": {
+          "baseline": {
+            "state": "gameplay",
+            "distance_m": 142.0,
+            "confidence": 0.9901807598039216,
+            "terminal_reason": null,
+            "detail": "labelled glyph-template match",
+            "state_confidence": 0.9901807598039216,
+            "distance_label_correct": true
+          },
+          "padded": {
+            "state": "gameplay",
+            "distance_m": 142.0,
+            "confidence": 0.9901807598039216,
+            "terminal_reason": null,
+            "detail": "labelled glyph-template match",
+            "state_confidence": 0.9901807598039216,
+            "distance_label_correct": true
+          }
+        }
+      },
+      {
+        "source": "artifacts/live-setup/frames/frame-0215.png",
+        "label_basis": "existing calibration fitting metadata; not held-out",
+        "expected_distance_m": 194.0,
+        "source_sha256": "48096a1d9c873045d752692833bfbec1345b128109f11c9a3cd0ac8509d02bfb",
+        "source_size_wh": [
+          1200,
+          540
+        ],
+        "core_component_bboxes_xyxy": [
+          [
+            91,
+            4,
+            96,
+            32
+          ],
+          [
+            101,
+            4,
+            114,
+            32
+          ],
+          [
+            118,
+            4,
+            133,
+            32
+          ],
+          [
+            136,
+            14,
+            156,
+            32
+          ]
+        ],
+        "core_components_touch_roi_boundary": false,
+        "predictions": {
+          "baseline": {
+            "state": "gameplay",
+            "distance_m": 194.0,
+            "confidence": 0.990093954248366,
+            "terminal_reason": null,
+            "detail": "labelled glyph-template match",
+            "state_confidence": 0.990093954248366,
+            "distance_label_correct": true
+          },
+          "padded": {
+            "state": "gameplay",
+            "distance_m": 194.0,
+            "confidence": 0.990093954248366,
+            "terminal_reason": null,
+            "detail": "labelled glyph-template match",
+            "state_confidence": 0.990093954248366,
+            "distance_label_correct": true
+          }
+        }
+      },
+      {
+        "source": "artifacts/native-session-002/native-247m-probe/frame.png",
+        "label_basis": "existing calibration fitting metadata; not held-out",
+        "expected_distance_m": 247.0,
+        "source_sha256": "3e29b66424321badf924e229586a1d4d10d89e4d3d777a067a85b023f676b3cc",
+        "source_size_wh": [
+          1200,
+          540
+        ],
+        "core_component_bboxes_xyxy": [
+          [
+            87,
+            4,
+            101,
+            32
+          ],
+          [
+            104,
+            4,
+            119,
+            32
+          ],
+          [
+            123,
+            4,
+            136,
+            32
+          ],
+          [
+            140,
+            14,
+            159,
+            32
+          ]
+        ],
+        "core_components_touch_roi_boundary": false,
+        "predictions": {
+          "baseline": {
+            "state": "gameplay",
+            "distance_m": 247.0,
+            "confidence": 1.0,
+            "terminal_reason": null,
+            "detail": "labelled glyph-template match",
+            "state_confidence": 1.0,
+            "distance_label_correct": true
+          },
+          "padded": {
+            "state": "gameplay",
+            "distance_m": 247.0,
+            "confidence": 1.0,
+            "terminal_reason": null,
+            "detail": "labelled glyph-template match",
+            "state_confidence": 1.0,
+            "distance_label_correct": true
+          }
+        }
+      },
+      {
+        "source": "artifacts/native-session-002/crash-transition-trace/frame-020.png",
+        "label_basis": "existing calibration fitting metadata; not held-out",
+        "expected_state": "gameplay",
+        "source_sha256": "f335d715d5e1a0bc374180e3b5c8fae03a029a93f61af9961fad1861aceadbab",
+        "source_size_wh": [
+          1200,
+          540
+        ],
+        "core_component_bboxes_xyxy": [
+          [
+            87,
+            4,
+            101,
+            32
+          ],
+          [
+            105,
+            4,
+            119,
+            32
+          ],
+          [
+            123,
+            4,
+            136,
+            32
+          ],
+          [
+            140,
+            14,
+            160,
+            32
+          ]
+        ],
+        "core_components_touch_roi_boundary": false,
+        "predictions": {
+          "baseline": {
+            "state": "gameplay",
+            "distance_m": 207.0,
+            "confidence": 0.9736842105263158,
+            "terminal_reason": null,
+            "detail": "labelled glyph-template match",
+            "state_confidence": 1.0,
+            "state_label_correct": true
+          },
+          "padded": {
+            "state": "gameplay",
+            "distance_m": 207.0,
+            "confidence": 0.9736842105263158,
+            "terminal_reason": null,
+            "detail": "labelled glyph-template match",
+            "state_confidence": 1.0,
+            "state_label_correct": true
+          }
+        }
+      },
+      {
+        "source": "artifacts/native-session-002/driver-down-result-probe/frame.png",
+        "label_basis": "existing calibration fitting metadata; not held-out",
+        "expected_state": "terminal",
+        "expected_distance_m": null,
+        "source_sha256": "d37e27052f0ea44f7315a5b36a8a5f12fe8505cbfc936f56bdf85825c8cee6a5",
+        "source_size_wh": [
+          1200,
+          540
+        ],
+        "core_component_bboxes_xyxy": [
+          [
+            0,
+            0,
+            172,
+            10
+          ],
+          [
+            3,
+            22,
+            11,
+            38
+          ],
+          [
+            13,
+            20,
+            22,
+            38
+          ],
+          [
+            24,
+            18,
+            40,
+            37
+          ],
+          [
+            41,
+            16,
+            50,
+            35
+          ],
+          [
+            52,
+            15,
+            57,
+            20
+          ],
+          [
+            52,
+            22,
+            57,
+            33
+          ],
+          [
+            55,
+            36,
+            65,
+            38
+          ],
+          [
+            59,
+            12,
+            77,
+            33
+          ],
+          [
+            72,
+            33,
+            81,
+            38
+          ],
+          [
+            79,
+            11,
+            92,
+            30
+          ],
+          [
+            86,
+            29,
+            107,
+            38
+          ],
+          [
+            136,
+            24,
+            143,
+            38
+          ],
+          [
+            146,
+            21,
+            164,
+            38
+          ],
+          [
+            167,
+            19,
+            185,
+            38
+          ],
+          [
+            188,
+            27,
+            213,
+            38
+          ],
+          [
+            251,
+            0,
+            261,
+            38
+          ]
+        ],
+        "core_components_touch_roi_boundary": true,
+        "predictions": {
+          "baseline": {
+            "state": "terminal",
+            "distance_m": null,
+            "confidence": 0.0,
+            "terminal_reason": "terminal",
+            "detail": "travelled-distance glyph segmentation failed",
+            "state_confidence": 1.0,
+            "distance_label_correct": true,
+            "state_label_correct": true
+          },
+          "padded": {
+            "state": "terminal",
+            "distance_m": null,
+            "confidence": 0.0,
+            "terminal_reason": "terminal",
+            "detail": "padded distance components outside calibrated anchor",
+            "state_confidence": 1.0,
+            "distance_label_correct": true,
+            "state_label_correct": true
+          }
+        }
+      },
+      {
+        "source": "artifacts/native-session-002/result-recognition-280m/frame-001.png",
+        "label_basis": "existing calibration fitting metadata; not held-out",
+        "expected_state": "terminal",
+        "expected_distance_m": null,
+        "source_sha256": "20838194bb40f8319813c9f9ed14d07e6053d8557b1206ba93fae3e34296911f",
+        "source_size_wh": [
+          1200,
+          540
+        ],
+        "core_component_bboxes_xyxy": [
+          [
+            0,
+            0,
+            172,
+            10
+          ],
+          [
+            3,
+            22,
+            11,
+            38
+          ],
+          [
+            13,
+            20,
+            22,
+            38
+          ],
+          [
+            24,
+            18,
+            40,
+            37
+          ],
+          [
+            41,
+            16,
+            50,
+            35
+          ],
+          [
+            52,
+            15,
+            57,
+            20
+          ],
+          [
+            52,
+            22,
+            57,
+            33
+          ],
+          [
+            55,
+            36,
+            65,
+            38
+          ],
+          [
+            59,
+            12,
+            77,
+            33
+          ],
+          [
+            72,
+            33,
+            81,
+            38
+          ],
+          [
+            79,
+            11,
+            92,
+            30
+          ],
+          [
+            86,
+            29,
+            107,
+            38
+          ],
+          [
+            131,
+            24,
+            148,
+            38
+          ],
+          [
+            151,
+            21,
+            169,
+            38
+          ],
+          [
+            172,
+            18,
+            190,
+            38
+          ],
+          [
+            194,
+            26,
+            219,
+            38
+          ],
+          [
+            251,
+            0,
+            261,
+            38
+          ]
+        ],
+        "core_components_touch_roi_boundary": true,
+        "predictions": {
+          "baseline": {
+            "state": "terminal",
+            "distance_m": null,
+            "confidence": 0.0,
+            "terminal_reason": "terminal",
+            "detail": "travelled-distance glyph segmentation failed",
+            "state_confidence": 1.0,
+            "distance_label_correct": true,
+            "state_label_correct": true
+          },
+          "padded": {
+            "state": "terminal",
+            "distance_m": null,
+            "confidence": 0.0,
+            "terminal_reason": "terminal",
+            "detail": "padded distance components outside calibrated anchor",
+            "state_confidence": 1.0,
+            "distance_label_correct": true,
+            "state_label_correct": true
+          }
+        }
+      },
+      {
+        "source": "artifacts/live-setup/terminal-fuel.png",
+        "label_basis": "existing calibration fitting metadata; not held-out",
+        "expected_state": "terminal",
+        "expected_distance_m": null,
+        "source_sha256": "a47796f7886f087854fab4442db074585c2e4db79263a43e53d42694239ab250",
+        "source_size_wh": [
+          2400,
+          1080
+        ],
+        "excluded": "not exact calibrated native full-frame geometry; no resampling"
+      },
+      {
+        "source": "artifacts/hcr-long-10hz-013/countryside-restored-lifecycle/failed-current.png",
+        "label_basis": "existing calibration fitting metadata; not held-out",
+        "expected_state": "gameplay",
+        "source_sha256": "a5977922512f77566367af448d2a1ef973dd4c0e8f9c4865b26fa71e9a03db0b",
+        "source_size_wh": [
+          1200,
+          540
+        ],
+        "core_component_bboxes_xyxy": [
+          [
+            96,
+            4,
+            109,
+            32
+          ],
+          [
+            114,
+            4,
+            127,
+            32
+          ],
+          [
+            132,
+            14,
+            151,
+            32
+          ]
+        ],
+        "core_components_touch_roi_boundary": false,
+        "predictions": {
+          "baseline": {
+            "state": "gameplay",
+            "distance_m": 22.0,
+            "confidence": 0.9884726224783862,
+            "terminal_reason": null,
+            "detail": "labelled glyph-template match",
+            "state_confidence": 1.0,
+            "state_label_correct": true
+          },
+          "padded": {
+            "state": "gameplay",
+            "distance_m": 22.0,
+            "confidence": 0.9884726224783862,
+            "terminal_reason": null,
+            "detail": "labelled glyph-template match",
+            "state_confidence": 1.0,
+            "state_label_correct": true
+          }
+        }
+      },
+      {
+        "source": "artifacts/hcr-long-10hz-018/failure-frames/current.png",
+        "label_basis": "existing calibration fitting metadata; not held-out",
+        "expected_state": "terminal",
+        "expected_distance_m": null,
+        "source_sha256": "fa91c9d534492e43ae71ef478b5e59289087d66d4704ce157e53878de79b6370",
+        "source_size_wh": [
+          1200,
+          540
+        ],
+        "core_component_bboxes_xyxy": [
+          [
+            170,
+            4,
+            183,
+            38
+          ],
+          [
+            186,
+            16,
+            200,
+            38
+          ],
+          [
+            203,
+            10,
+            214,
+            38
+          ],
+          [
+            217,
+            4,
+            222,
+            14
+          ],
+          [
+            226,
+            16,
+            240,
+            38
+          ],
+          [
+            252,
+            4,
+            269,
+            38
+          ],
+          [
+            271,
+            16,
+            280,
+            38
+          ]
+        ],
+        "core_components_touch_roi_boundary": true,
+        "predictions": {
+          "baseline": {
+            "state": "terminal",
+            "distance_m": null,
+            "confidence": 0.0,
+            "terminal_reason": "revive_prompt_obscured",
+            "detail": "unrecognised or ambiguous travelled-distance glyph",
+            "state_confidence": 1.0,
+            "distance_label_correct": true,
+            "state_label_correct": true
+          },
+          "padded": {
+            "state": "terminal",
+            "distance_m": null,
+            "confidence": 0.0,
+            "terminal_reason": "revive_prompt_obscured",
+            "detail": "unrecognised or ambiguous travelled-distance glyph",
+            "state_confidence": 1.0,
+            "distance_label_correct": true,
+            "state_label_correct": true
+          }
+        }
+      },
+      {
+        "source": "artifacts/pipeline-repair-20261122/native-10hz-trace-001/failure-frames/current.png",
+        "label_basis": "existing calibration fitting metadata; not held-out",
+        "expected_distance_m": 412.0,
+        "source_sha256": "0684ebeb0aa1286f6600f6d7d54fa58fdd961f6e982c343be076d68df0bb6bdb",
+        "source_size_wh": [
+          1200,
+          540
+        ],
+        "core_component_bboxes_xyxy": [
+          [
+            90,
+            4,
+            105,
+            32
+          ],
+          [
+            108,
+            4,
+            114,
+            32
+          ],
+          [
+            118,
+            4,
+            132,
+            32
+          ],
+          [
+            136,
+            14,
+            156,
+            32
+          ]
+        ],
+        "core_components_touch_roi_boundary": false,
+        "predictions": {
+          "baseline": {
+            "state": "gameplay",
+            "distance_m": 412.0,
+            "confidence": 0.9688715953307393,
+            "terminal_reason": null,
+            "detail": "labelled glyph-template match",
+            "state_confidence": 1.0,
+            "distance_label_correct": true
+          },
+          "padded": {
+            "state": "gameplay",
+            "distance_m": 412.0,
+            "confidence": 0.9688715953307393,
+            "terminal_reason": null,
+            "detail": "labelled glyph-template match",
+            "state_confidence": 1.0,
+            "distance_label_correct": true
+          }
+        }
+      },
+      {
+        "source": "artifacts/pipeline-repair-20261122/native-10hz-stability-001/failure-frames/current.png",
+        "label_basis": "existing calibration fitting metadata; not held-out",
+        "expected_state": "terminal",
+        "expected_distance_m": null,
+        "source_sha256": "52a0b354c5eb4fbcec8684e7b0d57a6e3d43d5f853faedb534d99784ed235ab1",
+        "source_size_wh": [
+          1200,
+          540
+        ],
+        "core_component_bboxes_xyxy": [
+          [
+            0,
+            0,
+            172,
+            10
+          ],
+          [
+            3,
+            22,
+            11,
+            38
+          ],
+          [
+            13,
+            20,
+            22,
+            38
+          ],
+          [
+            24,
+            18,
+            40,
+            37
+          ],
+          [
+            41,
+            16,
+            50,
+            35
+          ],
+          [
+            52,
+            15,
+            57,
+            20
+          ],
+          [
+            52,
+            22,
+            57,
+            33
+          ],
+          [
+            55,
+            36,
+            65,
+            38
+          ],
+          [
+            59,
+            12,
+            77,
+            33
+          ],
+          [
+            72,
+            33,
+            81,
+            38
+          ],
+          [
+            79,
+            11,
+            92,
+            30
+          ],
+          [
+            86,
+            29,
+            107,
+            38
+          ],
+          [
+            140,
+            23,
+            147,
+            38
+          ],
+          [
+            156,
+            20,
+            173,
+            38
+          ],
+          [
+            177,
+            18,
+            185,
+            38
+          ],
+          [
+            188,
+            27,
+            213,
+            38
+          ],
+          [
+            251,
+            0,
+            261,
+            38
+          ]
+        ],
+        "core_components_touch_roi_boundary": true,
+        "predictions": {
+          "baseline": {
+            "state": "terminal",
+            "distance_m": null,
+            "confidence": 0.0,
+            "terminal_reason": "terminal",
+            "detail": "travelled-distance glyph segmentation failed",
+            "state_confidence": 1.0,
+            "distance_label_correct": true,
+            "state_label_correct": true
+          },
+          "padded": {
+            "state": "terminal",
+            "distance_m": null,
+            "confidence": 0.0,
+            "terminal_reason": "terminal",
+            "detail": "padded distance components outside calibrated anchor",
+            "state_confidence": 1.0,
+            "distance_label_correct": true,
+            "state_label_correct": true
+          }
+        }
+      }
+    ]
+  },
+  "selected_manual_diagnostics": {
+    "summary": {
+      "label_records": 5,
+      "included_label_records": 5,
+      "included_unique_images": 5,
+      "excluded": {},
+      "core_boundary_touch_records": 2,
+      "baseline": {
+        "distance_label_records": 5,
+        "distance_labels_correct": 5,
+        "positive_distance_records": 3,
+        "positive_distance_correct": 3,
+        "negative_distance_controls": 2,
+        "negative_distance_controls_abstained": 2,
+        "state_label_records": 5,
+        "state_labels_correct": 5,
+        "numeric_false_readings": 0
+      },
+      "padded": {
+        "distance_label_records": 5,
+        "distance_labels_correct": 5,
+        "positive_distance_records": 3,
+        "positive_distance_correct": 3,
+        "negative_distance_controls": 2,
+        "negative_distance_controls_abstained": 2,
+        "state_label_records": 5,
+        "state_labels_correct": 5,
+        "numeric_false_readings": 0
+      },
+      "correct_distance_gain": 0,
+      "distance_or_state_changes": 0
+    },
+    "records": [
+      {
+        "source": "artifacts/hcr-10hz-029/failure-frames/previous.png",
+        "label_basis": "manually inspected full native frame 2026-12-02; selected diagnostic control, not a representative holdout",
+        "expected_state": "gameplay",
+        "expected_distance_m": 472,
+        "manual_review": "Travelled HUD reads 472m; separate fuel-distance HUD reads 68m.",
+        "source_sha256": "8336865b83943fee9ddc0940d298a9dfe42d63c8cde57beeffe1bbf143d566ce",
+        "source_size_wh": [
+          1200,
+          540
+        ],
+        "core_component_bboxes_xyxy": [
+          [
+            87,
+            4,
+            101,
+            32
+          ],
+          [
+            105,
+            4,
+            118,
+            32
+          ],
+          [
+            122,
+            4,
+            136,
+            32
+          ],
+          [
+            140,
+            14,
+            159,
+            32
+          ]
+        ],
+        "core_components_touch_roi_boundary": false,
+        "predictions": {
+          "baseline": {
+            "state": "gameplay",
+            "distance_m": 472.0,
+            "confidence": 0.9719887955182073,
+            "terminal_reason": null,
+            "detail": "labelled glyph-template match",
+            "state_confidence": 1.0,
+            "distance_label_correct": true,
+            "state_label_correct": true
+          },
+          "padded": {
+            "state": "gameplay",
+            "distance_m": 472.0,
+            "confidence": 0.9719887955182073,
+            "terminal_reason": null,
+            "detail": "labelled glyph-template match",
+            "state_confidence": 1.0,
+            "distance_label_correct": true,
+            "state_label_correct": true
+          }
+        }
+      },
+      {
+        "source": "artifacts/hcr-10hz-029/failure-frames/current.png",
+        "label_basis": "manually inspected full native frame 2026-12-02; selected diagnostic control, not a representative holdout",
+        "expected_state": "gameplay",
+        "expected_distance_m": 472,
+        "manual_review": "Travelled HUD reads 472m; separate fuel-distance HUD reads 68m.",
+        "source_sha256": "1dc2cc40dc83afccff126233afedd878b167fbb6f8e0efdd664528eb07eef84c",
+        "source_size_wh": [
+          1200,
+          540
+        ],
+        "core_component_bboxes_xyxy": [
+          [
+            87,
+            4,
+            101,
+            32
+          ],
+          [
+            105,
+            4,
+            118,
+            32
+          ],
+          [
+            122,
+            4,
+            136,
+            32
+          ],
+          [
+            140,
+            14,
+            159,
+            32
+          ]
+        ],
+        "core_components_touch_roi_boundary": false,
+        "predictions": {
+          "baseline": {
+            "state": "gameplay",
+            "distance_m": 472.0,
+            "confidence": 0.9719887955182073,
+            "terminal_reason": null,
+            "detail": "labelled glyph-template match",
+            "state_confidence": 1.0,
+            "distance_label_correct": true,
+            "state_label_correct": true
+          },
+          "padded": {
+            "state": "gameplay",
+            "distance_m": 472.0,
+            "confidence": 0.9719887955182073,
+            "terminal_reason": null,
+            "detail": "labelled glyph-template match",
+            "state_confidence": 1.0,
+            "distance_label_correct": true,
+            "state_label_correct": true
+          }
+        }
+      },
+      {
+        "source": "artifacts/hcr-10hz-029/post-failure-cleanup-20261122T155415Z/stopped.png",
+        "label_basis": "manually inspected full native frame 2026-12-02; selected diagnostic control, not a representative holdout",
+        "expected_state": "paused",
+        "expected_distance_m": null,
+        "manual_review": "PAUSED modal over dimmed 475m background; no live distance may be returned.",
+        "source_sha256": "ac9d3cb5130c684de223ab638bc3691089794c5d28c8341ce5b022315b06dbb0",
+        "source_size_wh": [
+          1200,
+          540
+        ],
+        "core_component_bboxes_xyxy": [
+          [
+            260,
+            18,
+            269,
+            36
+          ],
+          [
+            271,
+            18,
+            280,
+            36
+          ]
+        ],
+        "core_components_touch_roi_boundary": true,
+        "predictions": {
+          "baseline": {
+            "state": "paused",
+            "distance_m": null,
+            "confidence": 0.9936351102941177,
+            "terminal_reason": null,
+            "detail": "calibrated screen-patch match",
+            "state_confidence": 0.9936351102941177,
+            "distance_label_correct": true,
+            "state_label_correct": true
+          },
+          "padded": {
+            "state": "paused",
+            "distance_m": null,
+            "confidence": 0.9936351102941177,
+            "terminal_reason": null,
+            "detail": "calibrated screen-patch match",
+            "state_confidence": 0.9936351102941177,
+            "distance_label_correct": true,
+            "state_label_correct": true
+          }
+        }
+      },
+      {
+        "source": "artifacts/pipeline-repair-20261122/native-10hz-stability-001/failure-frames/halt_menu_frame.png",
+        "label_basis": "manually inspected full native frame 2026-12-02; selected diagnostic control, not a representative holdout",
+        "expected_state": "terminal",
+        "expected_distance_m": null,
+        "manual_review": "Second Chance/Get Revived modal and inverted car; travelled HUD is partly obscured.",
+        "source_sha256": "a9243aa7b8873d33192a0608ab7c15ce20d27a0f394797f4a5db3a41d9bb4b2f",
+        "source_size_wh": [
+          1200,
+          540
+        ],
+        "core_component_bboxes_xyxy": [
+          [
+            95,
+            4,
+            101,
+            12
+          ],
+          [
+            109,
+            4,
+            122,
+            12
+          ],
+          [
+            127,
+            4,
+            131,
+            12
+          ],
+          [
+            134,
+            28,
+            154,
+            38
+          ],
+          [
+            159,
+            28,
+            176,
+            38
+          ],
+          [
+            181,
+            28,
+            201,
+            38
+          ],
+          [
+            206,
+            28,
+            227,
+            38
+          ],
+          [
+            232,
+            28,
+            241,
+            38
+          ],
+          [
+            247,
+            28,
+            253,
+            38
+          ],
+          [
+            258,
+            28,
+            279,
+            38
+          ]
+        ],
+        "core_components_touch_roi_boundary": true,
+        "predictions": {
+          "baseline": {
+            "state": "terminal",
+            "distance_m": null,
+            "confidence": 0.0,
+            "terminal_reason": "revive_prompt",
+            "detail": "travelled-distance glyph segmentation failed",
+            "state_confidence": 0.9977022058823529,
+            "distance_label_correct": true,
+            "state_label_correct": true
+          },
+          "padded": {
+            "state": "terminal",
+            "distance_m": null,
+            "confidence": 0.0,
+            "terminal_reason": "revive_prompt",
+            "detail": "travelled-distance glyph remains clipped after padding",
+            "state_confidence": 0.9977022058823529,
+            "distance_label_correct": true,
+            "state_label_correct": true
+          }
+        }
+      },
+      {
+        "source": "artifacts/pipeline-repair-20261122/native-10hz-headroom-001/failure-frames/current.png",
+        "label_basis": "manually inspected full native frame 2026-12-02; selected diagnostic control, not a representative holdout",
+        "expected_state": "gameplay",
+        "expected_distance_m": 381,
+        "manual_review": "Travelled HUD reads 381m; separate fuel-distance HUD reads 69m.",
+        "source_sha256": "15cbc4d58e279319ce064cdb587d2f12f8e01fc6668f145ba01cb17d2dbc9ed6",
+        "source_size_wh": [
+          1200,
+          540
+        ],
+        "core_component_bboxes_xyxy": [
+          [
+            91,
+            4,
+            105,
+            32
+          ],
+          [
+            109,
+            4,
+            122,
+            32
+          ],
+          [
+            127,
+            4,
+            132,
+            32
+          ],
+          [
+            136,
+            14,
+            156,
+            32
+          ]
+        ],
+        "core_components_touch_roi_boundary": false,
+        "predictions": {
+          "baseline": {
+            "state": "gameplay",
+            "distance_m": 381.0,
+            "confidence": 0.9715536105032823,
+            "terminal_reason": null,
+            "detail": "labelled glyph-template match",
+            "state_confidence": 1.0,
+            "distance_label_correct": true,
+            "state_label_correct": true
+          },
+          "padded": {
+            "state": "gameplay",
+            "distance_m": 381.0,
+            "confidence": 0.9715536105032823,
+            "terminal_reason": null,
+            "detail": "labelled glyph-template match",
+            "state_confidence": 1.0,
+            "distance_label_correct": true,
+            "state_label_correct": true
+          }
+        }
+      }
+    ]
+  },
+  "historical_policy277_gap": {
+    "events_source": "artifacts/hcr-10hz-029/events.jsonl",
+    "events_sha256": "1560e60747ea7fbcb331537edc55779a963e01f195c857dc913f70d3d692c704",
+    "behavior_policy_version": 277,
+    "transitions": 1226,
+    "maximum_trusted_distance_m": 767.0,
+    "missing_distance_groups": [
+      {
+        "first_transition_index": 492,
+        "last_transition_index": 526,
+        "transitions": 35,
+        "previous_trusted_m": 496.0,
+        "next_trusted_m": 520.0,
+        "maximum_deferred_seconds": 3.500067949295044,
+        "raw_distance_missing_on_all": true,
+        "contains_terminal": false
+      },
+      {
+        "first_transition_index": 1225,
+        "last_transition_index": 1225,
+        "transitions": 1,
+        "previous_trusted_m": 767.0,
+        "next_trusted_m": null,
+        "maximum_deferred_seconds": 0.0,
+        "raw_distance_missing_on_all": true,
+        "contains_terminal": true
+      }
+    ],
+    "archived_png_counts_by_size": {
+      "1200x540": 3,
+      "536x296": 2166
+    },
+    "available_native_full_frames": [
+      {
+        "source": "artifacts/hcr-10hz-029/failure-frames/current.png",
+        "sha256": "1dc2cc40dc83afccff126233afedd878b167fbb6f8e0efdd664528eb07eef84c"
+      },
+      {
+        "source": "artifacts/hcr-10hz-029/failure-frames/previous.png",
+        "sha256": "8336865b83943fee9ddc0940d298a9dfe42d63c8cde57beeffe1bbf143d566ce"
+      },
+      {
+        "source": "artifacts/hcr-10hz-029/post-failure-cleanup-20261122T155415Z/stopped.png",
+        "sha256": "ac9d3cb5130c684de223ab638bc3691089794c5d28c8341ce5b022315b06dbb0"
+      }
+    ],
+    "conclusion": "The nonterminal gap is between 496 m and 520 m, not the terminal 767 m sample. Only two 472 m failure frames and a paused screen retain the full native HUD. Scene-only trajectory crops cannot diagnose the gap's glyph segmentation, ambiguity, occlusion, threshold or clipping cause. Spatial padding cannot be claimed to repair it."
+  },
+  "limitations": [
+    "Fitting records cannot establish generalization; selected diagnostics are correlated and not representative.",
+    "Non-native geometry is excluded rather than resized. Historical raw pixels remain unchanged.",
+    "No labelled native clipping failure is available in this subset, so no native accuracy gain is demonstrated.",
+    "Padding addresses missing source pixels outside an ROI only; it does not solve unseen glyphs, occlusion, motion blur, threshold aliasing or state confusion.",
+    "No timing, policy evaluation or gamma/lambda tuning is performed by this replay."
+  ]
+}

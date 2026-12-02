@@ -42,6 +42,10 @@ TOPPLE_FIELDS = ('topple_risk_dt_seconds', 'topple_risk_sustained_seconds',
     'topple_risk_sample_count', 'topple_risk_outward_degrees', 'topple_risk_outward_rate_deg_s',
     'topple_risk_charged_seconds', 'topple_penalty_incident_total', 'topple_penalty_episode_total')
 TOPPLE_V2_FIELDS = ('topple_risk_anchor_angle_deg', 'topple_risk_peak_angle_deg')
+TOPPLE_V3_FIELDS = ('topple_risk_anchor_signed_angle_deg', 'topple_risk_relative_rotation_deg',
+    'topple_risk_rotation_direction', 'topple_risk_peak_outward_degrees',
+    'topple_risk_reversal_degrees', 'topple_risk_wrapped_delta_deg', 'topple_risk_incident_direction')
+TOPPLE_V3_REASONS = ('topple_risk_recovery_reason', 'topple_risk_break_reason')
 REFUEL_FIELDS = ('refuel_event_timestamp', 'refuel_minimum_increase',
                  'refuel_confirmation_samples', 'refuel_confirmation_seconds',
                  'refuel_source_sequence_id')
@@ -267,11 +271,151 @@ class _ToppleEvidenceV2:
         return result
 
 
+class _ToppleEvidenceV3:
+    """Independent replay of signed rotation, never production tracker claims.
+
+    Raw pose/source/time/eligibility determine motion, direction and recovery.
+    The claimed anchor, relative rotation, recovery reason and charge are only
+    compared with this reconstruction. Missing evidence retains both budgets.
+    """
+    def __init__(self):
+        self.episode_paid = 0.0
+        self.incident_paid = 0.0
+        self.incident_confirmed = False
+        self.incident_direction = 0
+        self.clear()
+
+    def clear(self, recovered=False):
+        self.first_time = self.previous_time = self.previous_angle = None
+        self.anchor = self.rotation = self.peak = 0.0
+        self.direction = self.count = 0
+        self.confirmed = False
+        if recovered:
+            self.incident_paid = 0.0
+            self.incident_confirmed = False
+            self.incident_direction = 0
+
+    def update(self, record, contiguous, cfg):
+        result = {name: 0.0 for name in (*TOPPLE_FIELDS, *TOPPLE_V2_FIELDS, *TOPPLE_V3_FIELDS)}
+        result.update(reward_topple_risk=0.0, topple_risk_confirmed=False,
+                      topple_risk_persisting=False, topple_risk_sample_count=0,
+                      topple_risk_rotation_direction=0,
+                      topple_risk_recovery_reason=None, topple_risk_break_reason=None)
+
+        def finish():
+            result.update(topple_penalty_incident_total=self.incident_paid,
+                          topple_penalty_episode_total=self.episode_paid,
+                          topple_risk_incident_confirmed=self.incident_confirmed,
+                          topple_risk_incident_direction=self.incident_direction)
+            return result
+
+        angle, stamp = record.get('body_angle_deg'), record.get('outcome_observation_captured_at')
+        admissible = (not record.get('terminated') and not record.get('reward_deferred')
+                      and record.get('visual_reward_suppressed') is None
+                      and _number(record.get('distance_m'))
+                      and _integer(record.get('outcome_source_sequence_id'))
+                      and all(_integer(record.get(k)) for k in STREAM_FIELDS))
+        rejection = None
+        if not admissible:
+            rejection = 'ineligible'
+        elif cfg['topple_cost_per_second'] == 0:
+            rejection = 'disabled'
+        elif not _number(stamp) or stamp < 0:
+            rejection = 'invalid_timestamp'
+        elif angle is None:
+            rejection = 'missing_pose'
+        elif not _number(angle) or not -180 <= angle <= 180:
+            rejection = 'invalid_pose'
+        if rejection:
+            self.clear()
+            result['topple_risk_break_reason'] = rejection
+            return finish()
+        if not contiguous:
+            self.clear()
+            result['topple_risk_break_reason'] = 'context'
+
+        step = increment = speed = 0.0
+        if self.previous_time is not None:
+            step = stamp-self.previous_time
+            increment = math.remainder(angle-self.previous_angle, 360.0)
+            if not 0 < step <= cfg['max_sample_gap_seconds']:
+                self.clear()
+                result['topple_risk_break_reason'] = 'time_gap'
+                step = increment = 0.0
+            elif abs(increment) > 45 or abs(increment)/step > 360:
+                self.clear()
+                result['topple_risk_break_reason'] = 'ambiguous_jump'
+                step = increment = 0.0
+            else:
+                candidate_rotation = self.rotation+increment
+                retreat = max(0.0, self.peak-self.direction*candidate_rotation)
+                recovery = retreat >= 10 if self.incident_confirmed else retreat > 5
+                if recovery:
+                    self.clear(recovered=True)
+                    result['topple_risk_recovery_reason'] = 'relative_reversal'
+                    step = increment = 0.0
+                else:
+                    self.rotation = candidate_rotation
+                    speed = self.direction*increment/step
+
+        if abs(angle) < 60:
+            had_incident = self.first_time is not None or self.incident_confirmed
+            qualified = result['topple_risk_break_reason'] is None
+            self.clear(recovered=qualified)
+            if had_incident and qualified:
+                result['topple_risk_recovery_reason'] = 'upright_orientation'
+            return finish()
+        if self.first_time is not None and not self.confirmed and abs(angle) < cfg['topple_tilt_degrees']:
+            self.clear()
+            result['topple_risk_break_reason'] = 'below_entry'
+            step = increment = speed = 0.0
+        if self.previous_time is None and abs(angle) >= cfg['topple_tilt_degrees']:
+            self.first_time, self.anchor = stamp, angle
+            self.direction = self.incident_direction if self.incident_confirmed else (1 if angle > 0 else -1)
+            self.rotation = self.peak = 0.0
+        if self.first_time is None:
+            return finish()
+
+        previous_confirmation = self.confirmed
+        self.count += 1
+        directional = self.direction*self.rotation
+        self.peak = max(self.peak, directional)
+        outward = max(0.0, directional)
+        elapsed = stamp-self.first_time
+        if (self.count >= 3 and elapsed >= cfg['topple_sustain_seconds']
+                and outward >= cfg['topple_min_rotation_degrees']):
+            self.confirmed = True
+        if self.confirmed:
+            self.incident_confirmed = True
+            self.incident_direction = self.direction
+        charged = step if previous_confirmation else 0.0
+        cost = min(charged*cfg['topple_cost_per_second'],
+                   max(0.0, cfg['topple_incident_cap']-self.incident_paid),
+                   max(0.0, cfg['topple_episode_cap']-self.episode_paid))
+        self.incident_paid += cost
+        self.episode_paid += cost
+        self.previous_time, self.previous_angle = stamp, angle
+        result.update(reward_topple_risk=-cost,
+            topple_risk_confirmed=self.confirmed, topple_risk_persisting=previous_confirmation,
+            topple_risk_dt_seconds=step, topple_risk_sustained_seconds=elapsed,
+            topple_risk_sample_count=self.count, topple_risk_outward_degrees=outward,
+            topple_risk_outward_rate_deg_s=speed, topple_risk_charged_seconds=charged,
+            topple_risk_anchor_angle_deg=abs(self.anchor),
+            topple_risk_peak_angle_deg=abs(self.anchor)+self.peak,
+            topple_risk_anchor_signed_angle_deg=self.anchor,
+            topple_risk_relative_rotation_deg=self.rotation,
+            topple_risk_rotation_direction=self.direction,
+            topple_risk_peak_outward_degrees=self.peak,
+            topple_risk_reversal_degrees=max(0.0,self.peak-directional),
+            topple_risk_wrapped_delta_deg=increment)
+        return finish()
+
+
 def audit_rewards(events, configuration):
     """Pure audit of recorded transitions; no trainer, device or filesystem calls.
 
-    Each collected rollout starts with env.reset(), so rollout_index is the
-    episode accounting boundary. Missing legacy reset baselines are explicitly
+    Legacy rollout_index and optional batch_episode_index identify each reset,
+    independently of the optimizer batch. Missing reset baselines are explicitly
     unverified; first/terminal/missing observations are otherwise checked.
     """
     base = configuration.get('reward', {})
@@ -285,7 +429,7 @@ def audit_rewards(events, configuration):
             or not 0 < cfg['topple_min_rotation_degrees'] <= 90 or cfg['max_sample_gap_seconds'] <= 0):
         raise ValueError('Reward audit requires valid topple confirmation bounds')
     topple_version = cfg['topple_detector_version']
-    if type(topple_version) is not int or topple_version not in (1, 2):
+    if type(topple_version) is not int or topple_version not in (1, 2, 3):
         raise ValueError('Reward audit requires supported integer topple detector version')
     topple_enabled = enabled and cfg['topple_cost_per_second'] > 0
     previous = {}
@@ -301,6 +445,9 @@ def audit_rewards(events, configuration):
     coverage = Counter()
     progress_seen = set()
 
+    def episode_key(event):
+        return (event.get('rollout_index'), event.get('batch_episode_index', 0))
+
     def error(event, reason):
         errors[reason] += 1
         if len(examples) < 24:
@@ -308,7 +455,7 @@ def audit_rewards(events, configuration):
 
     def check_progress(event, record, progress):
         nonlocal checked, mismatches
-        rollout, distance = event['rollout_index'], record.get('distance_m')
+        rollout, distance = episode_key(event), record.get('distance_m')
         if rollout not in progress_seen:
             progress_seen.add(rollout)
             baseline = event.get('reward_baseline')
@@ -353,7 +500,11 @@ def audit_rewards(events, configuration):
         if event.get('event') != 'transition':
             continue
         transitions += 1
-        rollout, distance = event['rollout_index'], event.get('distance_m')
+        rollout, distance = episode_key(event), event.get('distance_m')
+        if (not _integer(event.get('rollout_index'))
+                or not _integer(event.get('batch_episode_index', 0))):
+            error(event, 'episode_accounting_identity_invalid')
+            continue
         has_components = any(name in event for name in ALL_COMPONENTS)
         progress = event.get('reward_progress') if has_components or enabled else event.get('reward')
         if event.get('late_terminal'):
@@ -380,7 +531,7 @@ def audit_rewards(events, configuration):
             continue
         if topple_enabled and TOPPLE_COMPONENT not in event:
             error(event, 'configured_topple_component_missing')
-        if topple_enabled or (enabled and topple_version == 2) or 'topple_detector_version' in event:
+        if topple_enabled or (enabled and topple_version in (2, 3)) or 'topple_detector_version' in event:
             row_version = event.get('topple_detector_version', 1)
             if type(row_version) is not int or row_version != topple_version:
                 error(event, 'topple_row_version_invalid_or_configuration_mismatch')
@@ -426,7 +577,8 @@ def audit_rewards(events, configuration):
             if record['reward_deferred'] and any(components.values()):
                 error(event, 'pre_terminal_deferred_reward_not_zero')
 
-        state = states.setdefault(rollout, {'paid': 0, 'stall': 0.0, 'last': None, 'pending': {}, 'seen': set(), 'stall_started': None, 'fuel': _FuelEvidence(), 'topple': (_ToppleEvidenceV2() if topple_version == 2 else _ToppleEvidence()), 'version': None})
+        topple_type = {1: _ToppleEvidence, 2: _ToppleEvidenceV2, 3: _ToppleEvidenceV3}[topple_version]
+        state = states.setdefault(rollout, {'paid': 0, 'stall': 0.0, 'last': None, 'pending': {}, 'seen': set(), 'stall_started': None, 'fuel': _FuelEvidence(), 'topple': topple_type(), 'version': None})
         last = state['last']
         stamp = record.get('outcome_observation_captured_at')
         sequence = record.get('outcome_source_sequence_id')
@@ -459,7 +611,7 @@ def audit_rewards(events, configuration):
             error(event, 'fuel_fraction_out_of_bounds')
         if angle is not None and (not _number(angle) or not -180 <= angle <= 180):
             error(event, 'body_angle_out_of_bounds')
-        has_topple_evidence = (topple_enabled or (enabled and topple_version == 2)
+        has_topple_evidence = (topple_enabled or (enabled and topple_version in (2, 3))
                               or any(name in record for name in (*TOPPLE_FIELDS, *TOPPLE_V2_FIELDS))
                               or 'topple_risk_confirmed' in record or 'topple_detector_version' in record
                               or 'topple_risk_persisting' in record)
@@ -476,14 +628,26 @@ def audit_rewards(events, configuration):
             if type(confirmed) is not bool or confirmed is not expected_topple['topple_risk_confirmed']:
                 error(event, 'topple_confirmation_not_supported_by_observations')
             topple_confirmed += expected_topple['topple_risk_confirmed']
-            if topple_version == 2:
+            if topple_version in (2, 3):
                 persisting = record.get('topple_risk_persisting')
                 if type(persisting) is not bool or persisting is not expected_topple['topple_risk_persisting']:
                     error(event, 'topple_persistence_not_supported_by_observations')
-            fields = (*TOPPLE_FIELDS, *TOPPLE_V2_FIELDS) if topple_version == 2 else TOPPLE_FIELDS
+            fields = (*TOPPLE_FIELDS, *TOPPLE_V2_FIELDS) if topple_version in (2, 3) else TOPPLE_FIELDS
+            if topple_version == 3:
+                fields += TOPPLE_V3_FIELDS
+                incident_confirmed = record.get('topple_risk_incident_confirmed')
+                if (type(incident_confirmed) is not bool
+                        or incident_confirmed is not expected_topple['topple_risk_incident_confirmed']):
+                    error(event, 'topple_incident_confirmation_not_supported_by_observations')
+                for name in TOPPLE_V3_REASONS:
+                    if name not in record or record[name] != expected_topple[name]:
+                        error(event, 'topple_reason_disagrees_with_observations:'+name)
             for name in fields:
                 value = record.get(name)
-                signed_rate = topple_version == 2 and name == 'topple_risk_outward_rate_deg_s'
+                signed_rate = (topple_version in (2, 3) and name == 'topple_risk_outward_rate_deg_s'
+                    or topple_version == 3 and name in ('topple_risk_anchor_signed_angle_deg',
+                        'topple_risk_relative_rotation_deg', 'topple_risk_rotation_direction',
+                        'topple_risk_wrapped_delta_deg', 'topple_risk_incident_direction'))
                 if not _number(value) or (value < 0 and not signed_rate):
                     error(event, 'topple_provenance_invalid:'+name)
                 elif not _close(value, expected_topple[name]):
@@ -607,7 +771,7 @@ def audit_rewards(events, configuration):
         'evidence_error_counts': dict(errors), 'evidence_error_examples': examples,
         'passed': not errors, 'stall_charges_checked': shaped,
         'fuel_detections_reconstructed_from_samples': True,
-        'scope': 'Independent reconstruction from retained fuel fractions, posture, distance and timestamps; every stall/topple charge including zeros, with source continuity and separate incident/episode topple caps. Not independent source-pixel ground truth. Rollout boundaries are episode resets.',
+        'scope': 'Independent reconstruction from retained fuel fractions, posture, distance and timestamps; every stall/topple charge including zeros, with source continuity and separate incident/episode topple caps. Not independent source-pixel ground truth. rollout_index plus optional batch_episode_index identifies each episode reset.',
     }
     return dict(snapshot_transitions=transitions, rollouts=len(previous), checked_deltas=checked,
         mismatches=mismatches, exclusions=excluded, distance_scale=scale,

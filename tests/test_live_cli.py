@@ -10,6 +10,90 @@ from dawn_rl.live_cli import (_configure_resumed_ppo, check_configuration, main,
 from dawn_rl.realtime import TimingConfig
 
 
+@pytest.mark.parametrize("change", [
+    {"target_steps": True}, {"target_steps": 0}, {"target_steps": 16385},
+    {"max_episodes": 0}, {"max_seconds": float("nan")},
+    {"max_seconds": True}, {"max_observation_bytes": 2**33}, {"unknown": 1},
+])
+def test_batch_config_rejects_unbounded_or_ambiguous_values(tmp_path, change):
+    batch = dict(target_steps=2048, max_episodes=16, max_seconds=600.,
+                 max_observation_bytes=512*1024**2)
+    path, _ = configuration(tmp_path, training_batch={**batch, **change})
+    with pytest.raises(ValueError, match="training_batch"):
+        read_configuration(path)
+
+
+def test_batch_cli_passes_explicit_limits_and_defaults_to_no_retry(tmp_path, monkeypatch):
+    from dawn_rl import live_training, network_telemetry
+    args, directory, handlers, original = fake_cli_launch(tmp_path, monkeypatch)
+    args[0] = "train"
+    path = Path(args[args.index("--config")+1])
+    value = json.loads(path.read_text())
+    value["training_batch"] = dict(target_steps=2048, max_episodes=16,
+                                    max_seconds=600., max_observation_bytes=512*1024**2)
+    path.write_text(json.dumps(value))
+    monkeypatch.setattr(network_telemetry, "NetworkRecorder", lambda *a, **k: object())
+    calls = []
+
+    def run(*a, **kw):
+        calls.append(kw)
+        return {"status": "completed"}
+
+    monkeypatch.setattr(live_training, "run_training", run)
+    assert main(args) == 0
+    assert len(calls) == 1
+    assert asdict(calls[0]["batch_config"]) == value["training_batch"]
+    assert calls[0]["collector_config"].max_steps == 2048
+    assert calls[0]["limits"].max_collection_retries == 0
+    assert handlers == original
+
+
+def test_explicit_step_size_migration_preserves_moments_weights_and_counters(tmp_path):
+    import copy
+    import torch
+    from dawn_rl.hud_policy import HudImpalaActorCritic, HudPolicyConfig
+    from dawn_rl.ppo import PPOTrainer
+
+    trainer = PPOTrainer(HudImpalaActorCritic(HudPolicyConfig(
+        image_height=16, image_width=32, depths=(4, 8, 8), embedding_dim=32,
+        hidden_dim=16, hud_embedding_dim=8, fuel_height=8, fuel_width=32,
+        rpm_height=16, rpm_width=16)))
+    for parameter in trainer.model.parameters():
+        parameter.grad = torch.full_like(parameter, .001)
+    trainer.optimizer.step()
+    trainer.optimizer.zero_grad(set_to_none=True)
+    trainer.policy_version = trainer.optimizer_steps = trainer.rollouts_processed = 1
+    trainer.transitions_processed = 4
+    requested = replace(trainer.config, learning_rate=trainer.config.learning_rate/2)
+    before_weights = copy.deepcopy(trainer.model.state_dict())
+    before_state = copy.deepcopy(trainer.optimizer.state_dict()["state"])
+    before_rng = trainer.shuffle_generator.get_state().clone()
+    with pytest.raises(ValueError, match="learning_rate"):
+        _configure_resumed_ppo(trainer, requested)
+    provenance = _configure_resumed_ppo(trainer, requested, override_learning_rate=True)
+    assert provenance["learning_rate_override"]["effective"] == requested.learning_rate
+    assert provenance["discount_overrides"] == {}
+    assert all(torch.equal(value, before_weights[key]) for key, value in trainer.model.state_dict().items())
+    for parameter, values in trainer.optimizer.state_dict()["state"].items():
+        assert all(torch.equal(value, before_state[parameter][name]) for name, value in values.items())
+    assert torch.equal(trainer.shuffle_generator.get_state(), before_rng)
+    checkpoint = trainer.save_checkpoint(tmp_path/"migrated.pt")
+    restored = PPOTrainer.load_checkpoint(checkpoint)
+    assert restored.config == requested
+    assert restored.optimizer.param_groups[0]["lr"] == requested.learning_rate
+    assert (restored.policy_version, restored.optimizer_steps,
+            restored.rollouts_processed, restored.transitions_processed) == (1, 1, 1, 4)
+
+
+def test_learning_rate_migration_rejects_inconsistent_optimizer_without_partial_change():
+    from dawn_rl.ppo import PPOConfig
+    config = PPOConfig()
+    trainer = SimpleNamespace(config=config, optimizer=SimpleNamespace(param_groups=[{"lr": .4}]))
+    with pytest.raises(ValueError, match="saved optimizer"):
+        _configure_resumed_ppo(trainer, replace(config, learning_rate=.0001), override_learning_rate=True)
+    assert trainer.config == config and trainer.optimizer.param_groups[0]["lr"] == .4
+
+
 def configuration(tmp_path, **changes):
     value = json.loads(Path("configs/hcr-live.json").read_text())
     # Keep legacy test fixtures stable when the deployed profile changes.

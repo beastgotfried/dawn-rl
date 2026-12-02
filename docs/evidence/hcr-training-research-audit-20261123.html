@@ -1,0 +1,14 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>
+:root{font-family:var(--font-sans,system-ui)}body{margin:0;color:var(--foreground);font-size:14px;line-height:1.5}p{margin:8px 0 14px}.chart{display:block;width:100%;height:auto;border-radius:var(--radius,8px)}.note{color:var(--muted-foreground);font-size:12px}.steps{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:16px}.step{padding:16px;background:var(--card);border:1px solid var(--border);border-radius:var(--radius,8px)}.step b{display:block;margin-bottom:7px}.tag{color:var(--primary);font-size:12px;font-weight:600}a{color:var(--primary)}@media(max-width:520px){.steps{grid-template-columns:1fr}}
+</style></head><body>
+<p><strong>First test a better PPO setup. Main algorithm challenger: discrete replay.</strong><br>The ranking comes from observed pipeline limitations and primary research; it is not a forecast of score gains.</p>
+<img class="chart" src="/Users/beastgotfried/.t3/projects/dawn-rl/docs/evidence/hcr-training-research-audit-20261123.png" alt="Run029 episode distances and four disjoint batch means show decline and plateau. Derived discount half-life is 3.448 seconds; direct GAE half-life is 0.565 seconds.">
+<p class="note">Upper plot: 43 completed terminal episodes; all are shown, with the final 3 excluded from another ten-episode mean. Policies change between episodes. Lower plot: algebraic coefficients, not measured learning horizons; the critic can propagate value beyond them.</p>
+<div class="steps">
+<div class="step"><span class="tag">FIRST CONTROLLED TEST</span><b>Multi-episode PPO</b>One frozen policy across several episodes; audited update size and immutable checkpoint evaluation. Existing batch masks already support this.</div>
+<div class="step"><span class="tag">INFORMATION TEST</span><b>Temporal context / recurrent PPO</b>Current visual history spans about 100 ms. Test memory or validated state features separately from reward changes.</div>
+<div class="step"><span class="tag">MAIN ALGORITHM CHALLENGER</span><b>DrQ-style discrete DQN / QR-DQN</b>Replay can reuse expensive real interactions. Needs complete observations and a new Q-learning pipeline; diagnostic crops are insufficient.</div>
+<div class="step"><span class="tag">LARGER RESEARCH OPTION</span><b>DreamerV3 / world models</b>Promising sample reuse through learned dynamics. Requires reliable sequences, compute profiling and a substantially larger migration.</div>
+</div>
+<p class="note">Budget: 25,750 submitted decisions in the closed window versus a theoretical 72,000 at uninterrupted 10 Hz. This ratio does not attribute downtime to any single cause. The closed experiment and Device preview were unchanged.</p>
+</body></html>

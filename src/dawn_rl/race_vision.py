@@ -137,11 +137,16 @@ class RaceCalibration:
     glyphs: list[GlyphTemplate] = field(default_factory=list)
     states: list[StateTemplate] = field(default_factory=list)
     labelled_samples: list[dict] = field(default_factory=list)
+    # Native source pixels, not extra waiting time or synthetic glyph borders.
+    # Zero preserves the historical calibrated reader exactly.
+    distance_padding_pixels: int = 0
 
     def __post_init__(self):
         if type(self.width) is not int or type(self.height) is not int or min(self.width, self.height) <= 0:
             raise ValueError("calibration geometry must be positive integers")
         self.distance_roi = _roi(self.distance_roi, self.width, self.height)
+        if type(self.distance_padding_pixels) is not int or not 0 <= self.distance_padding_pixels <= 16:
+            raise ValueError("distance padding must be an integer in [0,16] native pixels")
         if type(self.white_threshold) is not int or not 0 < self.white_threshold < 255:
             raise ValueError("white threshold must be an integer in (0,255)")
         if not 0 < _finite(self.glyph_max_error, "glyph_max_error") < 0.5:
@@ -201,6 +206,8 @@ class RaceCalibration:
                  "states": [{"state": s.state, "max_error": s.max_error, "terminal_reason": s.terminal_reason,
                              "patches": [{"roi": list(p.roi), "pixels": p.pixels.tolist()} for p in s.patches]} for s in self.states],
                  "labelled_samples": self.labelled_samples}
+        if self.distance_padding_pixels:
+            value["distance_padding_pixels"] = self.distance_padding_pixels
         destination.write_text(json.dumps(value, separators=(",", ":")) + "\n")
         return destination
 
@@ -230,7 +237,7 @@ class RaceCalibration:
         return cls(glyphs=glyphs, states=states, **value)
 
 
-def _components(rgb: np.ndarray, threshold: int) -> list[tuple]:
+def _components(rgb: np.ndarray, threshold: int, *, minimum_area: int | None = None) -> list[tuple]:
     """Exact four-connected white interiors using packed-row flood filling.
 
     Horizontal bit expansion replaces per-pixel Python neighbor visits. Only
@@ -240,7 +247,7 @@ def _components(rgb: np.ndarray, threshold: int) -> list[tuple]:
     mask = rgb.min(axis=2) > threshold
     height, width = mask.shape
     rows = [int.from_bytes(row, 'little') for row in np.packbits(mask, axis=1, bitorder='little')]
-    minimum_area = max(6, int(height * height * 0.011))
+    minimum_area = max(6, int(height * height * 0.011)) if minimum_area is None else minimum_area
     result = []
     for y in range(height):
         while rows[y]:
@@ -312,7 +319,40 @@ class RaceVision:
         return self._bank_templates, self._packed_masks
 
     def _distance(self, frame: np.ndarray) -> tuple[float | None, float, str]:
-        components = _components(_crop(frame, self.calibration.distance_roi), self.calibration.white_threshold)
+        cfg = self.calibration
+        components = _components(_crop(frame, cfg.distance_roi), cfg.white_threshold)
+        baseline = self._match_distance_components(components)
+        padding = cfg.distance_padding_pixels
+        if not padding:
+            return baseline
+        left, top, right, bottom = cfg.distance_roi
+        core_width, core_height = right-left, bottom-top
+        clipped = any(c[0] == 0 or c[1] == 0 or c[2] == core_width or c[3] == core_height
+                      for c in components)
+        # Already complete, recognized core pixels need no broader search.
+        if baseline[0] is not None and not clipped:
+            return baseline
+        expanded = (max(0, left-padding), max(0, top-padding),
+                    min(cfg.width, right+padding), min(cfg.height, bottom+padding))
+        crop = _crop(frame, expanded)
+        padded = _components(crop, cfg.white_threshold,
+                             minimum_area=max(6, int(core_height*core_height*0.011)))
+        l, t, r, b = left-expanded[0], top-expanded[1], right-expanded[0], bottom-expanded[1]
+        # Padding may complete a glyph crossing a calibrated boundary. It must
+        # never import a different HUD number or silently drop a leading digit.
+        if any(c[2] <= l or c[0] >= r or c[3] <= t or c[1] >= b for c in padded):
+            return None, 0.0, "padded distance components outside calibrated anchor"
+        if any(c[0] == 0 or c[1] == 0 or c[2] == crop.shape[1] or c[3] == crop.shape[0]
+               for c in padded):
+            return None, 0.0, "travelled-distance glyph remains clipped after padding"
+        result = self._match_distance_components(padded)
+        if result[0] is None:
+            return result
+        if baseline[0] is not None and baseline[0] != result[0]:
+            return None, 0.0, "core and padded distance readings disagree"
+        return result[0], result[1], f"labelled glyph-template match; source ROI padded {padding}px"
+
+    def _match_distance_components(self, components: list[tuple]) -> tuple[float | None, float, str]:
         if not 2 <= len(components) <= 8:
             return None, 0.0, "travelled-distance glyph segmentation failed"
         templates, packed_masks = self._glyph_bank()

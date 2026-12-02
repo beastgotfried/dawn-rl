@@ -53,7 +53,7 @@ class VisualRewardConfig:
             raise ValueError("topple tilt must be in (0, 180)")
         if self.topple_sustain_seconds <= 0 or not 0 < self.topple_min_rotation_degrees <= 90:
             raise ValueError("topple confirmation needs positive duration and rotation")
-        if type(self.topple_detector_version) is not int or self.topple_detector_version not in (1, 2):
+        if type(self.topple_detector_version) is not int or self.topple_detector_version not in (1, 2, 3):
             raise ValueError("unknown topple detector version")
 
 
@@ -65,6 +65,11 @@ class ToppleRiskTracker:
     measured recovery. Wrapped jumps above45 degrees or360deg/s abstain.
     These bounds reject ambiguous pose flips; they are not physical limits.
     No unobserved interval or past confirmation interval is charged later.
+
+    Version three measures signed, unwrapped rotation relative to the incident
+    anchor. Recovery requires actual reversal or a measured upright image
+    orientation; continuing through +/-180 degrees is not a reversal. This is
+    relative angular motion, not terrain-relative attitude or wheel contact.
     """
 
     def __init__(self, config: VisualRewardConfig):
@@ -84,8 +89,16 @@ class ToppleRiskTracker:
         self._excursion_peak = 0.0
         self._excursion_count = 0
         self._excursion_confirmed = False
+        self._relative_anchor = 0.0
+        self._relative_rotation = 0.0
+        self._relative_peak = 0.0
+        self._relative_direction = 0
+        self._relative_incident_confirmed = False
+        self._relative_incident_direction = 0
 
     def observe(self, angle, timestamp, *, contiguous, eligible):
+        if self.config.topple_detector_version == 3:
+            return self._observe_relative(angle, timestamp, contiguous=contiguous, eligible=eligible)
         if self.config.topple_detector_version == 2:
             return self._observe_excursion(angle, timestamp, contiguous=contiguous, eligible=eligible)
         info = dict(reward_topple_risk=0.0, topple_risk_confirmed=False,
@@ -134,6 +147,176 @@ class ToppleRiskTracker:
         info.update(topple_penalty_incident_total=self.incident_paid,
                     topple_penalty_episode_total=self.episode_paid)
         return info
+
+    def _break_relative_evidence(self, *, recovered=False):
+        """Unknown intervals cannot buy another incident allowance.
+
+        Only a measured recovery (or the explicit episode reset) starts a new
+        incident budget. Evidence is still discarded on every discontinuity.
+        Versions one and two deliberately retain their historical semantics.
+        """
+        retained = (self.incident_paid, self._relative_incident_confirmed,
+                    self._relative_incident_direction)
+        self.break_streak()
+        if not recovered:
+            (self.incident_paid, self._relative_incident_confirmed,
+             self._relative_incident_direction) = retained
+
+    def _observe_relative(self, angle, timestamp, *, contiguous, eligible):
+        """Version three: directional excursion in an unwrapped angle frame.
+
+        Entry requires the same qualified high tilt as v2. The anchor's sign
+        chooses the outward direction. Each accepted wrapped increment updates
+        signed relative rotation; peak outward rotation is measured from that
+        anchor, so a continuing roll through inversion cannot create a false
+        drawdown. A 10-degree reversal ends a confirmed incident; a greater
+        than 5-degree reversal ends an unconfirmed candidate. A qualified
+        image orientation below 60 degrees also ends the incident, including
+        a completed roll, without claiming physical contact or safe terrain.
+
+        The recovery interval is never charged. Gaps, missing evidence and
+        ambiguous increments discard temporal evidence without resetting the
+        incident/episode allowance, incident direction, or confirmed recovery
+        threshold. A new qualifying chain must confirm again before charging.
+        Its relative rotation starts at zero: no motion is inferred across the
+        gap. Freshly observed recovery still uses the retained incident's
+        direction and 10-degree reversal threshold, even before reconfirmation.
+        """
+        cfg = self.config
+        info = dict(
+            reward_topple_risk=0.0, topple_detector_version=3,
+            topple_risk_confirmed=False, topple_risk_persisting=False,
+            topple_risk_dt_seconds=0.0, topple_risk_sustained_seconds=0.0,
+            topple_risk_sample_count=0, topple_risk_outward_degrees=0.0,
+            topple_risk_outward_rate_deg_s=0.0, topple_risk_charged_seconds=0.0,
+            topple_risk_anchor_angle_deg=0.0, topple_risk_peak_angle_deg=0.0,
+            topple_risk_anchor_signed_angle_deg=0.0,
+            topple_risk_relative_rotation_deg=0.0, topple_risk_rotation_direction=0,
+            topple_risk_peak_outward_degrees=0.0, topple_risk_reversal_degrees=0.0,
+            topple_risk_wrapped_delta_deg=0.0,
+            topple_risk_recovery_reason=None, topple_risk_break_reason=None,
+        )
+
+        def finish():
+            info.update(topple_penalty_incident_total=self.incident_paid,
+                        topple_penalty_episode_total=self.episode_paid,
+                        topple_risk_incident_confirmed=self._relative_incident_confirmed,
+                        topple_risk_incident_direction=self._relative_incident_direction)
+            return info
+
+        if type(contiguous) is not bool or type(eligible) is not bool:
+            raise ValueError("topple evidence flags must be explicit booleans")
+        reason = None
+        if not eligible:
+            reason = "ineligible"
+        elif cfg.topple_cost_per_second == 0:
+            reason = "disabled"
+        elif type(timestamp) not in (int, float) or not math.isfinite(timestamp) or timestamp < 0:
+            reason = "invalid_timestamp"
+        elif angle is None:
+            reason = "missing_pose"
+        elif type(angle) not in (int, float) or not math.isfinite(angle) or not -180 <= angle <= 180:
+            reason = "invalid_pose"
+        if reason is not None:
+            self._break_relative_evidence()
+            info["topple_risk_break_reason"] = reason
+            return finish()
+
+        angle, timestamp = float(angle), float(timestamp)
+        if not contiguous:
+            self._break_relative_evidence()
+            info["topple_risk_break_reason"] = "context"
+
+        dt = wrapped = rate = 0.0
+        if self._excursion_last is not None:
+            previous_time, previous_angle = self._excursion_last
+            dt = timestamp - previous_time
+            wrapped = (angle - previous_angle + 180.0) % 360.0 - 180.0
+            if dt <= 0 or dt > cfg.max_sample_gap_seconds:
+                self._break_relative_evidence()
+                info["topple_risk_break_reason"] = "time_gap"
+                dt = wrapped = 0.0
+            elif abs(wrapped) > 45.0 or abs(wrapped) / dt > 360.0:
+                self._break_relative_evidence()
+                info["topple_risk_break_reason"] = "ambiguous_jump"
+                dt = wrapped = 0.0
+            else:
+                self._relative_rotation += wrapped
+                outward = self._relative_direction * self._relative_rotation
+                reversal = max(0.0, self._relative_peak - outward)
+                recovered = (reversal >= 10.0 if self._relative_incident_confirmed else reversal > 5.0)
+                if recovered:
+                    self._break_relative_evidence(recovered=True)
+                    info["topple_risk_recovery_reason"] = "relative_reversal"
+                    dt = wrapped = 0.0
+                else:
+                    rate = self._relative_direction * wrapped / dt
+
+        # A qualified upright image can stop the incident without inferring
+        # wheel contact. Do not let the very sample that broke provenance or
+        # violated motion bounds erase the incident budget as "recovery".
+        if abs(angle) < 60.0:
+            had_incident = self.started is not None or self._relative_incident_confirmed
+            measured_recovery = info["topple_risk_break_reason"] is None
+            self._break_relative_evidence(recovered=measured_recovery)
+            if had_incident and measured_recovery:
+                info["topple_risk_recovery_reason"] = "upright_orientation"
+            return finish()
+
+        if self.started is not None and not self._excursion_confirmed and abs(angle) < cfg.topple_tilt_degrees:
+            self._break_relative_evidence()
+            info["topple_risk_break_reason"] = "below_entry"
+            dt = wrapped = rate = 0.0
+
+        if self._excursion_last is None and abs(angle) >= cfg.topple_tilt_degrees:
+            self.started = timestamp
+            self._relative_anchor = angle
+            self._relative_direction = (self._relative_incident_direction
+                                        if self._relative_incident_confirmed
+                                        else (1 if angle > 0 else -1))
+            self._relative_rotation = self._relative_peak = 0.0
+
+        if self.started is None:
+            return finish()
+
+        was_confirmed = self._excursion_confirmed
+        self._excursion_count += 1
+        signed_outward = self._relative_direction * self._relative_rotation
+        self._relative_peak = max(self._relative_peak, signed_outward)
+        duration = timestamp - self.started
+        outward = max(0.0, signed_outward)
+        self._excursion_confirmed = (was_confirmed or (
+            self._excursion_count >= 3 and duration >= cfg.topple_sustain_seconds
+            and outward >= cfg.topple_min_rotation_degrees
+        ))
+        if self._excursion_confirmed:
+            self._relative_incident_confirmed = True
+            self._relative_incident_direction = self._relative_direction
+        charged = dt if was_confirmed else 0.0
+        cost = min(charged * cfg.topple_cost_per_second,
+                   max(0.0, cfg.topple_incident_cap - self.incident_paid),
+                   max(0.0, cfg.topple_episode_cap - self.episode_paid))
+        self.incident_paid += cost
+        self.episode_paid += cost
+        self._excursion_last = (timestamp, angle)
+        info.update(
+            reward_topple_risk=-cost,
+            topple_risk_confirmed=self._excursion_confirmed,
+            topple_risk_persisting=was_confirmed,
+            topple_risk_dt_seconds=dt, topple_risk_sustained_seconds=duration,
+            topple_risk_sample_count=self._excursion_count,
+            topple_risk_outward_degrees=outward, topple_risk_outward_rate_deg_s=rate,
+            topple_risk_charged_seconds=charged,
+            topple_risk_anchor_angle_deg=abs(self._relative_anchor),
+            topple_risk_peak_angle_deg=abs(self._relative_anchor) + self._relative_peak,
+            topple_risk_anchor_signed_angle_deg=self._relative_anchor,
+            topple_risk_relative_rotation_deg=self._relative_rotation,
+            topple_risk_rotation_direction=self._relative_direction,
+            topple_risk_peak_outward_degrees=self._relative_peak,
+            topple_risk_reversal_degrees=max(0.0, self._relative_peak - signed_outward),
+            topple_risk_wrapped_delta_deg=wrapped,
+        )
+        return finish()
 
     def _observe_excursion(self, angle, timestamp, *, contiguous, eligible):
         """Version two retains a bounded scalar excursion, not a pose window.

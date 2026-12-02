@@ -6,6 +6,12 @@ collector, and a bounded PPO supervisor. These are connected in
 `dawn_rl.live_cli`; the training path never substitutes the old individual
 screenshot/long-press recorder.
 
+The opt-in December 2026 workflow adds bounded multi-race PPO batches,
+immutable checkpoints, relative topple v3, guarded source-ROI padding and
+frozen-policy selection. See [the implementation and validation notes](ppo-evaluation-hardening-20261202.md)
+and [evaluation protocol](evaluation-protocol.md). Historical live results
+below describe their original configurations, not the new candidate profiles.
+
 **Implementation and live validation are separate.** The transport and pipeline
 have automated tests against a local fake emulator gRPC service. Those tests can
 exercise real subprocesses, streamed protobuf frames, held input, learner
@@ -520,12 +526,15 @@ and calibration ready:
 flag to silently replace failed live collection with mock images or rewards.
 The bounds apply to the training invocation after its initial validation;
 startup, validation, bounded environment calls, and cleanup add wall time.
-Each collected episode/cutoff is followed by confirmed pause/release, a PPO
-update, and checkpoint publication. A new race is reset for the next rollout.
+In legacy collection, each episode/cutoff is followed by confirmed pause/release,
+a PPO update and checkpoint publication. With an explicit `training_batch`,
+several stopped/reset segments use unchanged weights before that update; each
+segment retains its own terminal/truncation and distance evidence.
 
 During training, an isolated `LiveTimingError` discards the entire pending
-rollout. Only after successful halt/release and an unchanged policy check may
-the supervisor reset and retry. `--max-collection-retries` defaults to three
+rollout (the entire pending batch in batch mode). Only with an explicit positive
+retry budget, successful halt/release and an unchanged policy check may the
+supervisor reset and retry. `--max-collection-retries` now defaults to zero
 additional attempts across the whole invocation, and the wall-time budget
 still applies. Rejected input, unknown screen state, invalid reward/provenance,
 broken transport, policy mutation, and failed halt do not use this recovery.

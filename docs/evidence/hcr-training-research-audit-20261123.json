@@ -1,0 +1,305 @@
+{
+  "created_at_utc": "2026-11-23T10:16:19.986615+00:00",
+  "kind": "research_audit_no_training",
+  "source_commit": "88fb0be2aa33e8beb69f28fb980d748360da9385",
+  "source_files": [
+    {
+      "path": "docs/evidence/learning-stagnation-review-20261122.json",
+      "sha256": "4d75cb174fce1153703f211b4b187868043180a92ed09397716e140bc273b39b"
+    },
+    {
+      "path": "artifacts/hcr-10hz-window-20261122T141249-final/comparison.json",
+      "sha256": "b3357fabb252a125dfef58fa69b29f54ee4ea3f4d47f6201a3337e836884d73d"
+    },
+    {
+      "path": "docs/hcr-learning-pipeline-redteam-20261122.md",
+      "sha256": "93c40fc509c15ac4409f9ec26d9ed6c47d1b6be7b8ee1917d6d9d8e80f8f3d8b"
+    },
+    {
+      "path": "docs/source-contract-and-next-diagnostic-20261122.md",
+      "sha256": "a552d63d1b8d2477da72c7bbe9dce8d2a17ae99b26049c80094615e07139a7c1"
+    },
+    {
+      "path": "src/dawn_rl/ppo.py",
+      "sha256": "2fbeee7c7282331eb37d1605e9fc3b3fdc0048a3ad0da101aebc3bc1615157c8"
+    },
+    {
+      "path": "src/dawn_rl/live_training.py",
+      "sha256": "6504685604cb37ba66bb8bb4f97df631729e30dd18bfe7a720de9a0d1d0d6b92"
+    },
+    {
+      "path": "src/dawn_rl/hud_policy.py",
+      "sha256": "d61b0230bfe6d2af3f642a80863a4e61f0cf2429d13a21242a35a7a07ab3d3e1"
+    },
+    {
+      "path": "src/dawn_rl/hud_observations.py",
+      "sha256": "b3056fa1d8590df5f264b031f7e6a4edf438917b4bb161aa93d369f936d0d26a"
+    },
+    {
+      "path": "src/dawn_rl/visual_reward.py",
+      "sha256": "4a8cd55a860010c101563c4aa1cd01eb62100b06d20bf2cfdbda867e0b0435b0"
+    },
+    {
+      "path": "src/dawn_rl/race_vision.py",
+      "sha256": "1e875907544eba01fbd1a6ac3b1cdc1b890b192107809b8fa767e79d94b519c5"
+    },
+    {
+      "path": "configs/hcr-live-10hz-visual-v5-evidence.json",
+      "sha256": "be7a6b720984450235cc9ec48bc9ae83f53e34f23d89bea4982371b859fe532f"
+    }
+  ],
+  "closed_window_id": "20261122T141249783082Z",
+  "new_training": false,
+  "runtime_configuration_changed": false,
+  "device_operations": false,
+  "local_measurements": {
+    "run029_terminal_episodes": 43,
+    "disjoint_10_episode_blocks": [
+      {
+        "episodes_one_based": [
+          1,
+          10
+        ],
+        "n": 10,
+        "mean_m": 383.6,
+        "median_m": 385.5,
+        "past410": 3,
+        "past500": 2,
+        "past520": 0,
+        "best_m": 519.0,
+        "direct_optimizer_coverage": 1.0
+      },
+      {
+        "episodes_one_based": [
+          11,
+          20
+        ],
+        "n": 10,
+        "mean_m": 312.8,
+        "median_m": 239.5,
+        "past410": 3,
+        "past500": 2,
+        "past520": 2,
+        "best_m": 767.0,
+        "direct_optimizer_coverage": 0.8881677483774338
+      },
+      {
+        "episodes_one_based": [
+          21,
+          30
+        ],
+        "n": 10,
+        "mean_m": 324.7,
+        "median_m": 330.5,
+        "past410": 3,
+        "past500": 1,
+        "past520": 1,
+        "best_m": 555.0,
+        "direct_optimizer_coverage": 0.8157823862106114
+      },
+      {
+        "episodes_one_based": [
+          31,
+          40
+        ],
+        "n": 10,
+        "mean_m": 322.3,
+        "median_m": 257.5,
+        "past410": 4,
+        "past500": 3,
+        "past520": 0,
+        "best_m": 520.0,
+        "direct_optimizer_coverage": 0.9691833590138675
+      }
+    ],
+    "optimizer": {
+      "updates": 43,
+      "steps": 1251,
+      "submitted_rows": 18044,
+      "direct_rows": 16724,
+      "minibatch_kl_stopped_updates": 36,
+      "incomplete_first_pass_updates": 8
+    },
+    "window_summary": {
+      "checkpointed_updates": 63,
+      "submitted_rows": 25750,
+      "unique_rows_optimized": 23641,
+      "discarded_completed_steps_known": 648
+    }
+  },
+  "derived_calculations": {
+    "gamma": 0.9801,
+    "gae_lambda": 0.9025,
+    "action_hz": 10.0,
+    "gamma_lambda": 0.8845402499999999,
+    "discount_half_life_s": 3.4483781968264196,
+    "direct_gae_half_life_s": 0.5649707865643085,
+    "discount_weight_after_10s": 0.13397967485796156,
+    "direct_gae_coefficient_after_35_steps": 0.013649476402560779,
+    "theoretical_continuous_2h_decisions": 72000,
+    "actual_window_submitted_rows": 25750,
+    "fraction_of_theoretical_ceiling": 0.3576388888888889,
+    "observation_uint8_bytes": 152064,
+    "batch_2048_observations_MiB": 297.0,
+    "naive_100k_single_observation_replay_GB": 15.2064,
+    "mean_run029_episode_active_s_estimate": 41.96279069767442,
+    "two_policy_20_each_evaluation_gameplay_minutes_estimate": 27.975193798449613
+  },
+  "interpretation_limits": [
+    "Discount and GAE decay coefficients are not hard planning horizons. Critic bootstrapping can propagate future value.",
+    "No expected algorithm uplift is estimated. Ranking is HCR-specific engineering inference.",
+    "Training blocks change policy; they are not frozen-policy evaluation or independent training seeds.",
+    "Existing diagnostic crops do not constitute full replay observations.",
+    "Window theoretical yield does not attribute lost time to any particular cause."
+  ],
+  "primary_sources": [
+    {
+      "url": "https://arxiv.org/abs/1707.06347",
+      "title": "Proximal Policy Optimization Algorithms",
+      "http_fetched": true,
+      "page_sha256": "fe5bc67504d63fbb57418f789f1993711f935212fb4f0015abff0bd14635bc49",
+      "access": "direct HTTPS; web search gateway unavailable"
+    },
+    {
+      "url": "https://arxiv.org/abs/2005.12729",
+      "title": "Implementation Matters in Deep Policy Gradients: A Case Study on PPO and TRPO",
+      "http_fetched": true,
+      "page_sha256": "b83be490f3a8fe7df832fdb2647760f1273b3dc84aadabe1643426b92e64f9de",
+      "access": "direct HTTPS; web search gateway unavailable"
+    },
+    {
+      "url": "https://arxiv.org/abs/2006.05990",
+      "title": "What Matters In On-Policy Reinforcement Learning? A Large-Scale Empirical Study",
+      "http_fetched": true,
+      "page_sha256": "effe11dc10c500f2747d68d0071985a2528e1859d59330d817d49b64082e1e92",
+      "access": "direct HTTPS; web search gateway unavailable"
+    },
+    {
+      "url": "https://arxiv.org/abs/1506.02438",
+      "title": "High-Dimensional Continuous Control Using Generalized Advantage Estimation",
+      "http_fetched": true,
+      "page_sha256": "81d0192553444378829c73c21d8f1d88d710fb2f62f0e7d595b1f552091b04a5",
+      "access": "direct HTTPS; web search gateway unavailable"
+    },
+    {
+      "url": "https://arxiv.org/abs/1507.06527",
+      "title": "Deep Recurrent Q-Learning for Partially Observable MDPs",
+      "http_fetched": true,
+      "page_sha256": "8fc5df018fb118dd735ca458401485e267b90cb5f9ee130ce73b9c4699bc0130",
+      "access": "direct HTTPS; web search gateway unavailable"
+    },
+    {
+      "url": "https://arxiv.org/abs/2108.13264",
+      "title": "Deep Reinforcement Learning at the Edge of the Statistical Precipice",
+      "http_fetched": true,
+      "page_sha256": "c8adf85a4b91519556353ed8174a1f2304c842598e1bf2a05a47c03b1b20ef75",
+      "access": "direct HTTPS; web search gateway unavailable"
+    },
+    {
+      "url": "https://arxiv.org/abs/2004.13649",
+      "title": "Image Augmentation Is All You Need: Regularizing Deep Reinforcement Learning from Pixels",
+      "http_fetched": true,
+      "page_sha256": "b7fc9aecd337e6dfa22bcb18450a8400c13ddcad84f9b3ccaa0a1af373317052",
+      "access": "direct HTTPS; web search gateway unavailable"
+    },
+    {
+      "url": "https://arxiv.org/abs/1710.10044",
+      "title": "Distributional Reinforcement Learning with Quantile Regression",
+      "http_fetched": true,
+      "page_sha256": "72097950325c868b2d1931f55eaacedcb3436cca4b07337fc9ddca6f30be52cd",
+      "access": "direct HTTPS; web search gateway unavailable"
+    },
+    {
+      "url": "https://arxiv.org/abs/1710.02298",
+      "title": "Rainbow: Combining Improvements in Deep Reinforcement Learning",
+      "http_fetched": true,
+      "page_sha256": "6baa1878f6f871f37f129789864a21eff215237487bd2230273c25c821af5565",
+      "access": "direct HTTPS; web search gateway unavailable"
+    },
+    {
+      "url": "https://arxiv.org/abs/2301.04104",
+      "title": "Mastering Diverse Domains through World Models",
+      "http_fetched": true,
+      "page_sha256": "2d606defabb11631150f357fa9fcf96c04a5c024120b26341599f54dd7fd3cea",
+      "access": "direct HTTPS; web search gateway unavailable"
+    },
+    {
+      "url": "https://arxiv.org/abs/2403.00564",
+      "title": "EfficientZero V2: Mastering Discrete and Continuous Control with Limited Data",
+      "http_fetched": true,
+      "page_sha256": "89411a032ae0eca3a956327275aba0d6654a2d6b0a341b989b549b90b93f9416",
+      "access": "direct HTTPS; web search gateway unavailable"
+    },
+    {
+      "url": "https://arxiv.org/abs/2009.04416",
+      "title": "Phasic Policy Gradient",
+      "http_fetched": true,
+      "page_sha256": "6f5314d54894ea2c780df92039709368a095de7a90791976463b78ed4151a9f4",
+      "access": "direct HTTPS; web search gateway unavailable"
+    },
+    {
+      "url": "https://arxiv.org/abs/2106.01345",
+      "title": "Decision Transformer: Reinforcement Learning via Sequence Modeling",
+      "http_fetched": true,
+      "page_sha256": "fdbe45d1712a676e269a147e2952f4014ece83df5b4f14e838c150e5ae292004",
+      "access": "direct HTTPS; web search gateway unavailable"
+    },
+    {
+      "url": "https://arxiv.org/abs/1704.03732",
+      "title": "Deep Q-learning from Demonstrations",
+      "http_fetched": true,
+      "page_sha256": "42985cc5b65e7a5a46b8ce93aabc39b4f8fd4d0df7bc326031d65573eca5f0b3",
+      "access": "direct HTTPS; web search gateway unavailable"
+    },
+    {
+      "url": "https://arxiv.org/abs/1011.0686",
+      "title": "A Reduction of Imitation Learning and Structured Prediction to No-Regret Online Learning",
+      "http_fetched": true,
+      "page_sha256": "948ff2ded3742d12bc44e5c340a82c5fd9fbc9b9f850de8d90c151a9c500a05a",
+      "access": "direct HTTPS; web search gateway unavailable"
+    }
+  ],
+  "additional_primary_sources_verified_by_research_agents": [
+    {
+      "url": "https://people.eecs.berkeley.edu/~russell/papers/icml99-shaping.pdf",
+      "title": "Policy invariance under reward transformations"
+    },
+    {
+      "url": "https://www.nature.com/articles/s41586-025-08744-2",
+      "title": "Mastering diverse control tasks through world models"
+    },
+    {
+      "url": "https://github.com/danijar/dreamerv3",
+      "title": "Author DreamerV3 implementation"
+    },
+    {
+      "url": "https://github.com/denisyarats/drq",
+      "title": "Author DrQ implementation"
+    },
+    {
+      "url": "https://github.com/google-deepmind/acme/tree/master/acme/agents/jax/r2d2",
+      "title": "DeepMind R2D2 implementation"
+    }
+  ],
+  "synthesis_review": {
+    "completed": true,
+    "corrections": [
+      "Precisely named trusted maximum gameplay distance for uncensored terminal episodes; no invented terminal-screen distances.",
+      "Instrumentation alone does not admit recovery; concrete supported repair/mitigation and new native evidence required."
+    ],
+    "reviewed_artifacts": [
+      {
+        "path": "docs/hcr-training-research-audit-20261123.md",
+        "sha256": "4d35fd0a55b462b189ec001396740fb3a2035df1eef07e80252264cd25f50d46"
+      },
+      {
+        "path": "docs/evidence/hcr-training-research-audit-20261123.html",
+        "sha256": "2f197c663200d09ea0e89fb447970b951a1c900743b775c62a884b260362685f"
+      },
+      {
+        "path": "docs/evidence/hcr-training-research-audit-20261123.png",
+        "sha256": "0a412973ff29923612b5c6e1ec69a9ab83e33afb466622b089ae2ef0f5b4ee23"
+      }
+    ]
+  }
+}

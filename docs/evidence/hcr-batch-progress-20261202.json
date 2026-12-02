@@ -1,0 +1,656 @@
+{
+  "kind": "interim_completed_batch_progress",
+  "verified_at_utc": "2026-12-02T15:22:53.578956+00:00",
+  "window_id": "20261202T150520775377Z",
+  "run_dir": "artifacts/hcr-10hz-030",
+  "fixed_cutoff_utc": "2026-12-02T19:05:20.775377+00:00",
+  "events_prefix_bytes": 29997639,
+  "events_prefix_sha256": "d8b96b5e7bdd87b3647426153564c0ade35b219c2dff864b38c70c58228a3ee0",
+  "source_configuration_sha256": "ff3d0957e33dd63799f22cd65f5424fb2975d95ba17d42e0b1bde0bc9b7886db",
+  "process_matches": true,
+  "guardian_matches": true,
+  "caffeinate_matches": true,
+  "updates_completed": 4,
+  "submitted_transitions": 8192,
+  "unique_rows_directly_optimized": 3488,
+  "new_optimizer_steps": 109,
+  "terminal_races": 13,
+  "censored_segments": 4,
+  "terminal_distance_statistics": {
+    "definition": "Maximum nondeferred trusted distance within each completed terminal race. No terminal reading fabricated. Changing stochastic behavior policies; not frozen-policy evaluation.",
+    "median_m": 439.0,
+    "p10_m": 313.6,
+    "maximum_m": 538.0,
+    "crossings": {
+      "410": {
+        "strictly_greater_than_m": 410,
+        "count": 7,
+        "denominator": 13
+      },
+      "500": {
+        "strictly_greater_than_m": 500,
+        "count": 6,
+        "denominator": 13
+      },
+      "520": {
+        "strictly_greater_than_m": 520,
+        "count": 1,
+        "denominator": 13
+      },
+      "550": {
+        "strictly_greater_than_m": 550,
+        "count": 0,
+        "denominator": 13
+      }
+    },
+    "terminal_race_distances_m": [
+      518.0,
+      320.0,
+      439.0,
+      538.0,
+      519.0,
+      394.0,
+      312.0,
+      327.0,
+      245.0,
+      507.0,
+      344.0,
+      518.0,
+      520.0
+    ],
+    "disjoint_complete_10_race_groups": 1,
+    "persistent_trend_supported": false
+  },
+  "episodes": [
+    {
+      "batch_index": 0,
+      "episode_index": 0,
+      "behavior_policy": 307,
+      "terminal": true,
+      "truncated": false,
+      "max_trusted_distance_m": 518.0,
+      "rows": 655,
+      "reward_stall": -0.03500324487686157,
+      "reward_topple_risk": -0.2750477194786072,
+      "nonterminal_OCR_gap_rows": 1
+    },
+    {
+      "batch_index": 0,
+      "episode_index": 1,
+      "behavior_policy": 307,
+      "terminal": true,
+      "truncated": false,
+      "max_trusted_distance_m": 320.0,
+      "rows": 445,
+      "reward_stall": -0.0158347487449646,
+      "reward_topple_risk": -0.5750674605369568,
+      "nonterminal_OCR_gap_rows": 0
+    },
+    {
+      "batch_index": 0,
+      "episode_index": 2,
+      "behavior_policy": 307,
+      "terminal": true,
+      "truncated": false,
+      "max_trusted_distance_m": 439.0,
+      "rows": 556,
+      "reward_stall": -0.1550104022026062,
+      "reward_topple_risk": -1.0,
+      "nonterminal_OCR_gap_rows": 0
+    },
+    {
+      "batch_index": 0,
+      "episode_index": 3,
+      "behavior_policy": 307,
+      "terminal": false,
+      "truncated": true,
+      "max_trusted_distance_m": 388.0,
+      "rows": 392,
+      "reward_stall": 0.0,
+      "reward_topple_risk": 0.0,
+      "nonterminal_OCR_gap_rows": 0
+    },
+    {
+      "batch_index": 1,
+      "episode_index": 0,
+      "behavior_policy": 308,
+      "terminal": true,
+      "truncated": false,
+      "max_trusted_distance_m": 538.0,
+      "rows": 689,
+      "reward_stall": -0.09415220022201538,
+      "reward_topple_risk": -0.7997595071792603,
+      "nonterminal_OCR_gap_rows": 0
+    },
+    {
+      "batch_index": 1,
+      "episode_index": 1,
+      "behavior_policy": 308,
+      "terminal": true,
+      "truncated": false,
+      "max_trusted_distance_m": 519.0,
+      "rows": 606,
+      "reward_stall": 0.0,
+      "reward_topple_risk": -0.720805823802948,
+      "nonterminal_OCR_gap_rows": 5
+    },
+    {
+      "batch_index": 1,
+      "episode_index": 2,
+      "behavior_policy": 308,
+      "terminal": true,
+      "truncated": false,
+      "max_trusted_distance_m": 394.0,
+      "rows": 418,
+      "reward_stall": 0.0,
+      "reward_topple_risk": -0.2751935124397278,
+      "nonterminal_OCR_gap_rows": 3
+    },
+    {
+      "batch_index": 1,
+      "episode_index": 3,
+      "behavior_policy": 308,
+      "terminal": false,
+      "truncated": true,
+      "max_trusted_distance_m": 333.0,
+      "rows": 335,
+      "reward_stall": 0.0,
+      "reward_topple_risk": -0.054214537143707275,
+      "nonterminal_OCR_gap_rows": 0
+    },
+    {
+      "batch_index": 2,
+      "episode_index": 0,
+      "behavior_policy": 309,
+      "terminal": true,
+      "truncated": false,
+      "max_trusted_distance_m": 312.0,
+      "rows": 331,
+      "reward_stall": -0.025008153915405274,
+      "reward_topple_risk": -0.1331842541694641,
+      "nonterminal_OCR_gap_rows": 0
+    },
+    {
+      "batch_index": 2,
+      "episode_index": 1,
+      "behavior_policy": 309,
+      "terminal": true,
+      "truncated": false,
+      "max_trusted_distance_m": 327.0,
+      "rows": 349,
+      "reward_stall": 0.0,
+      "reward_topple_risk": -0.5,
+      "nonterminal_OCR_gap_rows": 0
+    },
+    {
+      "batch_index": 2,
+      "episode_index": 2,
+      "behavior_policy": 309,
+      "terminal": true,
+      "truncated": false,
+      "max_trusted_distance_m": 245.0,
+      "rows": 284,
+      "reward_stall": 0.0,
+      "reward_topple_risk": -0.3538377285003662,
+      "nonterminal_OCR_gap_rows": 1
+    },
+    {
+      "batch_index": 2,
+      "episode_index": 3,
+      "behavior_policy": 309,
+      "terminal": true,
+      "truncated": false,
+      "max_trusted_distance_m": 507.0,
+      "rows": 594,
+      "reward_stall": -0.03499875068664551,
+      "reward_topple_risk": -1.0,
+      "nonterminal_OCR_gap_rows": 0
+    },
+    {
+      "batch_index": 2,
+      "episode_index": 4,
+      "behavior_policy": 309,
+      "terminal": false,
+      "truncated": true,
+      "max_trusted_distance_m": 427.0,
+      "rows": 490,
+      "reward_stall": 0.0,
+      "reward_topple_risk": -0.4665505290031433,
+      "nonterminal_OCR_gap_rows": 0
+    },
+    {
+      "batch_index": 3,
+      "episode_index": 0,
+      "behavior_policy": 310,
+      "terminal": true,
+      "truncated": false,
+      "max_trusted_distance_m": 344.0,
+      "rows": 378,
+      "reward_stall": 0.0,
+      "reward_topple_risk": -0.37495720386505127,
+      "nonterminal_OCR_gap_rows": 0
+    },
+    {
+      "batch_index": 3,
+      "episode_index": 1,
+      "behavior_policy": 310,
+      "terminal": true,
+      "truncated": false,
+      "max_trusted_distance_m": 518.0,
+      "rows": 656,
+      "reward_stall": -0.03415805101394653,
+      "reward_topple_risk": -0.8041775226593018,
+      "nonterminal_OCR_gap_rows": 2
+    },
+    {
+      "batch_index": 3,
+      "episode_index": 2,
+      "behavior_policy": 310,
+      "terminal": true,
+      "truncated": false,
+      "max_trusted_distance_m": 520.0,
+      "rows": 600,
+      "reward_stall": -0.045824098587036136,
+      "reward_topple_risk": -0.5499544739723206,
+      "nonterminal_OCR_gap_rows": 0
+    },
+    {
+      "batch_index": 3,
+      "episode_index": 3,
+      "behavior_policy": 310,
+      "terminal": false,
+      "truncated": true,
+      "max_trusted_distance_m": 361.0,
+      "rows": 414,
+      "reward_stall": 0.0,
+      "reward_topple_risk": -0.12908971309661865,
+      "nonterminal_OCR_gap_rows": 0
+    }
+  ],
+  "updates": [
+    {
+      "behavior_policy_version": 307,
+      "policy_version": 308,
+      "rollout_steps": 2048,
+      "optimizer_steps": 11,
+      "unique_rows_optimized": 352,
+      "unique_row_coverage": 0.171875,
+      "unoptimized_rows": 1696,
+      "early_stop_kl": 0.03186384215950966,
+      "final_full_batch_exact_categorical_kl": 0.010108586282512988
+    },
+    {
+      "behavior_policy_version": 308,
+      "policy_version": 309,
+      "rollout_steps": 2048,
+      "optimizer_steps": 14,
+      "unique_rows_optimized": 448,
+      "unique_row_coverage": 0.21875,
+      "unoptimized_rows": 1600,
+      "early_stop_kl": 0.03878086060285568,
+      "final_full_batch_exact_categorical_kl": 0.023581561788887484
+    },
+    {
+      "behavior_policy_version": 309,
+      "policy_version": 310,
+      "rollout_steps": 2048,
+      "optimizer_steps": 21,
+      "unique_rows_optimized": 672,
+      "unique_row_coverage": 0.328125,
+      "unoptimized_rows": 1376,
+      "early_stop_kl": 0.039837613701820374,
+      "final_full_batch_exact_categorical_kl": 0.009839891816227464
+    },
+    {
+      "behavior_policy_version": 310,
+      "policy_version": 311,
+      "rollout_steps": 2048,
+      "optimizer_steps": 63,
+      "unique_rows_optimized": 2016,
+      "unique_row_coverage": 0.984375,
+      "unoptimized_rows": 32,
+      "early_stop_kl": 0.03825985640287399,
+      "final_full_batch_exact_categorical_kl": 0.018527083189837867
+    }
+  ],
+  "immutable_checkpoint_checks": [
+    {
+      "policy_version": 308,
+      "path": "artifacts/hcr-10hz-030/checkpoint-policy-308.pt",
+      "sha256": "337a6deb9b3a9731b25b25c3f66cad2d20999095c3e976ec7db97023ca9c1112",
+      "matches_recorded": true,
+      "learner_counters": {
+        "policy_version": 308,
+        "optimizer_steps": 9637,
+        "rollouts_processed": 308,
+        "transitions_processed": 121688
+      }
+    },
+    {
+      "policy_version": 309,
+      "path": "artifacts/hcr-10hz-030/checkpoint-policy-309.pt",
+      "sha256": "8d44c3a61155cd78c9bbb23c05e80750e565be6cfdff8685ea7164eafe6a4087",
+      "matches_recorded": true,
+      "learner_counters": {
+        "policy_version": 309,
+        "optimizer_steps": 9651,
+        "rollouts_processed": 309,
+        "transitions_processed": 123736
+      }
+    },
+    {
+      "policy_version": 310,
+      "path": "artifacts/hcr-10hz-030/checkpoint-policy-310.pt",
+      "sha256": "7528452b2098186b43d9dbe1c892934df174a004a87a4fb8dab9ffa8279dff5e",
+      "matches_recorded": true,
+      "learner_counters": {
+        "policy_version": 310,
+        "optimizer_steps": 9672,
+        "rollouts_processed": 310,
+        "transitions_processed": 125784
+      }
+    },
+    {
+      "policy_version": 311,
+      "path": "artifacts/hcr-10hz-030/checkpoint-policy-311.pt",
+      "sha256": "499933d00d7fb2fb289dabd6aa3ac47243d681690358b71c9df061de3885f687",
+      "matches_recorded": true,
+      "learner_counters": {
+        "policy_version": 311,
+        "optimizer_steps": 9735,
+        "rollouts_processed": 311,
+        "transitions_processed": 127832
+      }
+    }
+  ],
+  "audit": {
+    "available": true,
+    "transitions": 8192,
+    "invalid_decision_histories": 0,
+    "invalid_nonterminal_outcomes": 0,
+    "max_lease_expirations": 0,
+    "crossed_stream_epochs": 0,
+    "stream_epochs": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17
+    ],
+    "terminal_transitions": 13,
+    "rewards_finite": true,
+    "measured_rewards": 692.5481703639031,
+    "max_measured_distance": 538.0
+  },
+  "guard_configuration": {
+    "available": true,
+    "max_collection_retries": 0,
+    "collection_retries": 0,
+    "discarded_rollouts": 0,
+    "failed_collection_attempts": 0,
+    "discarded_completed_steps": 0,
+    "timing_configuration_available": true,
+    "timing_guards": {
+      "capture_hz": 60.0,
+      "history_hz": 30.0,
+      "control_hz": 10.0,
+      "control_period_seconds": 0.1,
+      "max_frame_age_seconds": 0.08,
+      "max_visual_selection_age_seconds": 0.04,
+      "effective_visual_selection_age_seconds": 0.04,
+      "visual_reward_enabled": true,
+      "visual_selection_age_source": "environment.max_visual_selection_age_seconds",
+      "max_action_age_seconds": 0.25,
+      "max_history_gap_seconds": 0.075
+    },
+    "configuration_file": "artifacts/hcr-10hz-030/configuration.json",
+    "configuration_sha256": "ff3d0957e33dd63799f22cd65f5424fb2975d95ba17d42e0b1bde0bc9b7886db",
+    "configuration_matches_launch_identity": true
+  },
+  "reward_component_audit": {
+    "enabled_by_configuration": true,
+    "shaped_transitions": 8192,
+    "component_totals": {
+      "reward_progress": 701.0000000000715,
+      "reward_terminal": -65.0,
+      "reward_refuel": 65.0,
+      "reward_stall": -0.4399896502494811,
+      "reward_topple_risk": -8.011839985847473
+    },
+    "recorded_total_reward": 692.548170363975,
+    "refuel_events_detected": 65,
+    "refuel_events_paid": 65,
+    "refuel_reward_total": 65.0,
+    "stall_penalty_total": 0.4399896502494811,
+    "topple_risk_enabled": true,
+    "topple_penalty_total": 8.011839985847473,
+    "topple_detector_version": 2,
+    "topple_charges_checked": 8192,
+    "topple_confirmations_reconstructed": 479,
+    "maximum_episode_topple_penalty": 1.0,
+    "maximum_incident_topple_penalty": 0.5,
+    "episode_topple_cap": 1.0,
+    "incident_topple_cap": 0.5,
+    "maximum_episode_stall_penalty": 0.1550104022026062,
+    "episode_stall_cap": 2.0,
+    "deferred_transitions": 12,
+    "evidence_errors": 0,
+    "evidence_error_counts": {},
+    "evidence_error_examples": [],
+    "passed": true,
+    "stall_charges_checked": 8192,
+    "fuel_detections_reconstructed_from_samples": true,
+    "scope": "Independent reconstruction from retained fuel fractions, posture, distance and timestamps; every stall/topple charge including zeros, with source continuity and separate incident/episode topple caps. Not independent source-pixel ground truth. rollout_index plus optional batch_episode_index identifies each episode reset."
+  },
+  "reward_delta_audit": {
+    "available": true,
+    "verified_at_utc": "2026-12-02T15:22:54.017109+00:00",
+    "run_dir": "artifacts/hcr-10hz-030",
+    "configuration_file": "artifacts/hcr-10hz-030/configuration.json",
+    "snapshot_transitions": 8192,
+    "rollouts": 17,
+    "checked_deltas": 8192,
+    "mismatches": 0,
+    "exclusions": {
+      "first_measurements": 0,
+      "terminal_transitions": 0,
+      "missing_distance_observations": 25
+    },
+    "distance_scale": 0.1,
+    "passed": true,
+    "coverage": {
+      "terminal_distance_unavailable": 13,
+      "terminal_progress_checked": 13
+    },
+    "coverage_complete": true,
+    "fully_verified": true,
+    "scope": "All measurable progress including terminal and missing-distance zero terms, plus first rows with explicit reset baselines. Legacy missing baselines remain unverified; passed only describes checked evidence, fully_verified requires complete baseline coverage."
+  },
+  "rates": [
+    {
+      "batch_index": 0,
+      "episode_index": 0,
+      "observed_source_hz": 60.00053542166619,
+      "scheduled_action_hz": 9.999905862354119,
+      "inference_p95_ms": 4.717337498732376,
+      "stream_epoch": 1.0,
+      "termination_reason": "terminal",
+      "halt_confirmed": true
+    },
+    {
+      "batch_index": 0,
+      "episode_index": 1,
+      "observed_source_hz": 60.00017882519077,
+      "scheduled_action_hz": 10.000347140429035,
+      "inference_p95_ms": 4.972266599361317,
+      "stream_epoch": 2.0,
+      "termination_reason": "terminal",
+      "halt_confirmed": true
+    },
+    {
+      "batch_index": 0,
+      "episode_index": 2,
+      "observed_source_hz": 60.000401832720954,
+      "scheduled_action_hz": 10.000017454985269,
+      "inference_p95_ms": 4.424250249030592,
+      "stream_epoch": 3.0,
+      "termination_reason": "terminal",
+      "halt_confirmed": true
+    },
+    {
+      "batch_index": 0,
+      "episode_index": 3,
+      "observed_source_hz": 60.00000389586129,
+      "scheduled_action_hz": 10.00010623514467,
+      "inference_p95_ms": 5.146006400718761,
+      "stream_epoch": 4.0,
+      "termination_reason": "rollout_limit",
+      "halt_confirmed": true
+    },
+    {
+      "batch_index": 1,
+      "episode_index": 0,
+      "observed_source_hz": 60.00058118163414,
+      "scheduled_action_hz": 9.99999170901838,
+      "inference_p95_ms": 4.24288320064079,
+      "stream_epoch": 5.0,
+      "termination_reason": "terminal",
+      "halt_confirmed": true
+    },
+    {
+      "batch_index": 1,
+      "episode_index": 1,
+      "observed_source_hz": 60.0000824857269,
+      "scheduled_action_hz": 10.000132281419294,
+      "inference_p95_ms": 3.67085424841207,
+      "stream_epoch": 6.0,
+      "termination_reason": "terminal",
+      "halt_confirmed": true
+    },
+    {
+      "batch_index": 1,
+      "episode_index": 2,
+      "observed_source_hz": 60.00061630742086,
+      "scheduled_action_hz": 10.00008378367564,
+      "inference_p95_ms": 3.098527701149578,
+      "stream_epoch": 7.0,
+      "termination_reason": "terminal",
+      "halt_confirmed": true
+    },
+    {
+      "batch_index": 1,
+      "episode_index": 3,
+      "observed_source_hz": 60.00027564543952,
+      "scheduled_action_hz": 9.999956948687895,
+      "inference_p95_ms": 4.7046752009919155,
+      "stream_epoch": 8.0,
+      "termination_reason": "rollout_limit",
+      "halt_confirmed": true
+    },
+    {
+      "batch_index": 2,
+      "episode_index": 0,
+      "observed_source_hz": 60.001194014396035,
+      "scheduled_action_hz": 10.000315388733851,
+      "inference_p95_ms": 4.650499999115709,
+      "stream_epoch": 9.0,
+      "termination_reason": "terminal",
+      "halt_confirmed": true
+    },
+    {
+      "batch_index": 2,
+      "episode_index": 1,
+      "observed_source_hz": 60.00019993053555,
+      "scheduled_action_hz": 10.000089045332906,
+      "inference_p95_ms": 3.548750199843197,
+      "stream_epoch": 10.0,
+      "termination_reason": "terminal",
+      "halt_confirmed": true
+    },
+    {
+      "batch_index": 2,
+      "episode_index": 2,
+      "observed_source_hz": 60.00087975645634,
+      "scheduled_action_hz": 9.999841875291333,
+      "inference_p95_ms": 3.7123089507076648,
+      "stream_epoch": 11.0,
+      "termination_reason": "terminal",
+      "halt_confirmed": true
+    },
+    {
+      "batch_index": 2,
+      "episode_index": 3,
+      "observed_source_hz": 60.000313533780044,
+      "scheduled_action_hz": 10.000181481539453,
+      "inference_p95_ms": 5.28001470011077,
+      "stream_epoch": 12.0,
+      "termination_reason": "terminal",
+      "halt_confirmed": true
+    },
+    {
+      "batch_index": 2,
+      "episode_index": 4,
+      "observed_source_hz": 60.00053938409206,
+      "scheduled_action_hz": 10.000038045543546,
+      "inference_p95_ms": 4.631318749306956,
+      "stream_epoch": 13.0,
+      "termination_reason": "rollout_limit",
+      "halt_confirmed": true
+    },
+    {
+      "batch_index": 3,
+      "episode_index": 0,
+      "observed_source_hz": 60.000297260116504,
+      "scheduled_action_hz": 10.00033503562717,
+      "inference_p95_ms": 3.493151701331953,
+      "stream_epoch": 14.0,
+      "termination_reason": "terminal",
+      "halt_confirmed": true
+    },
+    {
+      "batch_index": 3,
+      "episode_index": 1,
+      "observed_source_hz": 60.00077023159187,
+      "scheduled_action_hz": 9.999815824002823,
+      "inference_p95_ms": 4.285270749278425,
+      "stream_epoch": 15.0,
+      "termination_reason": "terminal",
+      "halt_confirmed": true
+    },
+    {
+      "batch_index": 3,
+      "episode_index": 2,
+      "observed_source_hz": 60.00056639090671,
+      "scheduled_action_hz": 10.000127269232513,
+      "inference_p95_ms": 4.386048247397411,
+      "stream_epoch": 16.0,
+      "termination_reason": "terminal",
+      "halt_confirmed": true
+    },
+    {
+      "batch_index": 3,
+      "episode_index": 3,
+      "observed_source_hz": 59.999861836655505,
+      "scheduled_action_hz": 10.000195191460756,
+      "inference_p95_ms": 4.586164348802413,
+      "stream_epoch": 17.0,
+      "termination_reason": "rollout_limit",
+      "halt_confirmed": true
+    }
+  ],
+  "changes_during_collection": false,
+  "hill_review": "docs/hcr-hill-stall-review-20261202.md",
+  "not_a_final_report": true
+}

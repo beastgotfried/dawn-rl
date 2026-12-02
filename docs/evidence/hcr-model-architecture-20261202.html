@@ -1,0 +1,248 @@
+<style>
+#hcr-architecture { color:var(--foreground); font-family:var(--font-sans); --diagram-rule:color-mix(in srgb,var(--foreground) 34%,transparent); --learned-fill:color-mix(in srgb,var(--chart-1) 11%,var(--background)); }
+#hcr-architecture .controls { display:grid; grid-template-columns:1fr 1fr; gap:16px; margin-bottom:16px; }
+#hcr-architecture .field { display:grid; gap:6px; min-width:0; }
+#hcr-architecture .graph { display:block; width:100%; overflow:visible; }
+#hcr-architecture .graph text { font-family:var(--font-sans); fill:var(--foreground); }
+#hcr-architecture .graph .minor { fill:var(--muted-foreground); }
+#hcr-architecture .graph .wire { fill:none; stroke:var(--diagram-rule); stroke-width:1.4; stroke-linejoin:round; }
+#hcr-architecture .graph .node { fill:var(--background); stroke:var(--diagram-rule); stroke-width:1; }
+#hcr-architecture .graph .learned { fill:var(--learned-fill); }
+#hcr-architecture .graph .selected { stroke:var(--foreground); stroke-width:2; }
+#hcr-architecture .detail { margin:12px 0; min-height:40px; }
+#hcr-architecture .legend { display:flex; flex-wrap:wrap; gap:12px; margin-top:12px; color:var(--muted-foreground); }
+#hcr-architecture .legend span { display:inline-flex; align-items:center; gap:6px; }
+#hcr-architecture .swatch { display:inline-block; width:12px; height:12px; background:var(--learned-fill); }
+#hcr-architecture .swatch.fixed { background:var(--background); outline:1px solid var(--diagram-rule); }
+#hcr-architecture .weights { display:grid; gap:16px; }
+#hcr-architecture .weight-readout { display:flex; flex-wrap:wrap; gap:8px 20px; }
+#hcr-architecture [hidden] { display:none !important; }
+@media(max-width:500px) { #hcr-architecture .controls { grid-template-columns:1fr; gap:12px; } }
+</style>
+<section id="hcr-architecture" aria-label="HCR policy 307 architecture explorer">
+  <div class="controls">
+    <label class="field form-label" for="hcr-view">View
+      <select class="form-select" id="hcr-view">
+        <option value="model">Model node graph</option>
+        <option value="system">System and training loop</option>
+        <option value="weights">Parameter distribution</option>
+      </select>
+    </label>
+    <label class="field form-label" for="hcr-block" id="hcr-block-label">Inspect learned block
+      <select class="form-select" id="hcr-block">
+        <option value="embedding">Screen projection</option>
+        <option value="scene_stage_1">Screen stage 1</option>
+        <option value="scene_stage_2">Screen stage 2</option>
+        <option value="scene_stage_3">Screen stage 3</option>
+        <option value="fuel_encoder">Fuel image encoder</option>
+        <option value="rpm_encoder">RPM image encoder</option>
+        <option value="mlp">Shared fusion</option>
+        <option value="policy_head">Actor head</option>
+        <option value="value_head">Critic head</option>
+      </select>
+    </label>
+  </div>
+  <div id="hcr-detail" class="detail tabular-nums" aria-live="polite"></div>
+  <svg id="hcr-graph" class="graph" role="img" aria-labelledby="hcr-graph-title hcr-graph-desc"></svg>
+  <div id="hcr-legend" class="legend text-small">
+    <span><i class="swatch" aria-hidden="true"></i>Learned block</span>
+    <span><i class="swatch fixed" aria-hidden="true"></i>Fixed operation</span>
+    <span>Shapes omit batch size · channels × height × width</span>
+  </div>
+  <div id="hcr-weights" class="weights" hidden>
+    <section id="hcr-parameter-bars" data-viz-composition>
+      <svg id="hcr-bars" class="graph" role="img" aria-label="Parameter counts by block, on a linear scale. The screen projection has 90.68 percent of all parameters."></svg>
+      <script type="application/json" data-viz-chart>
+      {"id":"hcr-parameter-counts","title":"Where the 1,626,356 parameters live","description":"Weights and biases; linear scale; policy 307.","height":380,"spec":{"type":"horizontalBar","x":"Parameters","y":"Block","xLabel":"Parameters (weights + biases)","sortOrder":"original","showValues":false,"showLegend":false},"columns":["Block","Parameters"],"rows":[["Screen projection",1474816],["Screen stage 3",46240],["Screen stage 2",41632],["Shared fusion",41088],["Screen stage 1",11024],["Fuel encoder",5520],["RPM encoder",5520],["Actor",387],["Critic",129]]}
+      </script>
+    </section>
+    <div class="weight-readout tabular-nums">
+      <span>1,625,456 weights</span><span>900 biases</span><span>50 tensors · float32</span>
+    </div>
+    <div class="weight-readout tabular-nums text-small">
+      <span>Weights: mean −0.001444</span><span>SD 0.017924</span><span>Range −0.256185 to +0.247216</span>
+    </div>
+  </div>
+</section>
+<script>
+(() => {
+  const root = document.getElementById('hcr-architecture');
+  const graph = root.querySelector('#hcr-graph');
+  const view = root.querySelector('#hcr-view');
+  const block = root.querySelector('#hcr-block');
+  const detail = root.querySelector('#hcr-detail');
+  const weights = root.querySelector('#hcr-weights');
+  const legend = root.querySelector('#hcr-legend');
+  const groups = {
+    scene_stage_1:[11024,10944,80,'12 → 16 channels; pooling; two residual blocks'],
+    scene_stage_2:[41632,41472,160,'16 → 32 channels; pooling; two residual blocks'],
+    scene_stage_3:[46240,46080,160,'32 → 32 channels; pooling; two residual blocks'],
+    embedding:[1474816,1474560,256,'5,760 visual features → 256-number embedding'],
+    fuel_encoder:[5520,5464,56,'Fuel image → two convolutions → pooling → 32 features'],
+    rpm_encoder:[5520,5464,56,'RPM image → two convolutions → pooling → 32 features'],
+    mlp:[41088,40960,128,'320 joined features → 128 shared features'],
+    policy_head:[387,384,3,'128 features → 3 action scores → categorical distribution'],
+    value_head:[129,128,1,'128 features → expected discounted shaped reward']
+  };
+  const ns='http://www.w3.org/2000/svg';
+  const format=n=>n.toLocaleString('en-US');
+  let width=0;
+  function svg(tag,attrs={},text) {
+    const el=document.createElementNS(ns,tag);
+    for (const [k,v] of Object.entries(attrs)) el.setAttribute(k,String(v));
+    if(text!==undefined) el.textContent=text;
+    return el;
+  }
+  function start(height,title,description) {
+    graph.replaceChildren(); graph.setAttribute('viewBox',`0 0 ${width} ${height}`);
+    graph.style.height=height+'px';
+    graph.append(svg('title',{id:'hcr-graph-title'},title),svg('desc',{id:'hcr-graph-desc'},description));
+    const defs=svg('defs'); const marker=svg('marker',{id:'hcr-arrow',orient:'auto',markerUnits:'userSpaceOnUse',refX:7,refY:4,markerWidth:9,markerHeight:8});
+    marker.append(svg('path',{d:'M1 1L7 4L1 7',fill:'none',stroke:'var(--diagram-rule)','stroke-width':1.4}));
+    defs.append(marker);graph.append(defs);
+  }
+  function wire(points,arrow=true,dashed=false) {
+    const p=svg('polyline',{points:points.map(p=>p.join(',')).join(' '),class:'wire'});
+    if(arrow)p.setAttribute('marker-end','url(#hcr-arrow)');
+    if(dashed)p.setAttribute('stroke-dasharray','5 4');
+    graph.append(p);
+  }
+  function label(x,y,text,minor=false,anchor='middle') {
+    graph.append(svg('text',{x,y,'text-anchor':anchor,'dominant-baseline':'middle',class:minor?'minor text-small':'',},text));
+  }
+  function node(x,y,w,h,lines,id=null) {
+    const cls='node'+(id?' learned':'')+(id===block.value?' selected':'');
+    graph.append(svg('rect',{x,y,width:w,height:h,rx:5,class:cls}));
+    const lineheight=21, first=y+h/2-(lines.length-1)*lineheight/2;
+    lines.forEach((s,i)=>label(x+w/2,first+i*lineheight,s,i>0));
+  }
+  function model() {
+    const mobile=width<570;
+    if(mobile) {
+      start(912,'Model node graph: policy 307','Full screen four-frame input and separate newest-frame fuel and RPM image crops enter three learned branches. Their 256, 32, and 32 features concatenate, pass through 128 shared features, and split into actor and critic heads.');
+      const x=28,w=width-56,c=width/2,left=10,right=width-10;
+      node(x,8,w,60,['Native RGB image','1,200 × 540']);
+      wire([[c,68],[c,88],[left,88],[left,505]],false);
+      for (const cy of [167,325,461]) wire([[left,cy],[x-5,cy]]);
+      node(x,108,w,118,['Four full-screen frames','12 × 72 × 160','3 CNN stages → 32 × 9 × 20','Dense 5,760 → 256'],'embedding');
+      node(x,274,w,102,['Fuel image branch','3 × 16 × 96','2 conv → pool → 32 features'],'fuel_encoder');
+      node(x,410,w,102,['RPM image branch','3 × 48 × 64','2 conv → pool → 32 features'],'rpm_encoder');
+      for(const cy of [167,325,461])wire([[x+w,cy],[right,cy]],false);
+      wire([[right,167],[right,540],[c,540],[c,561]]);
+      node(x,566,w,56,['Concatenate','256 + 32 + 32 = 320']);
+      wire([[c,622],[c,649]]);
+      node(x,654,w,60,['Shared fusion · 320 → 128','41,088 parameters'],'mlp');
+      wire([[c,714],[c,738],[left,738],[left,859]],false);
+      wire([[left,778],[x-5,778]]); wire([[left,859],[x-5,859]]);
+      node(x,750,w,56,['Actor · 128 → 3','Coast / accelerate / brake–reverse'],'policy_head');
+      node(x,831,w,56,['Critic · 128 → 1','Expected discounted shaped reward'],'value_head');
+      return;
+    }
+    start(842,'Model node graph: policy 307','Screen input is four RGB frames, not a cropped road view. Three IMPALA-style CNN stages and a 5760-to-256 projection join two small HUD image encoders. The shared 128-feature representation branches to three action logits and one return value.');
+    const gap=20,col=(width-40)/3,c1=col/2,c2=col+gap+col/2,c3=2*(col+gap)+col/2,c=width/2;
+    node(c-145,0,290,58,['Native RGB image · 1,200 × 540','Full image + newest-frame HUD crops']);
+    wire([[c,58],[c,79],[c1,79],[c1,101]]);
+    wire([[c,79],[c2,101]]);wire([[c,79],[c3,79],[c3,101]]);
+    node(0,106,col,62,['4 full-screen RGB frames','12 × 72 × 160']);
+    node(col+gap,106,col,62,['Fuel image crop','3 × 16 × 96']);
+    node(2*(col+gap),106,col,62,['RPM image crop','3 × 48 × 64']);
+    [c1,c2,c3].forEach(cx=>wire([[cx,168],[cx,196]]));
+    node(0,201,col,68,['Screen stage 1','16 × 36 × 80','11,024 parameters'],'scene_stage_1');
+    wire([[c1,269],[c1,292]]);
+    node(0,297,col,68,['Screen stage 2','32 × 18 × 40','41,632 parameters'],'scene_stage_2');
+    wire([[c1,365],[c1,388]]);
+    node(0,393,col,68,['Screen stage 3','32 × 9 × 20','46,240 parameters'],'scene_stage_3');
+    wire([[c1,461],[c1,484]]);
+    node(0,489,col,68,['Screen projection','Flatten 5,760 → 256','1,474,816 · 90.68%'],'embedding');
+    node(col+gap,201,col,68,['Fuel CNN','3 → 8 → 16 channels','3 × 3 filters, stride 2'],'fuel_encoder');
+    node(2*(col+gap),201,col,68,['RPM CNN','3 → 8 → 16 channels','3 × 3 filters, stride 2'],'rpm_encoder');
+    [c2,c3].forEach(cx=>wire([[cx,269],[cx,316]]));
+    node(col+gap,321,col,68,['Adaptive average pool','16 × 2 × 4','Flatten → 128']);
+    node(2*(col+gap),321,col,68,['Adaptive average pool','16 × 2 × 4','Flatten → 128']);
+    [c2,c3].forEach(cx=>wire([[cx,389],[cx,484]]));
+    node(col+gap,489,col,68,['Dense 128 → 32','5,520 per fuel branch'],'fuel_encoder');
+    node(2*(col+gap),489,col,68,['Dense 128 → 32','5,520 per RPM branch'],'rpm_encoder');
+    [c1,c2,c3].forEach(cx=>wire([[cx,557],[cx,580],[c,580]],false));
+    wire([[c,580],[c,599]]);
+    node(c-155,604,310,48,['Concatenate · 256 + 32 + 32 = 320']);
+    wire([[c,652],[c,676]]);
+    node(c-155,681,310,56,['Shared fusion · 320 → 128 + ReLU','41,088 parameters'],'mlp');
+    const headw=(width-28)/2,lc=headw/2,rc=width-headw/2;
+    wire([[c,737],[c,753],[lc,753],[lc,772]]);wire([[c,753],[rc,753],[rc,772]]);
+    node(0,777,headw,62,['Actor · 128 → 3 · 387 parameters','3 action scores → categorical policy'],'policy_head');
+    node(width-headw,777,headw,62,['Critic · 128 → 1 · 129 parameters','Expected discounted shaped reward'],'value_head');
+  }
+  function system() {
+    const mobile=width<570,margin=mobile?24:60,w=width-2*margin,c=width/2;
+    const rows=[
+      ['Game / emulator',mobile?'RGB stream · target 60 Hz':'Native RGB stream · source target 60 Hz'],
+      ['Observation and validity checks',mobile?'4 real frames · history 30 Hz':'Four genuine frames · history 30 Hz'],
+      ['Learned actor–critic',mobile?'Images → action + value':'Screen + fuel + RPM images → action / value'],
+      ['Guarded pedal transport',mobile?'10 Hz · acknowledgement · lease':'Actions 10 Hz · acknowledgement · lease'],
+      [mobile?'Post-action measurements':'Post-action image + measurements',mobile?'Distance · terminal · pose · fuel':'Trusted distance · terminal · pose · fuel'],
+      ...(mobile?[['Fixed reward ledger','Progress + terminal + refuel','− stall − topple']]:[['Fixed reward ledger','Progress + terminal + refuel − stall − topple']]),
+      ...(mobile?[['Completed episode / rollout','Images · actions · rewards','Log-probs · values · flags']]:[['Completed episode / rollout','Images · actions · rewards · log-probs · values']]),
+      ['GAE → PPO → Adam','Up to 4 epochs · minibatches of 32'],
+      ['Completed durable checkpoint','Model + optimizer + counters + RNG']
+    ];
+    start(906,'System and training loop','Guarded native RGB observations enter the learned actor critic. The selected action affects the game. Post-action measurements produce fixed rewards. Completed valid rollouts feed PPO and Adam; completed checkpoints supply the next policy. User preview is separate.');
+    rows.forEach((row,i)=>{
+      const y=18+i*98;
+      node(margin,y,w,62,row,i===2?'network':null);
+      if(i<rows.length-1)wire([[c,y+62],[c,y+93]]);
+    });
+    // The game continues through new images; optimization happens at episode boundaries.
+    wire([[margin,343],[8,343],[8,49],[margin-5,49]],true);
+    wire([[margin+w,833],[width-8,833],[width-8,245],[margin+w+5,245]],true,true);
+    label(c,887,mobile?'Solid: data · dashed: new policy':'Solid: data / control · dashed: next completed policy',true);
+  }
+  function mountWeights() {
+    const config=JSON.parse(root.querySelector('[data-viz-chart]').textContent);
+    const bars=root.querySelector('#hcr-bars');
+    bars.replaceChildren(); bars.setAttribute('viewBox',`0 0 ${width} 510`); bars.style.height='510px';
+    bars.append(svg('title',{},'Parameter counts by learned block'),svg('desc',{},'Linear bars represent weights plus biases. The screen projection accounts for 1,474,816 of 1,626,356 parameters; other counts are labeled even when their bars are small.'));
+    const max=1500000,plot=width-2;
+    [0,500000,1000000,1500000].forEach((n,i)=>{
+      const x=1+plot*n/max;
+      bars.append(svg('line',{x1:x,x2:x,y1:30,y2:492,stroke:'var(--border)','stroke-width':1}));
+      bars.append(svg('text',{x,y:14,'text-anchor':i===0?'start':i===3?'end':'middle',class:'minor text-small'},i===0?'0':i===1?'500k':i===2?'1M':'1.5M'));
+    });
+    config.rows.forEach(([name,n],i)=>{
+      const y=43+i*50;
+      bars.append(svg('text',{x:0,y},name));
+      bars.append(svg('text',{x:width,y,'text-anchor':'end',class:'minor text-small'},`${format(n)} · ${(n/1626356*100).toFixed(3)}%`));
+      bars.append(svg('rect',{x:1,y:y+9,width:plot*n/max,height:12,fill:'var(--chart-1)','data-tooltip':`${name}: ${format(n)} parameters`}));
+    });
+    bars.append(svg('text',{x:width/2,y:507,'text-anchor':'middle',class:'minor text-small'},'Parameters · weights + biases · linear scale'));
+  }
+  function render() {
+    width=Math.max(280,Math.round(root.getBoundingClientRect().width));
+    const systemView=view.value==='system', weightView=view.value==='weights';
+    root.querySelector('#hcr-block-label').hidden=systemView;
+    graph.hidden=weightView; graph.style.display=weightView?'none':'block';
+    weights.hidden=!weightView; legend.hidden=weightView||systemView;
+    if(systemView) {
+      detail.textContent='Saved v5 config · freshness 80 ms · outcome selection 40 ms · history gap 75 ms · lease 250 ms';
+      system();
+    } else {
+      const g=groups[block.value];
+      detail.textContent=`${format(g[0])} parameters · ${(100*g[0]/1626356).toFixed(2)}% of model · ${format(g[1])} weights + ${format(g[2])} biases`;
+      detail.setAttribute('aria-label',g[3]+'. '+detail.textContent);
+      if(weightView)mountWeights();else model();
+    }
+  }
+  function save() {
+    if(window.openai?.setWidgetState)window.openai.setWidgetState({modelContent:{view:view.value,block:block.value},privateContent:null}).catch(()=>{});
+  }
+  function restore(state) {
+    const s=state?.modelContent;
+    if(s&&['model','system','weights'].includes(s.view))view.value=s.view;
+    if(s&&Object.hasOwn(groups,s.block))block.value=s.block;
+  }
+  restore(window.openai?.widgetState);
+  view.addEventListener('change',()=>{render();save();});block.addEventListener('change',()=>{render();save();});
+  window.addEventListener('openai:set_globals',e=>{if(e.detail?.globals?.widgetState){restore(e.detail.globals.widgetState);render();}});
+  new ResizeObserver(()=>render()).observe(root);
+  render();
+})();
+</script>

@@ -99,15 +99,43 @@ def _validate_restart_request(manifest, now):
  _require(isinstance(history,list) and all(isinstance(value,str) for value in history),'restart request history is invalid')
  _require(request_id not in history and request_id!=manifest.get('window_id'),'restart request ID was already used')
  _require(request.get('consumed') is False,'restart request is missing unconsumed status')
- _require(type(request.get('duration_seconds')) is int and request['duration_seconds']==7200,
-          'restart request must authorize exactly 7200 seconds')
+ _require(type(request.get('duration_seconds')) is int and request['duration_seconds'] in (7200,14400),
+          'restart request must authorize exactly 7200 or 14400 seconds')
  requested=_timestamp(request.get('requested_at_utc'))
  _require(requested<=now,'restart request timestamp is in the future')
  return requested
 
 
 def _training_budget(manifest, now):
- budget=min(7200,int((_timestamp(manifest['monitor_stop_after_utc'])-now).total_seconds())-90)
+ """Use only this window's remaining cutoff; recovery never opens a new one.
+
+ Legacy manifests retain their original two-hour cap. New windows persist
+ their authorized duration alongside the consumed request and fixed cutoff in
+ one atomic manifest publication. A larger budget requires that exact binding,
+ rather than an unconsumed request or a future cutoff alone.
+ """
+ duration=manifest.get('window_duration_seconds',7200)
+ _require(type(duration) is int and duration in (7200,14400),'invalid recorded window duration')
+ cutoff=_timestamp(manifest['monitor_stop_after_utc'])
+ if 'window_duration_seconds' in manifest:
+  request=manifest.get('restart_request')
+  history=manifest.get('consumed_restart_request_ids')
+  window_id=manifest.get('window_id')
+  _require(isinstance(request,dict) and isinstance(history,list)
+           and all(isinstance(value,str) for value in history)
+           and isinstance(window_id,str) and bool(window_id)
+           and isinstance(request.get('id'),str) and len(request['id'])>=8
+           and request['id'].strip()==request['id'] and history.count(request['id'])==1
+           and request.get('consumed') is True and request.get('new_window_id')==window_id
+           and type(request.get('duration_seconds')) is int and request['duration_seconds']==duration,
+           'recorded window lacks its consumed restart request binding')
+  started=_timestamp(manifest.get('window_started_at_utc'))
+  consumed=_timestamp(request.get('consumed_at_utc'))
+  requested=_timestamp(request.get('requested_at_utc'))
+  _require(requested<=started<=now and consumed==started
+           and (cutoff-started).total_seconds()==duration,
+           'recorded window start, cutoff, or consumed request timestamp changed')
+ budget=min(duration,int((cutoff-now).total_seconds())-90)
  _require(budget>120,'original cutoff leaves insufficient training/cleanup time')
  return budget
 
@@ -1331,6 +1359,7 @@ def main():
    manifest['previous_monitor_stop_after_utc']=manifest['monitor_stop_after_utc']
    manifest['previous_window_id']=manifest['window_id']
    manifest['window_started_at_utc']=now.isoformat()
+   manifest['window_duration_seconds']=request['duration_seconds']
    manifest['monitor_stop_after_utc']=(now+datetime.timedelta(seconds=request['duration_seconds'])).isoformat()
    manifest['window_id']=now.strftime('%Y%m%dT%H%M%S%fZ')
    request.update(consumed=True,consumed_at_utc=now.isoformat(),new_window_id=manifest['window_id'])

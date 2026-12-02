@@ -10,7 +10,7 @@ establish real-game readiness.
 """
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
 import gc
 import hashlib
@@ -144,11 +144,35 @@ class CollectorConfig:
 
 
 @dataclass(frozen=True)
+class BatchCollectionConfig:
+    """Explicit bounds for multiple stopped episode segments under one policy.
+
+    The storage limit covers the final raw uint8 observations, not peak memory:
+    concatenation, validation copies and training tensors require extra space.
+    A target-sized last segment may end in a real bootstrap-preserving
+    truncation. An episode cap returns a smaller, explicitly marked batch;
+    cancellation, deadline or any mechanical failure discards the whole batch.
+    """
+
+    target_steps: int = 2048
+    max_episodes: int = 16
+    max_seconds: float = 600.0
+    max_observation_bytes: int = 512 * 1024 * 1024
+
+    def __post_init__(self):
+        object.__setattr__(self, "target_steps", _integer(self.target_steps, "target_steps", 16384))
+        object.__setattr__(self, "max_episodes", _integer(self.max_episodes, "max_episodes", 256))
+        object.__setattr__(self, "max_seconds", _finite(self.max_seconds, "max_seconds", positive=True))
+        object.__setattr__(self, "max_observation_bytes", _integer(
+            self.max_observation_bytes, "max_observation_bytes", 4 * 1024**3))
+
+
+@dataclass(frozen=True)
 class TrainingLimits:
     max_updates: int = 10
     max_transitions: int = 5120
     max_seconds: float = 600.0
-    max_collection_retries: int = 3
+    max_collection_retries: int = 0
 
     def __post_init__(self):
         object.__setattr__(self, "max_updates", _integer(self.max_updates, "max_updates", 1_000_000))
@@ -191,16 +215,17 @@ def _forward(trainer: PPOTrainer, images: dict[str, torch.Tensor]):
         return trainer.model({name: tensor.unsqueeze(0).to(trainer.device) for name, tensor in images.items()})
 
 
-def _sample(trainer: PPOTrainer, images: dict[str, torch.Tensor], *, prepared_output=None):
+def _sample(trainer: PPOTrainer, images: dict[str, torch.Tensor], *, prepared_output=None,
+            deterministic: bool = False):
     with torch.inference_mode():
         if prepared_output is None:
             action, log_prob, entropy, value = trainer.model.get_action_and_value(
                 {name: tensor.unsqueeze(0).to(trainer.device) for name, tensor in images.items()},
-                deterministic=False,
+                deterministic=deterministic,
             )
         else:
             action, log_prob, entropy, value = trainer.model.get_action_and_value_from_output(
-                *prepared_output, deterministic=False)
+                *prepared_output, deterministic=deterministic)
         for name, tensor in (("log probability", log_prob), ("entropy", entropy), ("value", value)):
             if tensor.shape != (1,) or not bool(torch.isfinite(tensor).all()):
                 raise CollectionError(f"policy returned invalid {name}")
@@ -367,12 +392,20 @@ _TOPPLE_MEASUREMENTS = ("topple_risk_dt_seconds", "topple_risk_sustained_seconds
                         "topple_risk_outward_rate_deg_s", "topple_risk_charged_seconds",
                         "topple_penalty_incident_total", "topple_penalty_episode_total")
 _TOPPLE_V2_MEASUREMENTS = ("topple_risk_anchor_angle_deg", "topple_risk_peak_angle_deg")
+_TOPPLE_V3_MEASUREMENTS = (
+    "topple_risk_anchor_signed_angle_deg", "topple_risk_relative_rotation_deg",
+    "topple_risk_rotation_direction", "topple_risk_peak_outward_degrees",
+    "topple_risk_reversal_degrees", "topple_risk_wrapped_delta_deg",
+    "topple_risk_incident_direction",
+)
+_TOPPLE_V3_REASONS = ("topple_risk_recovery_reason", "topple_risk_break_reason")
 _VISUAL_MEASUREMENTS = ("fuel_fraction", "body_angle_deg", "near_vertical_stall_seconds",
                         "stall_penalty_episode_total", "refuel_events_paid", "visual_measurement_ms",
                         "refuel_event_timestamp", "refuel_minimum_increase", "refuel_confirmation_samples",
                         "refuel_confirmation_seconds", "refuel_source_sequence_id", "refuel_detector_version",
                         "refuel_baseline_fraction", "refuel_minimum_sustained_fraction",
-                        *_TOPPLE_MEASUREMENTS, *_TOPPLE_V2_MEASUREMENTS)
+                        *_TOPPLE_MEASUREMENTS, *_TOPPLE_V2_MEASUREMENTS,
+                        *_TOPPLE_V3_MEASUREMENTS)
 
 
 def _audit_topple_excursion(audit: dict, info: dict, penalty: float) -> None:
@@ -419,6 +452,106 @@ def _audit_topple_excursion(audit: dict, info: dict, penalty: float) -> None:
         raise CollectionError("topple confirmation cannot backfill a reward interval")
 
 
+def _audit_topple_relative(audit: dict, info: dict, penalty: float) -> None:
+    """Audit v3 relative rotation evidence without treating inversion as recovery.
+
+    Version three integrates signed, wrapped motion from the high-tilt anchor.
+    It therefore permits an unfolded peak above 180 degrees while requiring the
+    body angle to agree with the wrapped anchor plus relative rotation.  A
+    reversal or qualified upright image must end the incident before a new
+    sample can seed another excursion; the episode cap remains retained.
+    """
+    required = (*_TOPPLE_MEASUREMENTS, *_TOPPLE_V2_MEASUREMENTS, *_TOPPLE_V3_MEASUREMENTS)
+    if (any(audit.get(name) is None for name in required)
+            or any(name not in info for name in _TOPPLE_V3_REASONS)):
+        raise CollectionError("relative topple excursion lacks explicit evidence")
+    dt, sustained, samples, outward, rate, charged, incident, total = (
+        audit[name] for name in _TOPPLE_MEASUREMENTS)
+    anchor_abs, peak_angle = (audit[name] for name in _TOPPLE_V2_MEASUREMENTS)
+    anchor, relative, direction, peak_outward, reversal, wrapped, incident_direction = (
+        audit[name] for name in _TOPPLE_V3_MEASUREMENTS)
+    recovery_reason, break_reason = (info[name] for name in _TOPPLE_V3_REASONS)
+    audit.update({name: info[name] for name in _TOPPLE_V3_REASONS})
+    confirmed, persisting = audit["topple_risk_confirmed"], audit["topple_risk_persisting"]
+    incident_confirmed = info.get("topple_risk_incident_confirmed")
+    if (type(incident_confirmed) is not bool or incident_direction not in (-1, 0, 1)
+            or incident_confirmed != (incident_direction != 0)
+            or (confirmed or incident > 0) and not incident_confirmed
+            or recovery_reason is not None and (incident_confirmed or incident)):
+        raise CollectionError("relative topple retained incident evidence is inconsistent")
+    audit["topple_risk_incident_confirmed"] = incident_confirmed
+    if (samples % 1 or samples < 0 or not all(
+            math.isfinite(float(value)) for value in
+            (dt, sustained, outward, rate, charged, incident, total,
+             anchor_abs, peak_angle, anchor, relative, peak_outward, reversal, wrapped))
+            or not 0 <= dt <= .25 or not -360 <= rate <= 360
+            or not -45 <= wrapped <= 45 or charged > dt + 1e-12
+            or incident > .5 + 1e-9 or total > 1. + 1e-9
+            or incident + 1e-9 < penalty or total + 1e-9 < incident
+            or penalty > charged * .25 + 1e-9):
+        raise CollectionError("relative topple evidence violates time/cap bounds")
+    if recovery_reason not in (None, "relative_reversal", "upright_orientation"):
+        raise CollectionError("unknown relative topple recovery reason")
+    if break_reason not in (None, "context", "missing_pose", "ineligible", "disabled",
+                            "time_gap", "ambiguous_jump", "invalid_pose", "invalid_timestamp",
+                            "below_entry"):
+        raise CollectionError("unknown relative topple break reason")
+    if direction not in (-1, 0, 1):
+        raise CollectionError("relative topple direction is invalid")
+    if samples == 0:
+        # A break can retain incident/episode caps, but cannot leak active
+        # posture, motion, charge, or confirmation into the next sample.
+        if (confirmed or persisting or penalty or direction != 0
+                or any((dt, sustained, outward, rate, charged, anchor_abs, peak_angle,
+                        anchor, relative, peak_outward, reversal, wrapped))):
+            raise CollectionError("inactive relative topple excursion contains active evidence")
+        return
+    angle = audit.get("body_angle_deg")
+    if (angle is None or not math.isfinite(float(angle)) or not 60 <= abs(angle) <= 180
+            or not 65 <= abs(anchor) <= 180 or anchor_abs != abs(anchor)
+            or direction != (incident_direction if incident_confirmed else (1 if anchor > 0 else -1))
+            or peak_outward < max(0., direction * relative) - 1e-8
+            or not math.isclose(peak_angle, anchor_abs + peak_outward, abs_tol=1e-8)
+            or not math.isclose(reversal, max(0., peak_outward - direction * relative), abs_tol=1e-8)
+            or not math.isclose(outward, max(0., direction * relative), abs_tol=1e-8)
+            or info.get("distance_m") is None or info.get("reward_deferred") is True
+            or audit.get("visual_reward_suppressed") is not None):
+        raise CollectionError("relative topple pose or direction evidence is inconsistent")
+    if dt > 0 and not math.isclose(rate, direction * wrapped / dt, abs_tol=1e-7):
+        raise CollectionError("relative topple rate evidence is inconsistent")
+    # Compare against the wrapped physical angle; equivalent turns are not
+    # allowed to masquerade as an upright recovery.
+    wrapped_angle = (anchor + relative + 180.0) % 360.0 - 180.0
+    if not math.isclose((wrapped_angle - float(angle) + 180) % 360 - 180, 0., abs_tol=1e-6):
+        raise CollectionError("relative topple angle does not match the body pose")
+    if samples == 1 and any((dt, sustained, rate, wrapped, relative, peak_outward, reversal)):
+        raise CollectionError("first relative topple sample must have zero motion evidence")
+    if samples > 1 and (dt <= 0 or sustained + 1e-12 < dt):
+        raise CollectionError("relative topple sample lacks contiguous time evidence")
+    if (recovery_reason is not None or break_reason is not None) and (
+            samples > 1 or confirmed or persisting or charged or penalty):
+        raise CollectionError("relative topple evidence break cannot preserve or charge an excursion")
+    if confirmed:
+        if (samples < 3 or sustained < .15 - 1e-12 or peak_outward < 14 - 1e-12
+                or reversal >= 10 - 1e-12):
+            raise CollectionError("relative topple lacks sustained outward confirmation")
+    elif (persisting or charged or penalty
+          or (reversal >= 10 - 1e-12 if incident_confirmed else reversal > 5 + 1e-12)
+          or abs(angle) < 65):
+        raise CollectionError("unconfirmed relative topple cannot charge or persist")
+    if persisting:
+        if (samples < 4 or dt <= 0 or not math.isclose(charged, dt, abs_tol=1e-12)
+                or sustained - dt < .15 - 1e-12):
+            raise CollectionError("relative topple persistence lacks prior confirmation")
+    elif charged or penalty or (confirmed and outward < 14 - 1e-12):
+        raise CollectionError("relative topple confirmation cannot backfill reward")
+    if penalty:
+        if (info.get("distance_m") is None or info.get("reward_deferred") is True
+                or audit.get("visual_reward_suppressed") is not None):
+            raise CollectionError("relative topple penalty lacks trusted distance evidence")
+        _finite(info["distance_m"], "relative topple measured distance")
+
+
 def _audit_visual_reward(audit: dict, info: dict, reward: float) -> None:
     """Require a complete additive accounting when optional shaping is enabled."""
     if not any(name in info for name in _REWARD_COMPONENTS):
@@ -438,23 +571,29 @@ def _audit_visual_reward(audit: dict, info: dict, reward: float) -> None:
     for name in _VISUAL_MEASUREMENTS:
         audit[name] = None if info.get(name) is None else _finite(info[name], name)
     topple_version = info.get("topple_detector_version", 1)
-    if type(topple_version) is not int or topple_version not in (1, 2):
+    if type(topple_version) is not int or topple_version not in (1, 2, 3):
         raise CollectionError("unknown topple detector version")
     audit["topple_detector_version"] = topple_version
     for name in ("stall_penalty_episode_total", "refuel_events_paid",
-                 *_TOPPLE_MEASUREMENTS, *_TOPPLE_V2_MEASUREMENTS):
-        if topple_version == 2 and name == "topple_risk_outward_rate_deg_s":
+                 *_TOPPLE_MEASUREMENTS, *_TOPPLE_V2_MEASUREMENTS,
+                 *_TOPPLE_V3_MEASUREMENTS):
+        if topple_version in (2, 3) and name in ("topple_risk_outward_rate_deg_s",
+                                                  "topple_risk_anchor_signed_angle_deg",
+                                                  "topple_risk_relative_rotation_deg",
+                                                  "topple_risk_rotation_direction",
+                                                  "topple_risk_wrapped_delta_deg",
+                                                  "topple_risk_incident_direction"):
             continue
         if audit.get(name) is not None and audit[name] < 0:
             raise CollectionError("visual reward counters must be nonnegative")
     confirmed = info.get("topple_risk_confirmed", False)
-    if type(confirmed) is not bool or (topple_version == 2 and "topple_risk_confirmed" not in info):
+    if type(confirmed) is not bool or (topple_version in (2, 3) and "topple_risk_confirmed" not in info):
         raise CollectionError("topple risk confirmation must be an explicit boolean")
     audit["topple_risk_confirmed"] = confirmed
     persisting = info.get("topple_risk_persisting", False)
     if type(persisting) is not bool or (topple_version == 1 and persisting):
         raise CollectionError("topple risk persistence must match its detector version")
-    if topple_version == 2 and "topple_risk_persisting" not in info:
+    if topple_version in (2, 3) and "topple_risk_persisting" not in info:
         raise CollectionError("topple excursion lacks explicit persistence evidence")
     audit["topple_risk_persisting"] = persisting
     if audit.get("refuel_events_paid") is not None and audit["refuel_events_paid"] % 1:
@@ -519,6 +658,8 @@ def _audit_visual_reward(audit: dict, info: dict, reward: float) -> None:
         _finite(info["distance_m"], "stall measured distance")
     if topple_version == 2:
         _audit_topple_excursion(audit, info, -components["reward_topple_risk"])
+    elif topple_version == 3:
+        _audit_topple_relative(audit, info, -components["reward_topple_risk"])
     elif components["reward_topple_risk"] < 0:
         if any(audit.get(name) is None for name in _TOPPLE_MEASUREMENTS):
             raise CollectionError("topple risk penalty lacks confirmed pose/time/cap evidence")
@@ -551,6 +692,15 @@ def _extend_terminal(row: dict, previous_info: dict, extension: TerminalBeforeDi
         if info.get("reward_deferred", False) is not False or deferred_seconds != 0:
             raise CollectionError("late terminal cannot defer its reward")
         audit = dict(row["audit"])
+        # A terminal overlay may have no readable distance. Keep the final
+        # accepted gameplay measurement with its original image provenance,
+        # independently of whether visual reward shaping is enabled.
+        audit["pre_terminal_distance_evidence"] = {
+            name: row["audit"].get(name) for name in (
+                "distance_m", "raw_distance_m", "distance_confidence",
+                "reward_deferred", "reward_deferred_seconds",
+                "outcome_source_sequence_id", "outcome_stream_epoch",
+                "outcome_observation_captured_at")}
         _audit_observation(audit, "outcome", info)
         for name in ("observation_generation", "history_invalidations", "history_valid_frames"):
             if previous_info.get(name) is not None and info.get(name) is None:
@@ -583,7 +733,7 @@ def _extend_terminal(row: dict, previous_info: dict, extension: TerminalBeforeDi
             for name in (*_REWARD_COMPONENTS, *_VISUAL_MEASUREMENTS,
                 "distance_m", "refuel_detected", "visual_reward_suppressed", "outcome_observation_captured_at",
                 "refuel_detection_mode", "topple_detector_version", "topple_risk_confirmed",
-                "topple_risk_persisting",
+                "topple_risk_persisting", "topple_risk_incident_confirmed", *_TOPPLE_V3_MEASUREMENTS, *_TOPPLE_V3_REASONS,
                 "outcome_source_sequence_id", "outcome_stream_epoch", "outcome_observation_generation",
                 "outcome_history_invalidations")}
         audit["terminal_extension_components"] = {name: extension_audit[name] for name in _REWARD_COMPONENTS}
@@ -592,7 +742,9 @@ def _extend_terminal(row: dict, previous_info: dict, extension: TerminalBeforeDi
             audit[name] = row["audit"].get(name, 0.0) + extension_audit[name]
         if row["audit"].get("reward_topple_risk", 0.0) < 0:
             for name in (*_TOPPLE_MEASUREMENTS, *_TOPPLE_V2_MEASUREMENTS,
-                         "topple_detector_version", "topple_risk_confirmed", "topple_risk_persisting"):
+                         *_TOPPLE_V3_MEASUREMENTS, *_TOPPLE_V3_REASONS,
+                         "topple_detector_version", "topple_risk_confirmed", "topple_risk_persisting",
+                         "topple_risk_incident_confirmed"):
                 audit[name] = row["audit"].get(name)
         # Preserve an event measured in the preceding gameplay part as well.
         audit["refuel_detected"] = row["audit"].get("refuel_detected", False) or extension_audit["refuel_detected"]
@@ -608,7 +760,7 @@ def _extend_terminal(row: dict, previous_info: dict, extension: TerminalBeforeDi
 def collect_rollout(
     trainer: PPOTrainer, env: RaceEnvironment, config: CollectorConfig | None = None,
     *, deadline: float | None = None, stop_event: threading.Event | None = None,
-    clock: Callable[[], float] = time.monotonic,
+    clock: Callable[[], float] = time.monotonic, deterministic: bool = False,
 ) -> CollectedRollout:
     """Collect a complete stopped rollout, retaining every discarded attempt's count."""
     attempt = {"phase": "pre_reset", "completed_partial_steps": 0,
@@ -617,7 +769,7 @@ def collect_rollout(
     try:
         with collection_thread_qos() as qos_evidence:
             rollout = _collect_rollout(trainer, env, config, deadline=deadline, stop_event=stop_event,
-                                       clock=clock, _attempt=attempt)
+                                       clock=clock, deterministic=deterministic, _attempt=attempt)
         # Restoration and its readback precede any batch reaching PPO.
         if qos_evidence.get("qos_restore_attempted") and not qos_evidence.get("qos_restore_verified"):
             raise CollectionError("collection thread scheduling priority restoration was not verified")
@@ -629,7 +781,7 @@ def collect_rollout(
         # An adapter may reuse an exception object. Only this invocation's
         # context is authoritative; never inherit another attempt's annotation.
         context = dict(attempt)
-        if context["prior_error"] is None:
+        if context["prior_error"] is None and not context.get("halt_failed"):
             context["prior_error"] = _collection_error_summary(exc)
         try:
             exc.collection_failure = sanitize_collection_failure(context)
@@ -647,7 +799,7 @@ def collect_rollout(
 def _collect_rollout(
     trainer: PPOTrainer, env: RaceEnvironment, config: CollectorConfig | None = None,
     *, deadline: float | None = None, stop_event: threading.Event | None = None,
-    clock: Callable[[], float] = time.monotonic, _attempt: dict,
+    clock: Callable[[], float] = time.monotonic, deterministic: bool = False, _attempt: dict,
 ) -> CollectedRollout:
     """Collect one episode/cutoff from one unchanged categorical policy.
 
@@ -663,6 +815,8 @@ def _collect_rollout(
     cfg = config if config is not None else CollectorConfig()
     if not isinstance(cfg, CollectorConfig):
         raise TypeError("config must be CollectorConfig")
+    if type(deterministic) is not bool:
+        raise TypeError("deterministic must be a boolean")
     if deadline is not None:
         deadline = _finite(deadline, "deadline")
     trainer.model.eval()
@@ -709,7 +863,7 @@ def _collect_rollout(
         _attempt["phase"] = "inference"
         check_observation(info)
         before = clock()
-        result = _sample(trainer, images)
+        result = _sample(trainer, images, **({"deterministic": True} if deterministic else {}))
         after = clock()
         inference_times.append((after - before) * 1000)
         return (*result, before, after)
@@ -852,7 +1006,8 @@ def _collect_rollout(
                     # The 80ms input-age gate ran immediately before the
                     # actual forward above. This only draws from its logits;
                     # dispatch still enforces the slot and source-bound lease.
-                    result = _sample(trainer, following, prepared_output=prepared_output)
+                    result = _sample(trainer, following, prepared_output=prepared_output,
+                                     **({"deterministic": True} if deterministic else {}))
                     after = clock()
                     inference_times.append((after-prepared_started)*1000)
                     selected = (*result, prepared_started, after)
@@ -949,6 +1104,7 @@ def _collect_rollout(
                 halt_confirmed = True
                 _attempt["halt_confirmed"] = True
             except BaseException as exc:
+                _attempt["halt_failed"] = True
                 if isinstance(exc, LiveTimingError):
                     # A reused timing exception from halt cannot carry a previous
                     # attempt's successful acknowledgement into this failed halt.
@@ -1035,6 +1191,8 @@ def _collect_rollout(
         policy_version=stamp[0],
     )
     metrics = {
+        "action_selection_mode": "deterministic" if deterministic else "stochastic",
+        "behavior_policy_version": stamp[0],
         "collected_steps": len(rows), "episode_return": sum(row["rewards"] for row in rows),
         "collection_seconds": max(0.0, ended - started),
         "episode_seconds": max(0.0, ended - episode_started), "halt_seconds": halt_seconds,
@@ -1065,6 +1223,114 @@ def _collect_rollout(
     return CollectedRollout(batch, metrics, tuple(row["audit"] for row in rows))
 
 
+def collect_training_batch(
+    trainer: PPOTrainer, env: RaceEnvironment, config: BatchCollectionConfig,
+    *, collector_config: CollectorConfig | None = None, deadline: float | None = None,
+    stop_event: threading.Event | None = None, clock: Callable[[], float] = time.monotonic,
+) -> CollectedRollout:
+    """Collect bounded episode segments without changing the behavior policy.
+
+    Every segment goes through the ordinary provenance/release/reset contract.
+    No partial failed segment or earlier pending segment escapes on failure.
+    Per-episode metrics remain separate: a combined batch is not one race.
+    """
+    if not isinstance(trainer, PPOTrainer) or not isinstance(config, BatchCollectionConfig):
+        raise TypeError("trainer and config must be PPOTrainer and BatchCollectionConfig")
+    cfg = collector_config if collector_config is not None else CollectorConfig()
+    if not isinstance(cfg, CollectorConfig):
+        raise TypeError("collector_config must be CollectorConfig")
+    raw_bytes_per_step = sum(math.prod(shape) for shape in trainer.model.config.observation_shapes.values())
+    if raw_bytes_per_step * config.target_steps > config.max_observation_bytes:
+        raise ValueError("batch target exceeds the raw observation storage cap")
+    started = clock()
+    until = started + config.max_seconds
+    if deadline is not None:
+        until = min(until, _finite(deadline, "deadline"))
+    trainer.model.eval()
+    stamp = _policy_stamp(trainer)
+    segments: list[CollectedRollout] = []
+    count = 0
+
+    def check_boundary():
+        if _policy_stamp(trainer) != stamp or trainer.model.training:
+            raise CollectionError("policy changed during the on-policy rollout")
+        if stop_event is not None and stop_event.is_set():
+            raise CollectionCancelled("batch cancelled; pending episodes discarded")
+        if clock() >= until:
+            raise CollectionCancelled("batch deadline reached; pending episodes discarded")
+
+    try:
+        while count < config.target_steps and len(segments) < config.max_episodes:
+            check_boundary()
+            segment = collect_rollout(
+                trainer, env, CollectorConfig(min(cfg.max_steps, config.target_steps-count),
+                                             cfg.max_episode_seconds),
+                deadline=until, stop_event=stop_event, clock=clock,
+            )
+            # Keep ownership local until all boundary checks succeed. The last
+            # row must mark the reset boundary so GAE cannot leak across races.
+            segments.append(segment)
+            count += segment.batch.size
+            if (count > config.target_steps or segment.batch.policy_version != stamp[0]
+                    or segment.metrics.get("halt_confirmed") is not True
+                    or not bool((segment.batch.terminated[-1] | segment.batch.truncated[-1]).item())):
+                raise CollectionError("completed episode lacks frozen-policy halt/boundary evidence")
+            check_boundary()
+        check_boundary()
+        batches = [segment.batch for segment in segments]
+        merged = RolloutBatch(
+            observations={name: torch.cat([batch.observations[name] for batch in batches])
+                          for name in trainer.model.config.observation_shapes},
+            **{name: torch.cat([getattr(batch, name) for batch in batches]) for name in (
+                "actions", "rewards", "values", "old_log_probs", "next_values", "terminated", "truncated")},
+            policy_version=stamp[0],
+        )
+        check_boundary()
+        episode_metrics = [dict(segment.metrics, batch_episode_index=index)
+                           for index, segment in enumerate(segments)]
+        transitions = tuple(dict(row, index=row_index, batch_episode_index=index,
+                                 episode_transition_index=row.get("index"))
+                            for row_index, (index, row) in enumerate(
+                                (index, row) for index, segment in enumerate(segments)
+                                for row in segment.transitions))
+        metrics = {
+            "metric_scope": "multi_episode_batch", "collected_steps": count,
+            "episodes_collected": len(segments), "episode_metrics": episode_metrics,
+            "terminal_episodes": sum(bool(segment.batch.terminated[-1]) for segment in segments),
+            "truncated_episodes": sum(bool(segment.batch.truncated[-1]) for segment in segments),
+            "batch_target_steps": config.target_steps, "batch_target_reached": count == config.target_steps,
+            "batch_stop_reason": "target_steps" if count == config.target_steps else "episode_limit",
+            "batch_reward_sum": sum(segment.metrics["episode_return"] for segment in segments),
+            "collection_seconds": max(0.0, clock()-started), "halt_confirmed": True,
+            "action_selection_mode": "stochastic", "behavior_policy_version": stamp[0],
+            "raw_observation_bytes": count*raw_bytes_per_step,
+            "raw_observation_byte_cap": config.max_observation_bytes,
+        }
+        return CollectedRollout(merged, metrics, transitions)
+    except BaseException as exc:
+        failed = sanitize_collection_failure(getattr(exc, "collection_failure", None))
+        failed_partial = failed.get("completed_partial_steps") if failed else 0
+        discarded = count + failed_partial if failed_partial is not None else None
+        context = failed or {"prior_error": _collection_error_summary(exc), "phase": "post_halt",
+                             "termination_reason": None, "halt_confirmed": bool(segments)}
+        context["completed_partial_steps"] = discarded
+        try:
+            exc.collection_failure = sanitize_collection_failure(context)
+            exc.discarded_steps = discarded
+            exc.halt_confirmed = context["halt_confirmed"]
+            diagnostics = getattr(exc, "collection_diagnostics", None)
+            exc.collection_diagnostics = {
+                **(diagnostics if isinstance(diagnostics, dict) else {}),
+                "batch_completed_episodes_discarded": len(segments),
+                "batch_completed_steps_discarded": count,
+                "batch_failed_partial_steps": failed_partial,
+                "batch_episode_metrics": [segment.metrics for segment in segments],
+            }
+        except Exception:
+            pass
+        raise
+
+
 def _atomic_json(path: Path, value: dict) -> None:
     descriptor, temporary = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=path.parent)
     try:
@@ -1081,6 +1347,7 @@ def _atomic_json(path: Path, value: dict) -> None:
 def run_training(
     trainer: PPOTrainer, env: RaceEnvironment, run_dir: str | Path,
     *, limits: TrainingLimits | None = None, collector_config: CollectorConfig | None = None,
+    batch_config: BatchCollectionConfig | None = None,
     recorder: Any = None, stop_event: threading.Event | None = None,
     clock: Callable[[], float] = time.monotonic,
 ) -> dict[str, Any]:
@@ -1102,11 +1369,15 @@ def run_training(
     cfg = collector_config if collector_config is not None else CollectorConfig()
     if not isinstance(bound, TrainingLimits) or not isinstance(cfg, CollectorConfig):
         raise TypeError("limits and collector_config must use their configuration dataclasses")
+    if batch_config is not None and not isinstance(batch_config, BatchCollectionConfig):
+        raise TypeError("batch_config must be BatchCollectionConfig or None")
     directory = Path(run_dir).expanduser()
     directory.mkdir(parents=True, exist_ok=True)
     for name in ("status.json", "events.jsonl", "checkpoint-initial.pt", "checkpoint-latest.pt"):
         if (directory / name).exists():
             raise FileExistsError(f"run directory already contains {name}; use a new run directory")
+    if any(directory.glob("checkpoint-policy-*.pt")):
+        raise FileExistsError("run directory contains immutable policy checkpoints; use a new run directory")
     if recorder is not None and not callable(getattr(recorder, "on_ppo_update", None)):
         raise TypeError("recorder must expose on_ppo_update")
     started = clock()
@@ -1116,10 +1387,19 @@ def run_training(
         "schema_version": 1, "status": "starting", "training_started": False,
         "started_at_utc": datetime.now(timezone.utc).isoformat(),
         "limits": asdict(bound), "collector": asdict(cfg), "initial_counters": initial_counters,
+        "training_batch": asdict(batch_config) if batch_config is not None else None,
         "updates_completed": 0, "transitions_collected": 0, "last_checkpoint": None,
         "discarded_rollouts": 0, "collection_retries": 0,
         "failed_collection_attempts": 0, "discarded_completed_steps": 0,
         "durable_checkpoint": None,
+        "immutable_checkpoints": [],
+        "checkpoint_retention": {
+            "mode": "all_completed_policies" if batch_config is not None else "initial_and_latest",
+            "maximum_policy_files": bound.max_updates + 1 if batch_config is not None else 2,
+            "estimated_payload_bytes_per_policy": 3 * sum(
+                value.numel() * value.element_size() for value in trainer.model.parameters()),
+            "estimate_scope": "model plus two Adam moments; serialization, buffers and RNG add overhead",
+        },
         "device": trainer.device, "environment_class": type(env).__name__,
         "source_validation": "Environment adapter is responsible for live provenance and readiness",
     }
@@ -1154,7 +1434,18 @@ def run_training(
             stream.flush()
 
     def save_checkpoint(name: str) -> Path:
-        checkpoint = trainer.save_checkpoint(directory / name)
+        if batch_config is None:
+            checkpoint = trainer.save_checkpoint(directory / name)
+        else:
+            # A KL guard can reject every optimizer minibatch, retaining the
+            # policy version while advancing rollout counters. Preserve that
+            # completed attempt separately rather than overwrite its weights.
+            destination = directory / f"checkpoint-policy-{trainer.policy_version}.pt"
+            if destination.exists():
+                destination = directory / (
+                    f"checkpoint-policy-{trainer.policy_version}-rollout-{trainer.rollouts_processed}.pt")
+            checkpoint = trainer.save_checkpoint(
+                destination, overwrite=False)
         # Update only after successful atomic publication. If identity readback
         # fails, retain the new counters with an explicitly absent hash.
         # A later write failure must not label the old file with new counters.
@@ -1166,6 +1457,25 @@ def run_training(
         state["last_checkpoint"] = str(checkpoint.resolve())
         with checkpoint.open("rb") as stream:
             state["durable_checkpoint"]["sha256"] = hashlib.file_digest(stream, "sha256").hexdigest()
+        if batch_config is not None:
+            state["immutable_checkpoints"].append(dict(state["durable_checkpoint"]))
+            # Keep the familiar filenames as aliases while durable evidence and
+            # evaluation plans refer to exclusive policy-version paths. A failed
+            # alias write cannot erase the newly published immutable checkpoint.
+            alias = directory / name
+            descriptor, temporary = tempfile.mkstemp(prefix=name + ".", suffix=".link", dir=directory)
+            os.close(descriptor)
+            Path(temporary).unlink()
+            try:
+                os.link(checkpoint, temporary)
+                os.replace(temporary, alias)
+                directory_fd = os.open(directory, os.O_RDONLY)
+                try:
+                    os.fsync(directory_fd)
+                finally:
+                    os.close(directory_fd)
+            finally:
+                Path(temporary).unlink(missing_ok=True)
         return checkpoint
 
     def record_failed_collection(exc: BaseException, *, retry: bool = False,
@@ -1219,10 +1529,17 @@ def run_training(
             publish("collecting", rollout_index=update_index)
             attempt_stamp = _policy_stamp(trainer)
             try:
-                rollout = collect_rollout(
-                    trainer, env, CollectorConfig(min(cfg.max_steps, remaining), cfg.max_episode_seconds),
-                    deadline=started + bound.max_seconds, stop_event=stop_event, clock=clock,
-                )
+                if batch_config is None:
+                    rollout = collect_rollout(
+                        trainer, env, CollectorConfig(min(cfg.max_steps, remaining), cfg.max_episode_seconds),
+                        deadline=started + bound.max_seconds, stop_event=stop_event, clock=clock,
+                    )
+                else:
+                    rollout = collect_training_batch(
+                        trainer, env, replace(batch_config, target_steps=min(batch_config.target_steps, remaining)),
+                        collector_config=cfg, deadline=started + bound.max_seconds,
+                        stop_event=stop_event, clock=clock,
+                    )
             except BaseException as exc:
                 cancelled = stop_event is not None and stop_event.is_set()
                 expired = clock() >= started + bound.max_seconds
@@ -1248,26 +1565,34 @@ def run_training(
                     raise
                 continue  # Reset afresh using the SAME policy and update index.
             collection_metrics = rollout.metrics
-            if stop_event is not None and stop_event.is_set():
-                record_failed_collection(CollectionCancelled("cancelled before update"), context={
+            cancelled_before_update = stop_event is not None and stop_event.is_set()
+            deadline_before_update = clock() >= started + bound.max_seconds
+            if cancelled_before_update or deadline_before_update:
+                record_failed_collection(CollectionCancelled("cancelled or deadline before update"), context={
                     "phase": "post_halt", "completed_partial_steps": rollout.batch.size,
                     "termination_reason": rollout.metrics.get("termination_reason"),
                     "halt_confirmed": True, "prior_error": {"error_type": "CollectionCancelled", "reason": "cancelled"},
                 })
                 final_status = "stopped"
-                state["stop_reason"] = "cancelled_before_update"
+                state["stop_reason"] = "cancelled_before_update" if cancelled_before_update else "deadline_before_update"
                 break
             state["transitions_collected"] += rollout.batch.size
             for transition in rollout.transitions:
                 event("transition", rollout_index=update_index, **transition)
+            for episode_metrics in collection_metrics.get("episode_metrics", ()):
+                event("episode_collected", rollout_index=update_index, **episode_metrics)
             event("rollout_collected", **collection_metrics)
             publish("updating", last_rollout=collection_metrics)
+            behavior_checkpoint = dict(state["durable_checkpoint"])
             result = trainer.update(rollout.batch)
             state["updates_completed"] += 1
             state["training_started"] = state["training_started"] or result["updated"]
             state["last_update"] = result
             # Atomic checkpoint publication is already guaranteed by PPOTrainer.
             save_checkpoint("checkpoint-latest.pt")
+            if batch_config is not None:
+                result["behavior_checkpoint"] = behavior_checkpoint
+                result["completed_checkpoint"] = dict(state["durable_checkpoint"])
             event("update_completed", **result, **collection_metrics)
             publish("checkpointed")
             boundary = consume_reward_boundary(directory, state)
@@ -1318,4 +1643,5 @@ def run_training(
 
 
 __all__ = ["RaceEnvironment", "CollectionError", "CollectionCancelled", "CollectorConfig",
-           "TrainingLimits", "CollectedRollout", "collect_rollout", "run_training"]
+           "BatchCollectionConfig", "TrainingLimits", "CollectedRollout", "collect_rollout",
+           "collect_training_batch", "run_training"]

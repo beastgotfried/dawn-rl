@@ -37,7 +37,7 @@ def read_configuration(path: Path) -> dict:
     keys = {"schema_version", "transport", "timing", "hud_calibration", "race_calibration",
             "controls", "environment", "reward", "ppo"}
     if (not isinstance(payload, dict) or not keys <= set(payload)
-            or set(payload)-keys-{"visual_reward", "trajectory_evidence"} or payload["schema_version"] != 1):
+            or set(payload)-keys-{"visual_reward", "trajectory_evidence", "training_batch"} or payload["schema_version"] != 1):
         raise ValueError("live configuration requires schema 1 and all documented fields")
     forbidden = {"authorization", "tls_root_certificates"} & set(payload["transport"])
     if forbidden:
@@ -68,7 +68,23 @@ def read_configuration(path: Path) -> dict:
     if "trajectory_evidence" in payload:
         from .trajectory_evidence import TrajectoryEvidenceConfig
         TrajectoryEvidenceConfig(**payload["trajectory_evidence"])
+    if "training_batch" in payload:
+        _check_batch_configuration(payload["training_batch"])
     return payload
+
+
+def _check_batch_configuration(value: dict) -> None:
+    """Validate the explicit collection bounds without importing Torch for check."""
+    bounds = {"target_steps": 16384, "max_episodes": 256, "max_observation_bytes": 4*1024**3}
+    if not isinstance(value, dict) or set(value) != {*bounds, "max_seconds"}:
+        raise ValueError("training_batch requires explicit target_steps, max_episodes, max_seconds, max_observation_bytes")
+    for key, maximum in bounds.items():
+        if type(value[key]) is not int or not 1 <= value[key] <= maximum:
+            raise ValueError(f"training_batch {key} must be an integer in [1,{maximum}]")
+    seconds = value["max_seconds"]
+    if (isinstance(seconds, bool) or not isinstance(seconds, (int, float))
+            or not math.isfinite(seconds) or seconds <= 0):
+        raise ValueError("training_batch max_seconds must be finite and positive")
 
 
 def check_configuration(payload: dict) -> dict:
@@ -130,6 +146,7 @@ def check_configuration(payload: dict) -> dict:
             "history_hz_target": timing.history_hz or timing.capture_hz,
             "control_hz_target": timing.control_hz,
             "timing_guards": timing_guards,
+            "training_batch": payload.get("training_batch"),
             "integration_requirement": "An explicitly configured session-owned streaming/control endpoint; no device-interface bypass is performed by check."}
 
 
@@ -156,24 +173,39 @@ def validate_measurements(metrics: dict, *, min_transitions: int = 100,
     return failures
 
 
-def _configure_resumed_ppo(trainer, configured, *, override_discounts: bool = False) -> dict:
-    """Require explicit discount migration; preserve the loaded learner state."""
+def _configure_resumed_ppo(trainer, configured, *, override_discounts: bool = False,
+                           override_learning_rate: bool = False) -> dict:
+    """Explicit, recorded discount/step-size migration; preserve learned state."""
     previous, requested = asdict(trainer.config), asdict(configured)
     changed = {name for name in previous if previous[name] != requested[name]}
-    forbidden = changed - {"gamma", "gae_lambda"}
+    allowed = {"gamma", "gae_lambda"} | ({"learning_rate"} if override_learning_rate else set())
+    forbidden = changed - allowed
     if forbidden:
         raise ValueError("resumed PPO configuration differs in " + ", ".join(sorted(forbidden))
-                         + "; --override-discounts permits only gamma and gae_lambda")
-    if changed and not override_discounts:
+                         + "; --override-discounts permits only gamma and gae_lambda; "
+                         "learning_rate requires --override-learning-rate")
+    discount_changes = changed & {"gamma", "gae_lambda"}
+    if discount_changes and not override_discounts:
         raise ValueError("resumed PPO discounts differ from configuration; use --override-discounts "
                          "to explicitly change gamma/gae_lambda while retaining learner state")
+    if "learning_rate" in changed:
+        # Check all required state before mutating config or optimizer groups.
+        groups = trainer.optimizer.param_groups
+        if len(groups) != 1 or groups[0].get("lr") != previous["learning_rate"]:
+            raise ValueError("saved optimizer learning rate disagrees with learner configuration")
     if changed:
-        trainer.config = replace(trainer.config, gamma=configured.gamma, gae_lambda=configured.gae_lambda)
+        trainer.config = replace(trainer.config, **{name: requested[name] for name in changed})
+        if "learning_rate" in changed:
+            trainer.optimizer.param_groups[0]["lr"] = configured.learning_rate
     effective = asdict(trainer.config)
     return {"resumed": True, "discount_override_requested": override_discounts,
             "checkpoint_ppo": previous, "effective_ppo": effective,
             "discount_overrides": {name: {"previous": previous[name], "effective": effective[name]}
-                                   for name in sorted(changed)}}
+                                   for name in sorted(discount_changes)},
+            "learning_rate_override_requested": override_learning_rate,
+            "learning_rate_override": ({"previous": previous["learning_rate"],
+                                         "effective": effective["learning_rate"]}
+                                        if "learning_rate" in changed else None)}
 
 
 def _transport_diagnostics(transport) -> dict | None:
@@ -228,19 +260,22 @@ def parser():
     models.add_argument("--checkpoint", type=Path)
     models.add_argument("--resume", type=Path)
     p.add_argument("--override-discounts", action="store_true",
-                   help="On resume, explicitly replace only gamma/gae_lambda with configured values; other PPO settings must match.")
+                   help="On resume, explicitly replace gamma/gae_lambda; a learning-rate change needs its separate flag.")
+    p.add_argument("--override-learning-rate", action="store_true",
+                   help="Explicitly adopt configured learning_rate on resume; keep Adam moments and record the change.")
     p.add_argument("--device", choices=("cpu", "mps"), default="cpu")
     p.add_argument("--max-updates", type=int, default=10)
     p.add_argument("--max-transitions", type=int, default=5120)
     p.add_argument("--max-seconds", type=float, default=600)
-    p.add_argument("--max-collection-retries", type=int, default=3,
+    p.add_argument("--max-collection-retries", type=int, default=0,
                    help="Global budget for retrying discarded timing-failed rollouts after confirmed halt.")
-    p.add_argument("--rollout-steps", type=int, default=512)
+    p.add_argument("--rollout-steps", type=int, default=None,
+                   help="Per-race transition bound; defaults to the explicit batch target, or 512 in legacy mode.")
     p.add_argument("--validation-steps", type=int, default=200)
     p.add_argument("--dashboard-dir", type=Path, default=Path("artifacts/network-dashboard"))
     p.add_argument("--seed", type=int, default=7)
-    p.add_argument("--torch-threads", type=int, default=4,
-                   help="CPU intra-op threads; choose from measured native performance (default 4).")
+    p.add_argument("--torch-threads", type=int, default=1,
+                   help="CPU intra-op threads; retains the measured native one-thread profile by default.")
     p.add_argument("--authorization-file", type=Path,
                    help="Explicit owning-integration authorization metadata file; never persisted in run config.")
     p.add_argument("--tls-ca-file", type=Path, help="Explicit owning-integration TLS CA PEM file.")
@@ -267,6 +302,8 @@ def main(argv=None) -> int:
         p.error("validate/train require --run-dir and --checkpoint or --resume")
     if args.override_discounts and args.resume is None:
         p.error("--override-discounts requires --resume")
+    if args.override_learning_rate and args.resume is None:
+        p.error("--override-learning-rate requires --resume")
     if args.run_dir.exists():
         p.error("use a new run directory; existing runs are never overwritten")
     if not 100 <= args.validation_steps <= 2000:
@@ -275,7 +312,7 @@ def main(argv=None) -> int:
     from .emulator_stream import EmulatorStreamTransport
     from .hud_policy import HudImpalaActorCritic
     from .live_env import LiveRaceEnv, LiveEnvironmentError
-    from .live_training import (CollectionError, CollectorConfig, TrainingLimits, collect_rollout,
+    from .live_training import (BatchCollectionConfig, CollectionError, CollectorConfig, TrainingLimits, collect_rollout,
                                 run_training, sanitize_collection_failure)
     from .network_telemetry import NetworkRecorder
     from .ppo import PPOConfig, PPOTrainer
@@ -284,7 +321,10 @@ def main(argv=None) -> int:
     try:
         limits = TrainingLimits(args.max_updates, args.max_transitions, args.max_seconds,
                                 max_collection_retries=args.max_collection_retries)
-        collection = CollectorConfig(args.rollout_steps, payload["environment"]["max_episode_seconds"])
+        batch_config = BatchCollectionConfig(**payload["training_batch"]) if "training_batch" in payload else None
+        rollout_steps = args.rollout_steps if args.rollout_steps is not None else (
+            batch_config.target_steps if batch_config is not None else 512)
+        collection = CollectorConfig(rollout_steps, payload["environment"]["max_episode_seconds"])
         config = PPOConfig(**payload["ppo"])
         if args.seed < 0:
             raise ValueError("seed must be nonnegative")
@@ -302,9 +342,14 @@ def main(argv=None) -> int:
     trainer = (PPOTrainer.load_checkpoint(args.resume, device=args.device) if args.resume else
                PPOTrainer(HudImpalaActorCritic.load_checkpoint(args.checkpoint), config,
                           device=args.device, seed=args.seed))
+    if batch_config is not None:
+        raw_bytes = sum(math.prod(shape) for shape in trainer.model.config.observation_shapes.values())
+        if raw_bytes * batch_config.target_steps > batch_config.max_observation_bytes:
+            p.error("batch target exceeds the raw observation storage cap before native startup")
     try:
         report["learner_configuration"] = (
-            _configure_resumed_ppo(trainer, config, override_discounts=args.override_discounts) if args.resume else
+            _configure_resumed_ppo(trainer, config, override_discounts=args.override_discounts,
+                                   override_learning_rate=args.override_learning_rate) if args.resume else
             {"resumed": False, "discount_override_requested": False, "checkpoint_ppo": None,
              "effective_ppo": asdict(trainer.config), "discount_overrides": {}})
     except (ValueError, TypeError) as exc:
@@ -374,7 +419,8 @@ def main(argv=None) -> int:
         else:
             recorder = NetworkRecorder(trainer.model, args.dashboard_dir, min_interval_seconds=5)
             output = run_training(trainer, env, args.run_dir, limits=limits, collector_config=collection,
-                                  recorder=recorder, stop_event=stop)
+                                  recorder=recorder, stop_event=stop,
+                                  **({"batch_config": batch_config} if batch_config is not None else {}))
             exit_code = 0 if output["status"] in {"completed", "stopped"} else 1
     except Exception as exc:
         failure = {"status": "failed", "error_type": type(exc).__name__,

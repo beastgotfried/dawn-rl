@@ -1,0 +1,105 @@
+{
+  "scope": "offline real-checkpoint deserialization and synthetic-zero-input smoke; not driving or native timing evidence",
+  "python": "3.13.15",
+  "torch": "2.15.0",
+  "checkpoints": [
+    {
+      "checkpoint": "artifacts/hcr-10hz-029/checkpoint-initial.pt",
+      "sha256": "cbf5cc0862015659e410bda298c63ff1e555b7028c16d55febb6bb865befe893",
+      "policy_version": 264,
+      "optimizer_steps": 8375,
+      "transitions_processed": 101596,
+      "parameter_count": 1626356,
+      "observation_shapes": {
+        "screen": [
+          12,
+          72,
+          160
+        ],
+        "fuel": [
+          3,
+          16,
+          96
+        ],
+        "rpm": [
+          3,
+          48,
+          64
+        ]
+      },
+      "raw_observation_bytes_per_2048": 311427072,
+      "deterministic_repeat_identical": true,
+      "finite_outputs": true,
+      "learner_unchanged": true
+    },
+    {
+      "checkpoint": "artifacts/hcr-10hz-029/checkpoint-preserved-policy-307.pt",
+      "sha256": "333fd2aa6e8b1e25c36c3605f195edc35263d329a6568087f229008904b110d8",
+      "policy_version": 307,
+      "optimizer_steps": 9626,
+      "transitions_processed": 119640,
+      "parameter_count": 1626356,
+      "observation_shapes": {
+        "screen": [
+          12,
+          72,
+          160
+        ],
+        "fuel": [
+          3,
+          16,
+          96
+        ],
+        "rpm": [
+          3,
+          48,
+          64
+        ]
+      },
+      "raw_observation_bytes_per_2048": 311427072,
+      "deterministic_repeat_identical": true,
+      "finite_outputs": true,
+      "learner_unchanged": true
+    }
+  ],
+  "configurations": {
+    "configs/hcr-live-10hz-visual-v6-batch-only.json": {
+      "configuration_complete": true,
+      "live_validated": false,
+      "device_contacted": false,
+      "training_batch": {
+        "target_steps": 2048,
+        "max_episodes": 16,
+        "max_seconds": 600.0,
+        "max_observation_bytes": 536870912
+      }
+    },
+    "configs/hcr-live-10hz-visual-v6-evaluation.json": {
+      "configuration_complete": true,
+      "live_validated": false,
+      "device_contacted": false,
+      "training_batch": {
+        "target_steps": 2048,
+        "max_episodes": 16,
+        "max_seconds": 600.0,
+        "max_observation_bytes": 536870912
+      }
+    },
+    "configs/hcr-live-10hz-visual-v6-small-step.json": {
+      "configuration_complete": true,
+      "live_validated": false,
+      "device_contacted": false,
+      "training_batch": {
+        "target_steps": 2048,
+        "max_episodes": 16,
+        "max_seconds": 600.0,
+        "max_observation_bytes": 536870912
+      }
+    }
+  },
+  "notes": [
+    "Checkpoint inference used synthetic zero inputs solely for offline compatibility; no race outcomes measured.",
+    "Candidate configurations are prepared but not launched; old monitor remains closed_user_request.",
+    "The isolated test environment is separate from the historical .venv."
+  ]
+}

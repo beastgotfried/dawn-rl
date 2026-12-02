@@ -228,6 +228,9 @@ def test_checkpoint_restores_optimizer_and_exact_cpu_continuation(model, tmp_pat
     batch = make_rollout(model, length=7, version=1)
     first = trainer.update(batch)
     second = restored.update(batch)
+    # Wall-clock diagnostic duration is intentionally not bitwise reproducible.
+    assert first.pop("final_full_batch_diagnostic_seconds") >= 0
+    assert second.pop("final_full_batch_diagnostic_seconds") >= 0
     assert first == second
     for left, right in zip(trainer.model.parameters(), restored.model.parameters()):
         assert torch.equal(left, right)

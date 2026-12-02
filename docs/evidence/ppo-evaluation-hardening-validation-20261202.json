@@ -1,0 +1,117 @@
+{
+  "schema_version": 1,
+  "validated_at_utc": "2026-12-02T08:15:41.133301+00:00",
+  "base_commit": "88fb0be2aa33e8beb69f28fb980d748360da9385",
+  "scope": "Offline implementation, tests, archived-image replay and real-checkpoint load/inference only. No native session or new training.",
+  "runtime": {
+    "python": "3.13.15",
+    "torch": "2.15.0",
+    "platform": "macOS-27.0.1-arm64-arm-64bit-Mach-O"
+  },
+  "full_regression": {
+    "passed": 2170,
+    "seconds": 25.81,
+    "log": "artifacts/evaluation-hardening-20261202/validation-final.log",
+    "sha256": "0e0a649f64b5fb76b3ae26a51544b68f50bb1cee43b5f57b301c8b6f4cdd72b7",
+    "command": "OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OMP_WAIT_POLICY=PASSIVE KMP_BLOCKTIME=0 artifacts/evaluation-hardening-20261202/venv/bin/python -m pytest"
+  },
+  "package_build": {
+    "passed": true,
+    "log": "artifacts/evaluation-hardening-20261202/build.log",
+    "outputs": {
+      "artifacts/evaluation-hardening-20261202/dist/dawn_rl-0.1.0.tar.gz": "b3c868969c1b478129710a67daaadb4e68b3d8fa72a88874ea0876f296ad93d8",
+      "artifacts/evaluation-hardening-20261202/dist/dawn_rl-0.1.0-py3-none-any.whl": "b052dfbd25e79d22e70a4c0a4522b5489d3d1f92d20fa9c9819093058e719df1"
+    }
+  },
+  "configuration_checks": {
+    "configs/hcr-live-10hz-visual-v6-batch-only.json": {
+      "configuration_complete": true,
+      "live_validated": false,
+      "device_contacted": false,
+      "training_batch": {
+        "target_steps": 2048,
+        "max_episodes": 16,
+        "max_seconds": 600.0,
+        "max_observation_bytes": 536870912
+      }
+    },
+    "configs/hcr-live-10hz-visual-v6-evaluation.json": {
+      "configuration_complete": true,
+      "live_validated": false,
+      "device_contacted": false,
+      "training_batch": {
+        "target_steps": 2048,
+        "max_episodes": 16,
+        "max_seconds": 600.0,
+        "max_observation_bytes": 536870912
+      }
+    },
+    "configs/hcr-live-10hz-visual-v6-small-step.json": {
+      "configuration_complete": true,
+      "live_validated": false,
+      "device_contacted": false,
+      "training_batch": {
+        "target_steps": 2048,
+        "max_episodes": 16,
+        "max_seconds": 600.0,
+        "max_observation_bytes": 536870912
+      }
+    }
+  },
+  "changed_implementation_sha256": {
+    "src/dawn_rl/evaluation.py": "a3e2227d6d8c0b056f873b124e03448de139d4d7a5d9837b5ab673f01b017a63",
+    "src/dawn_rl/evaluation_cli.py": "f8847bfbe78a8bad269ce7035264165829ecf9d0fe45c1ba4578a6773e813868",
+    "src/dawn_rl/native_evaluation.py": "28cb3b0d03e3b415a8dbea2ee06b68acaef90b14de9493ae743d8aea6fddfd49",
+    "src/dawn_rl/live_training.py": "5477756c54bac9becfde9678c9808c4e44f6629af6e75e197674ad8607f99ff2",
+    "src/dawn_rl/live_cli.py": "3174481bb7f676094be2c4fad22b59b8a94c95fbefff916de48d57eceb41e790",
+    "src/dawn_rl/ppo.py": "ed1ce0c20e18eaa53f09eb94a49ecaa6ea48c7a12df34238c2f999b3700238f9",
+    "src/dawn_rl/visual_reward.py": "8769693f02431dbbc9692f7ac79c583d4cac48e3b1cbbde08fae0b5e2afb785d",
+    "src/dawn_rl/race_vision.py": "83150a11f85e3a477b7ed5fab603ada6d933e476c636e070a936952da0d0c2f8",
+    "scripts/evaluate_checkpoints.py": "31fe33228150236453e91ce9041c8c3daeda79d5a95141789a406bdd2758a08a",
+    "scripts/run_native_evaluation.py": "57ab02b6bb6739184f2ec85728f6dc5c4c52757b1afecb5f01b3907e796f1239",
+    "scripts/replay_distance_padding.py": "979e90ffd90413f1beb6521b3f601e1460f58f6b0f1f0010a80c981abc3e03f1",
+    "scripts/analyze_training_window.py": "5d47e99cb7fb2d3690ea0c83201809b4819e1786a52e94735e32ecf5839e5a4b",
+    "scripts/hcr_monitor/record_monitor_verification.py": "bee01e12ce72606d576d5c395e0d6e5fa37707d004127286e2f1363cab8f9f7b",
+    "configs/hcr-live-10hz-visual-v6-batch-only.json": "ff3d0957e33dd63799f22cd65f5424fb2975d95ba17d42e0b1bde0bc9b7886db",
+    "configs/hcr-live-10hz-visual-v6-evaluation.json": "dac962e7a0b6b7fa468d9fb67ef5f79d74bd61917af635d5d7b5412e54133c0f",
+    "configs/hcr-live-10hz-visual-v6-small-step.json": "304e4812d6d74986492bbf0a61b17fd31c250cd2befb1c4ea781d8e4e2a9a053",
+    "configs/calibrations/hcr1-1200x540-v6-ocr-padding.json": "689dd2b855dd743c02c2a32ae6a14e69ff3efb27c514f2070782906a2ab55c6f"
+  },
+  "checkpoint_validation": "docs/evidence/ppo-evaluation-offline-validation-20261202.json",
+  "ocr_replay": {
+    "path": "docs/evidence/ocr-padding-replay-20261202.json",
+    "sha256": "27d4cc84eb27b0ac51426d7c8455cd54efb828d84888315186ee638e116d7582",
+    "numeric_labels_correct": {
+      "baseline": 13,
+      "padded": 13,
+      "total": 13
+    },
+    "negative_controls_abstained": {
+      "baseline": 6,
+      "padded": 6,
+      "total": 6
+    },
+    "generalization_claim": false,
+    "observed_gain": 0,
+    "observed_regressions": 0
+  },
+  "review": {
+    "first_pass_findings": 5,
+    "first_pass_corrections_implemented": 5,
+    "targeted_independent_recheck": "All first-pass corrections confirmed; one additional single-action cadence consistency bug found.",
+    "recheck_followup": "Fixed by root in native measurement validation and journal validation; measured cadence requires at least two accepted actions. Both targeted and full regression suites passed afterward.",
+    "targeted_evaluation_native_tests_passed_after_final_fix": 105,
+    "remaining_known_blocking_code_findings": 0,
+    "review_scope": "Offline source/tests only; no native readiness or driving-performance certification."
+  },
+  "native_evaluation_performed": false,
+  "new_optimizer_training_performed": false,
+  "preview_modified": false,
+  "known_limits": [
+    "No matched driving evaluation proves policy307 beats264.",
+    "Historical767m OCR-gap HUD pixels unavailable; padding does not establish a repair for that gap.",
+    "Initial native conditions are operator/integration attestation, not automatic visual settings detection.",
+    "Raw observation cap does not bound peak RSS; environment calls rely on transport timeouts and lease expiry.",
+    "Selection is a finite screening contract, not guaranteed superiority across new seeds."
+  ]
+}

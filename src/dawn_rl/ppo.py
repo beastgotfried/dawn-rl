@@ -282,6 +282,28 @@ class PPOTrainer:
         row_exposures = torch.zeros(owned.size, dtype=torch.int32)
         early_stop_minibatch = None
         try:
+            # Retain only the three-action distributions, not another model or
+            # image batch. This reference is the frozen pre-update policy;
+            # sampled-action KL remains the historical stopping safeguard.
+            initial_log_distributions = []
+            initial_sample_log_mismatch = 0.0
+            self.model.eval()
+            with torch.inference_mode():
+                for start in range(0, owned.size, self.config.minibatch_size):
+                    end = min(start + self.config.minibatch_size, owned.size)
+                    images = {name: tensor[start:end].to(self.device)
+                              for name, tensor in owned.observations.items()}
+                    logits, _ = self.model(images)
+                    logs = torch.log_softmax(logits, dim=-1)
+                    if not bool(torch.isfinite(logs).all()):
+                        raise FloatingPointError("nonfinite pre-update categorical distribution")
+                    selected_logs = logs.gather(1, owned.actions[start:end].to(self.device).unsqueeze(1)).squeeze(1)
+                    initial_sample_log_mismatch = max(
+                        initial_sample_log_mismatch,
+                        float((selected_logs-owned.old_log_probs[start:end].to(self.device)).abs().max().item()))
+                    initial_log_distributions.append(logs.detach().cpu().clone())
+            initial_log_distributions = torch.cat(initial_log_distributions)
+            self.model.train()
             for epoch in range(self.config.epochs):
                 epochs_started += 1
                 order = torch.randperm(owned.size, generator=self.shuffle_generator)
@@ -340,6 +362,8 @@ class PPOTrainer:
             self.model.eval()
             diagnostic_started = time.monotonic()
             final_kl_sum = 0.0
+            final_exact_kl_sum = 0.0
+            final_exact_kl_max = 0.0
             final_clipped = 0
             final_max_abs_log_ratio = 0.0
             with torch.inference_mode():
@@ -347,8 +371,19 @@ class PPOTrainer:
                     end = min(start + self.config.minibatch_size, owned.size)
                     images = {name: tensor[start:end].to(self.device)
                               for name, tensor in owned.observations.items()}
-                    _, log_probs, _, _ = self.model.get_action_and_value(
-                        images, action=owned.actions[start:end].to(self.device))
+                    logits, values = self.model(images)
+                    _, log_probs, _, _ = self.model.get_action_and_value_from_output(
+                        logits, values, action=owned.actions[start:end].to(self.device))
+                    current_logs = torch.log_softmax(logits, dim=-1)
+                    reference_logs = initial_log_distributions[start:end].to(self.device)
+                    categorical_kl = (reference_logs.exp()*(reference_logs-current_logs)).sum(dim=-1)
+                    if not bool(torch.isfinite(categorical_kl).all()):
+                        raise FloatingPointError("nonfinite final exact categorical PPO KL")
+                    # Roundoff can produce tiny negative values for identical
+                    # distributions. Exact mathematical KL is nonnegative.
+                    categorical_kl = categorical_kl.clamp_min(0)
+                    final_exact_kl_sum += float(categorical_kl.sum().item())
+                    final_exact_kl_max = max(final_exact_kl_max, float(categorical_kl.max().item()))
                     log_ratio = log_probs - owned.old_log_probs[start:end].to(self.device)
                     ratio = log_ratio.exp()
                     kl = (ratio - 1) - log_ratio
@@ -384,10 +419,15 @@ class PPOTrainer:
             "epochs_completed": epochs_completed, "optimizer_exposures": total_samples,
             "mean_optimizer_exposures_per_row": total_samples / owned.size,
             "unique_rows_optimized": int((row_exposures > 0).sum().item()),
+            "optimizer_row_exposures": row_exposures.tolist(),
             "unique_row_coverage": float((row_exposures > 0).float().mean().item()),
             "unoptimized_rows": int((row_exposures == 0).sum().item()),
             "early_stop_minibatch": early_stop_minibatch,
             "final_full_batch_approx_kl": final_kl_sum / owned.size,
+            "final_full_batch_exact_categorical_kl": final_exact_kl_sum / owned.size,
+            "final_full_batch_max_exact_categorical_kl": final_exact_kl_max,
+            "exact_kl_reference": "frozen_pre_update_policy",
+            "pre_update_max_abs_behavior_log_probability_error": initial_sample_log_mismatch,
             "final_full_batch_clip_fraction": final_clipped / owned.size,
             "final_full_batch_max_abs_log_ratio": final_max_abs_log_ratio,
             "final_full_batch_diagnostic_seconds": diagnostic_seconds,
@@ -407,15 +447,20 @@ class PPOTrainer:
                 }
         return result
 
-    def save_checkpoint(self, path: str | Path) -> Path:
+    def save_checkpoint(self, path: str | Path, *, overwrite: bool = True) -> Path:
         """Save learner state, CPU RNG, MPS RNG when used, and shuffle RNG.
 
         The file contains tensors and primitive containers, not executable model
         instances. It is an optimizer-boundary checkpoint: no partial rollout,
         environment state, frame calibration, or external RNG state is included.
         Cross-backend loading is supported but exact replay is not promised.
+        ``overwrite=False`` publishes exclusively: a pre-existing destination,
+        including a symlink, is never replaced.  Both modes fsync the complete
+        temporary payload before publication; directory fsync follows publication.
         """
         destination = Path(path).expanduser()
+        if type(overwrite) is not bool:
+            raise TypeError("overwrite must be an explicit boolean")
         destination.parent.mkdir(parents=True, exist_ok=True)
         payload = {
             "format_version": 1, "checkpoint_type": "hud_ppo_learner", "model_type": HUD_MODEL_TYPE,
@@ -437,7 +482,17 @@ class PPOTrainer:
         os.close(descriptor)
         try:
             torch.save(payload, temporary)
-            os.replace(temporary, destination)
+            with open(temporary, "rb") as stream:
+                os.fsync(stream.fileno())
+            if overwrite:
+                os.replace(temporary, destination)
+            else:
+                os.link(temporary, destination)
+            directory_fd = os.open(destination.parent, os.O_RDONLY)
+            try:
+                os.fsync(directory_fd)
+            finally:
+                os.close(directory_fd)
         finally:
             Path(temporary).unlink(missing_ok=True)
         return destination

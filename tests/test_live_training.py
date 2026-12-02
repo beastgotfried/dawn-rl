@@ -278,7 +278,9 @@ def test_collection_restores_gc_and_reclaims_only_after_halt(
             collect_rollout(trainer, env, **kwargs)
         assert gc.isenabled() is enabled
         assert env.halt_count == 1
-        assert len(collection_calls) == int(enabled and failure_stage != "halt")
+        # Failed collection never completes transport retirement, even when
+        # halt succeeds. Explicit GC is deferred until full cleanup.
+        assert collection_calls == []
         assert trainer.optimizer_steps == 0
     finally:
         (gc.enable if prior_enabled else gc.disable)()
@@ -313,7 +315,7 @@ def test_collection_restores_gc_after_base_exception(
         assert failed.value is failure
         assert gc.isenabled() is enabled
         assert gc.get_threshold() == prior_thresholds
-        assert len(collection_calls) == int(enabled and failure_stage == "step")
+        assert collection_calls == []
         assert trainer.optimizer_steps == 0
     finally:
         (gc.enable if prior_enabled else gc.disable)()
@@ -1001,7 +1003,7 @@ def test_timing_retry_discards_partial_data_and_preserves_policy(trainer, tmp_pa
     batches = []
     trainer.observer = lambda owner, batch, metrics: batches.append(batch)
     result = run_training(
-        trainer, env, tmp_path, limits=TrainingLimits(max_updates=2, max_transitions=4))
+        trainer, env, tmp_path, limits=TrainingLimits(max_updates=2, max_transitions=4, max_collection_retries=1))
     assert result["status"] == "completed" and result["stop_reason"] == "transition_limit"
     assert result["updates_completed"] == 1 and result["transitions_collected"] == 4
     assert result["discarded_rollouts"] == result["collection_retries"] == 1
@@ -1136,7 +1138,7 @@ def test_halt_failure_retains_safe_prior_collection_cause_without_retry(trainer,
     assert failed.value is halt_error
     assert halt_error.collection_failure == {
         "prior_error": expected, "phase": "action", "completed_partial_steps": 2,
-        "termination_reason": None,
+        "termination_reason": None, "halt_confirmed": False,
     }
     state = json.loads((tmp_path / "status.json").read_text())
     assert state["status"] == "failed" and state["collection_retries"] == 0
@@ -1153,7 +1155,7 @@ def test_halt_failure_records_normal_collection_end_without_inventing_prior_erro
         collect_rollout(trainer, env)
     assert failed.value.collection_failure == {
         "prior_error": None, "phase": "final_checks", "completed_partial_steps": 2,
-        "termination_reason": reason,
+        "termination_reason": reason, "halt_confirmed": False,
     }
     assert trainer.optimizer_steps == 0 and not env.halted
 
@@ -1164,7 +1166,11 @@ def test_reused_collection_exception_drops_previous_halt_context(trainer):
     with pytest.raises(LiveTimingError) as failed:
         collect_rollout(trainer, env)
     assert failed.value is env.failure and env.halted
-    assert failed.value.collection_failure is None
+    assert failed.value.collection_failure == {
+        "prior_error": {"error_type": "LiveTimingError", "reason": "timing_guard"},
+        "phase": "action", "completed_partial_steps": 2,
+        "termination_reason": None, "halt_confirmed": True,
+    }
 
 
 @pytest.mark.parametrize("failure", [RuntimeError("device disconnected"),
@@ -1221,7 +1227,8 @@ def test_resumed_retry_counts_only_new_committed_transitions(trainer, tmp_path):
     run_training(trainer, FakeRace(trainer), tmp_path / "first", limits=TrainingLimits(max_updates=1))
     resumed = PPOTrainer.load_checkpoint(tmp_path / "first/checkpoint-latest.pt")
     env = TimingRace(resumed)
-    result = run_training(resumed, env, tmp_path / "resumed", limits=TrainingLimits(max_updates=1))
+    result = run_training(resumed, env, tmp_path / "resumed",
+                          limits=TrainingLimits(max_updates=1, max_collection_retries=1))
     assert result["initial_counters"]["policy_version"] == 1
     assert result["initial_counters"]["transitions_processed"] == 4
     assert result["updates_completed"] == result["discarded_rollouts"] == result["collection_retries"] == 1

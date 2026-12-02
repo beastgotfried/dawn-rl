@@ -162,7 +162,7 @@ def test_state_memory_does_not_grow_with_a_long_confirmed_plateau():
     assert row['topple_penalty_episode_total'] == pytest.approx(.5)
 
 
-@pytest.mark.parametrize('version', [True, 0, 3, 2., '2'])
+@pytest.mark.parametrize('version', [True, 0, 4, 2., '2'])
 def test_unknown_detector_versions_are_rejected(version):
     with pytest.raises(ValueError):
         VisualRewardConfig(topple_detector_version=version)

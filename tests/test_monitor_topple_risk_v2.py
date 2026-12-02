@@ -184,7 +184,7 @@ def test_disabled_v2_keeps_zero_terms_and_requires_explicit_version():
     assert not audit_rewards(rows, cfg)['passed']
 
 
-@pytest.mark.parametrize('version', [0, 3, True, 2.0, '2'])
+@pytest.mark.parametrize('version', [0, 4, True, 2.0, '2'])
 def test_rejects_invalid_configured_detector_version(version):
     rows, cfg = evidence([65, 75, 85])
     cfg['visual_reward']['topple_detector_version'] = version

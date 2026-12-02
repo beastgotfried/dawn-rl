@@ -1,0 +1,82 @@
+<style>
+#hcr-frame-costs { font-family:var(--font-sans); color:var(--foreground); }
+#hcr-frame-costs .field { display:grid; gap:6px; max-width:440px; margin-bottom:16px; }
+#hcr-frame-costs .caption { color:var(--muted-foreground); margin:10px 0; }
+#hcr-frame-costs .plot { display:block; width:100%; }
+#hcr-frame-costs .plot text { font-family:var(--font-sans); fill:var(--foreground); }
+#hcr-frame-costs .plot .muted { fill:var(--muted-foreground); }
+#hcr-frame-costs .key { display:flex; flex-wrap:wrap; align-items:center; gap:8px 18px; margin-top:12px; }
+#hcr-frame-costs .key span { display:inline-flex; align-items:center; gap:6px; }
+#hcr-frame-costs .mark { width:12px; height:12px; display:inline-block; background:var(--chart-1); }
+#hcr-frame-costs .mark.current { background:var(--muted-foreground); }
+</style>
+<section id="hcr-frame-costs" aria-label="Frame count, temporal context, and analytical cost comparison">
+  <label for="hcr-cost-metric" class="field form-label">Compare
+    <select id="hcr-cost-metric" class="form-select">
+      <option value="macs">Convolution + dense arithmetic</option>
+      <option value="memory">Raw observation storage</option>
+      <option value="span">Temporal context</option>
+    </select>
+  </label>
+  <div id="hcr-cost-caption" class="caption text-small" aria-live="polite"></div>
+  <svg id="hcr-cost-plot" class="plot" role="img" aria-labelledby="hcr-cost-title hcr-cost-description"></svg>
+  <div class="key text-small"><span><i class="mark current" aria-hidden="true"></i>Existing input</span><span><i class="mark" aria-hidden="true"></i>Unvalidated alternatives</span></div>
+  <div class="caption text-small">Historical 4-frame model forward: median 3.896 ms · p99 5.875 ms · 682 retained spans. Alternative latencies unmeasured.</div>
+</section>
+<script>
+(() => {
+  const root=document.getElementById('hcr-frame-costs');
+  const plot=root.querySelector('#hcr-cost-plot');
+  const select=root.querySelector('#hcr-cost-metric');
+  const caption=root.querySelector('#hcr-cost-caption');
+  const rows=[
+    {label:'4 frames · 30 Hz',f:4,hz:30,macs:101637632,memory:297,span:100,current:true},
+    {label:'4 frames · 10 Hz',f:4,hz:10,macs:101637632,memory:297,span:300},
+    {label:'6 frames · 30 Hz',f:6,hz:30,macs:111590912,memory:432,span:500/3},
+    {label:'8 frames · 30 Hz',f:8,hz:30,macs:121544192,memory:567,span:700/3},
+    {label:'12 frames · 30 Hz',f:12,hz:30,macs:141450752,memory:837,span:1100/3},
+    {label:'16 frames · 30 Hz',f:16,hz:30,macs:161357312,memory:1107,span:500}
+  ];
+  const definitions={
+    macs:{title:'Conv + linear arithmetic per decision',unit:'million MACs',max:180000000,ticks:[0,60000000,120000000,180000000],format:v=>(v/1e6).toFixed(2)+'M',tick:v=>String(v/1e6)+'M',caption:'Analytical batch-one arithmetic. One MAC is one multiply-accumulate; these are not latency predictions.'},
+    memory:{title:'Storage for 2,048 raw observations',unit:'MiB',max:1200,ticks:[0,400,800,1200],format:v=>v.toLocaleString('en-US')+' MiB',tick:v=>String(v),caption:'Screen history plus current fuel/RPM crops, uint8. Excludes copies, activations, gradients and optimizer state.'},
+    span:{title:'Oldest-to-newest frame interval',unit:'milliseconds',max:600,ticks:[0,200,400,600],format:v=>(Math.round(v*10)/10)+' ms',tick:v=>String(v),caption:'Nominal temporal context. Source remains 60 Hz and actions 10 Hz; the newest head stays fresh.'}
+  };
+  function el(tag,attrs={},text) {
+    const node=document.createElementNS('http://www.w3.org/2000/svg',tag);
+    for(const [k,v] of Object.entries(attrs))node.setAttribute(k,String(v));
+    if(text!==undefined)node.textContent=text;
+    return node;
+  }
+  function draw() {
+    const key=select.value,d=definitions[key],width=Math.round(root.getBoundingClientRect().width),height=414;
+    const end=width-2;
+    plot.replaceChildren();plot.setAttribute('viewBox',`0 0 ${width} ${height}`);plot.style.height=height+'px';
+    plot.append(el('title',{id:'hcr-cost-title'},d.title),el('desc',{id:'hcr-cost-description'},rows.map(r=>`${r.label}: ${d.format(r[key])}`).join('; ')));
+    caption.textContent=d.caption;
+    d.ticks.forEach((v,i)=>{
+      const x=1+(end-1)*v/d.max;
+      plot.append(el('line',{x1:x,x2:x,y1:30,y2:387,stroke:'var(--border)','stroke-width':1}));
+      plot.append(el('text',{x,y:14,'text-anchor':i===0?'start':i===d.ticks.length-1?'end':'middle',class:'muted text-small'},d.tick(v)));
+    });
+    rows.forEach((r,i)=>{
+      const y=49+i*58;
+      plot.append(el('text',{x:0,y},r.label));
+      plot.append(el('text',{x:width,y,'text-anchor':'end',class:'muted text-small'},d.format(r[key])));
+      plot.append(el('rect',{x:1,y:y+10,width:(end-1)*r[key]/d.max,height:13,fill:r.current?'var(--muted-foreground)':'var(--chart-1)','data-tooltip':`${r.label}: ${d.format(r[key])}`}));
+    });
+    plot.append(el('text',{x:width/2,y:410,'text-anchor':'middle',class:'muted text-small'},d.unit+' · linear scale'));
+  }
+  function restore(state) {
+    const value=state?.modelContent?.metric;
+    if(value&&Object.hasOwn(definitions,value))select.value=value;
+  }
+  restore(window.openai?.widgetState);
+  select.addEventListener('change',()=>{
+    draw();
+    if(window.openai?.setWidgetState)window.openai.setWidgetState({modelContent:{metric:select.value},privateContent:null}).catch(()=>{});
+  });
+  window.addEventListener('openai:set_globals',e=>{if(e.detail?.globals?.widgetState){restore(e.detail.globals.widgetState);draw();}});
+  new ResizeObserver(draw).observe(root);draw();
+})();
+</script>

@@ -1,0 +1,370 @@
+{
+  "schema_version": 1,
+  "kind": "read_only_packaging_scope_audit",
+  "observed_at_utc": "2026-12-02T15:21:04.962670+00:00",
+  "scope": "Explicit changed/untracked implementation, configuration, tests and requested documentation only. No tests, native/device/Torch work, source/config edits, git mutations, or authorization reads performed by this audit. Only this compact note was written.",
+  "git_head": "88fb0be2aa33e8beb69f28fb980d748360da9385",
+  "recommended_explicit_inclusion": {
+    "ppo_evaluation_implementation_configs_tests_docs": [
+      {
+        "path": "docs/live-training.md",
+        "sha256": "db4321c52593a65243a4ab14ceab8f6424769bba77716511ff2e39257cda3aa8",
+        "bytes": 39760
+      },
+      {
+        "path": "scripts/analyze_training_window.py",
+        "sha256": "5d47e99cb7fb2d3690ea0c83201809b4819e1786a52e94735e32ecf5839e5a4b",
+        "bytes": 70199
+      },
+      {
+        "path": "scripts/hcr_monitor/launch_recovered_training.py",
+        "sha256": "74b3ff7c22e9d25ca1c0ff532ca6c1009cf156c6b641ab46e4abb9cc721c30c0",
+        "bytes": 96974
+      },
+      {
+        "path": "scripts/hcr_monitor/record_monitor_verification.py",
+        "sha256": "bee01e12ce72606d576d5c395e0d6e5fa37707d004127286e2f1363cab8f9f7b",
+        "bytes": 52548
+      },
+      {
+        "path": "src/dawn_rl/live_cli.py",
+        "sha256": "3174481bb7f676094be2c4fad22b59b8a94c95fbefff916de48d57eceb41e790",
+        "bytes": 28430
+      },
+      {
+        "path": "src/dawn_rl/live_training.py",
+        "sha256": "5477756c54bac9becfde9678c9808c4e44f6629af6e75e197674ad8607f99ff2",
+        "bytes": 95962
+      },
+      {
+        "path": "src/dawn_rl/ppo.py",
+        "sha256": "ed1ce0c20e18eaa53f09eb94a49ecaa6ea48c7a12df34238c2f999b3700238f9",
+        "bytes": 30605
+      },
+      {
+        "path": "src/dawn_rl/race_vision.py",
+        "sha256": "83150a11f85e3a477b7ed5fab603ada6d933e476c636e070a936952da0d0c2f8",
+        "bytes": 34624
+      },
+      {
+        "path": "src/dawn_rl/visual_reward.py",
+        "sha256": "8769693f02431dbbc9692f7ac79c583d4cac48e3b1cbbde08fae0b5e2afb785d",
+        "bytes": 31317
+      },
+      {
+        "path": "tests/test_live_cli.py",
+        "sha256": "ac557368c2acfd27823cb5c567a5c123fb467113c3f76f500945f5ec7b8443a7",
+        "bytes": 37413
+      },
+      {
+        "path": "tests/test_live_training.py",
+        "sha256": "a91aeb43b70fbdeeef3b28b379ca7fd89af96edb5caebefd252fa2563c47c38b",
+        "bytes": 56041
+      },
+      {
+        "path": "tests/test_monitor_topple_risk_v2.py",
+        "sha256": "8b429afb55e191b693be592a5473c09191f98c3e3a8ff4ce54d9c08bb334e61c",
+        "bytes": 9069
+      },
+      {
+        "path": "tests/test_ppo.py",
+        "sha256": "0b8870cced26abe8dca1a970f540db212cc8ca132eb33c524dcc2a7d246430bf",
+        "bytes": 15936
+      },
+      {
+        "path": "tests/test_topple_reward_v2.py",
+        "sha256": "04926c012c490ae8d9c8cbe96db7be91eac6f3033280a5677301f345cb3476bd",
+        "bytes": 7705
+      },
+      {
+        "path": "configs/calibrations/hcr1-1200x540-v6-ocr-padding.json",
+        "sha256": "689dd2b855dd743c02c2a32ae6a14e69ff3efb27c514f2070782906a2ab55c6f",
+        "bytes": 350768
+      },
+      {
+        "path": "configs/hcr-live-10hz-visual-v6-batch-only.json",
+        "sha256": "ff3d0957e33dd63799f22cd65f5424fb2975d95ba17d42e0b1bde0bc9b7886db",
+        "bytes": 3133
+      },
+      {
+        "path": "configs/hcr-live-10hz-visual-v6-evaluation.json",
+        "sha256": "dac962e7a0b6b7fa468d9fb67ef5f79d74bd61917af635d5d7b5412e54133c0f",
+        "bytes": 3145
+      },
+      {
+        "path": "configs/hcr-live-10hz-visual-v6-small-step.json",
+        "sha256": "304e4812d6d74986492bbf0a61b17fd31c250cd2befb1c4ea781d8e4e2a9a053",
+        "bytes": 3146
+      },
+      {
+        "path": "docs/evaluation-protocol.md",
+        "sha256": "3384519e0fe8bc7cbd591ea8396a6f1853dc1d2645eb5a4fff7b79bac53e17bb",
+        "bytes": 11802
+      },
+      {
+        "path": "docs/evidence/ocr-padding-replay-20261202.json",
+        "sha256": "27d4cc84eb27b0ac51426d7c8455cd54efb828d84888315186ee638e116d7582",
+        "bytes": 56224
+      },
+      {
+        "path": "docs/evidence/ppo-evaluation-hardening-validation-20261202.json",
+        "sha256": "cd05dd32d100d9eefa2000386f6db19e95b5bfcd46ef7220e66d3b84f3d6be25",
+        "bytes": 6011
+      },
+      {
+        "path": "docs/evidence/ppo-evaluation-offline-validation-20261202.json",
+        "sha256": "3bd634b8b331c3d1ab2490af5f88f6c63f4a1c7a06e433c20103ea5a0c70e277",
+        "bytes": 2949
+      },
+      {
+        "path": "docs/evidence/relative-topple-gap-regression-20261202.md",
+        "sha256": "f5b03f9ff035e75704ecebeb6e9369f80719af72eb0e0ce17e533854e23a1641",
+        "bytes": 3790
+      },
+      {
+        "path": "docs/ppo-evaluation-hardening-20261202.md",
+        "sha256": "2b277b9d3577a7b7718fb043675ea80aefeeb4d230593b979b77f1ec73177878",
+        "bytes": 14329
+      },
+      {
+        "path": "scripts/evaluate_checkpoints.py",
+        "sha256": "31fe33228150236453e91ce9041c8c3daeda79d5a95141789a406bdd2758a08a",
+        "bytes": 201
+      },
+      {
+        "path": "scripts/replay_distance_padding.py",
+        "sha256": "979e90ffd90413f1beb6521b3f601e1460f58f6b0f1f0010a80c981abc3e03f1",
+        "bytes": 13043
+      },
+      {
+        "path": "scripts/run_native_evaluation.py",
+        "sha256": "57ab02b6bb6739184f2ec85728f6dc5c4c52757b1afecb5f01b3907e796f1239",
+        "bytes": 202
+      },
+      {
+        "path": "src/dawn_rl/evaluation.py",
+        "sha256": "a3e2227d6d8c0b056f873b124e03448de139d4d7a5d9837b5ab673f01b017a63",
+        "bytes": 56234
+      },
+      {
+        "path": "src/dawn_rl/evaluation_cli.py",
+        "sha256": "f8847bfbe78a8bad269ce7035264165829ecf9d0fe45c1ba4578a6773e813868",
+        "bytes": 3658
+      },
+      {
+        "path": "src/dawn_rl/native_evaluation.py",
+        "sha256": "28cb3b0d03e3b415a8dbea2ee06b68acaef90b14de9493ae743d8aea6fddfd49",
+        "bytes": 15604
+      },
+      {
+        "path": "tests/test_analyze_training_window.py",
+        "sha256": "17e4a70340791e40afe2518ac1b9432dd51bdc06f459d6fe903adba564e8c054",
+        "bytes": 16212
+      },
+      {
+        "path": "tests/test_bounded_restart_duration.py",
+        "sha256": "eabcb942a8f7bafe48750df7c2370189aec809896c3a17e89be7f4dc0059e585",
+        "bytes": 7920
+      },
+      {
+        "path": "tests/test_distance_padding.py",
+        "sha256": "96b004d865475c3e1e500ffdfbeaac8b2a299cc66994a920ca54916f29c5127b",
+        "bytes": 4505
+      },
+      {
+        "path": "tests/test_evaluation.py",
+        "sha256": "136d4b8dac9a0e115f0d0cd0853369029d2e84ed765b217f785be534f024e6dd",
+        "bytes": 35227
+      },
+      {
+        "path": "tests/test_native_evaluation.py",
+        "sha256": "8fbf273d8ae89840af2ecf91d46320c550956250fedcf41a4e565e890eebec6d",
+        "bytes": 11282
+      },
+      {
+        "path": "tests/test_ppo_collection_hardening.py",
+        "sha256": "56a863dac69e2add0942bfa4bf4a968508e41199bc50b97d08464f2741bdb1d3",
+        "bytes": 16015
+      },
+      {
+        "path": "tests/test_topple_reward_v3.py",
+        "sha256": "bed259fa7409de6b0f9d3ca390b7e8138602e4d89d66373e3293852cef24825a",
+        "bytes": 15442
+      },
+      {
+        "path": "tests/test_topple_reward_v3_audit.py",
+        "sha256": "53f27eef29205d56db34059a0d3dd90cbff95868ca2af055ea485316cf99fabd",
+        "bytes": 14169
+      }
+    ],
+    "previously_requested_research_and_architecture_docs": [
+      {
+        "path": "docs/evidence/hcr-frame-history-research-20261202.html",
+        "sha256": "0d397ed504d3968f06303e919a6aab7f434441b0fa6e90fc4aa3055c43382190",
+        "bytes": 5554
+      },
+      {
+        "path": "docs/evidence/hcr-frame-history-research-20261202.json",
+        "sha256": "fa19332ca80c9a5caf032b29f9914a9854182627981835f527e3521cfa5a0431",
+        "bytes": 7574
+      },
+      {
+        "path": "docs/evidence/hcr-model-architecture-20261202.html",
+        "sha256": "ddd8c966fe5b1857c24db0825dffd66d3190c609a9f62af8fa9071d27b43ab4e",
+        "bytes": 17031
+      },
+      {
+        "path": "docs/evidence/hcr-model-inventory-20261202.json",
+        "sha256": "25e23495bd03d74ed5209c681abc703da5968deb117d630a69a46956f3cf10ff",
+        "bytes": 71693
+      },
+      {
+        "path": "docs/evidence/hcr-training-research-audit-20261123.html",
+        "sha256": "2f197c663200d09ea0e89fb447970b951a1c900743b775c62a884b260362685f",
+        "bytes": 2787
+      },
+      {
+        "path": "docs/evidence/hcr-training-research-audit-20261123.json",
+        "sha256": "82abdac4c789078afe599615e9864c0c583ae7270df412865d5c2eff51073c1d",
+        "bytes": 11531
+      },
+      {
+        "path": "docs/evidence/hcr-training-research-audit-20261123.png",
+        "sha256": "0a412973ff29923612b5c6e1ec69a9ab83e33afb466622b089ae2ef0f5b4ee23",
+        "bytes": 226625
+      },
+      {
+        "path": "docs/hcr-frame-history-research-20261202.md",
+        "sha256": "fa12860d27a027f9a7e7d7c1a8e67201c3ad588f27756d44b7c7b68457f2be74",
+        "bytes": 19036
+      },
+      {
+        "path": "docs/hcr-model-architecture-20261202.md",
+        "sha256": "c626c2e4566b49fa176bbc836e2010f56304623041a860107c15a82ee534af98",
+        "bytes": 18147
+      },
+      {
+        "path": "docs/hcr-training-research-audit-20261123.md",
+        "sha256": "4d35fd0a55b462b189ec001396740fb3a2035df1eef07e80252264cd25f50d46",
+        "bytes": 21691
+      }
+    ],
+    "separate_first_batch_progress_evidence": [
+      {
+        "path": "docs/evidence/hcr-hill-stall-review-20261202.json",
+        "sha256": "d22e90627402e6a6a9c4ff537727b36c30e3a678b987c5776dbc38e49b3976e1",
+        "bytes": 43662
+      },
+      {
+        "path": "docs/evidence/hcr-hill-timeline-20261202.html",
+        "sha256": "fc5f6db1afa4b70b9381f3b7ce374dc3ad01f90110b6f950bfaa03aa051d837f",
+        "bytes": 387883
+      },
+      {
+        "path": "docs/evidence/hcr-hill-timeline-20261202.json",
+        "sha256": "55893568c50913594a4c36b0fa47304401c670d0455fb22ca1190f421b3f783c",
+        "bytes": 25121
+      },
+      {
+        "path": "docs/hcr-hill-stall-review-20261202.md",
+        "sha256": "77608910798e6c6a7de103b1f7cc4fbbd0965d40f59b439d08af232587130f67",
+        "bytes": 9076
+      }
+    ]
+  },
+  "candidate_count": 52,
+  "candidate_bytes": 2139005,
+  "validation_manifest": {
+    "path": "docs/evidence/ppo-evaluation-hardening-validation-20261202.json",
+    "sha256": "cd05dd32d100d9eefa2000386f6db19e95b5bfcd46ef7220e66d3b84f3d6be25",
+    "reported_full_regression_passes": 2170,
+    "interpretation": "Existing offline run: checked stored receipt and hashes only; no tests rerun. Launcher duration change has separate focused receipt and is not included in the old full-regression source map."
+  },
+  "launcher_validation": {
+    "path": "artifacts/training-readiness-20261202/launcher-focused.xml",
+    "sha256": "7dcbc84f361522b60cb1fec5cb34f32caa2043792306178ea6775ed033dc204b",
+    "tests": 75,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "reported_seconds": 1.021,
+    "bound_in_admission": true,
+    "launcher_source_sha256": "74b3ff7c22e9d25ca1c0ff532ca6c1009cf156c6b641ab46e4abb9cc721c30c0"
+  },
+  "hash_checks": [
+    {
+      "name": "offline_implementation_and_config",
+      "recorded_files": 17,
+      "matching_files": 17,
+      "mismatches": []
+    },
+    {
+      "name": "offline_full_regression_log",
+      "recorded_files": 1,
+      "matching_files": 1,
+      "mismatches": []
+    },
+    {
+      "name": "package_build_outputs",
+      "recorded_files": 2,
+      "matching_files": 2,
+      "mismatches": []
+    },
+    {
+      "name": "archived_ocr_replay",
+      "recorded_files": 1,
+      "matching_files": 1,
+      "mismatches": []
+    },
+    {
+      "name": "readiness_admission_sources",
+      "recorded_files": 52,
+      "matching_files": 52,
+      "mismatches": []
+    },
+    {
+      "name": "readiness_config",
+      "recorded_files": 1,
+      "matching_files": 1,
+      "mismatches": []
+    },
+    {
+      "name": "native_probe_sources",
+      "recorded_files": 40,
+      "matching_files": 40,
+      "mismatches": []
+    },
+    {
+      "name": "native_report_and_launcher_tests",
+      "recorded_files": 2,
+      "matching_files": 2,
+      "mismatches": []
+    }
+  ],
+  "secret_review": {
+    "method": "Pattern scan of explicit source/config/test/doc candidates; only counts/paths retained. This is not a proof of secret absence. Authorization files were not opened.",
+    "findings": [],
+    "absolute_local_path_metadata_files": [
+      "configs/calibrations/hcr1-1200x540-v6-ocr-padding.json",
+      "docs/evidence/hcr-frame-history-research-20261202.json",
+      "docs/evidence/hcr-hill-stall-review-20261202.json",
+      "docs/evidence/hcr-model-inventory-20261202.json",
+      "docs/evidence/hcr-training-research-audit-20261123.html"
+    ],
+    "metadata_note": "These files disclose local artifact/provenance paths and the local username; they are not credential contents. Preserve historical calibration evidence during active collection; review public-path disclosure separately if publishing outside the authorized repository."
+  },
+  "exclude_from_commit": [
+    "artifacts/** (authorization, live manifests/status/events, checkpoints, raw HUD images, local logs, emulator/AVD/zshrc backups, isolated environment, build outputs)",
+    "data/**",
+    "new model checkpoint binaries (*.pt), tensor snapshots (*.npz), raw native traces or screenshots unless separately reviewed and explicitly selected",
+    "credentials, authorization files, environment files, private local/runtime configuration"
+  ],
+  "interpretation_notes": [
+    "The offline implementation report describes validation before the later native launch; its no-native/no-training statements are dated validation scope, not the current runtime state. Keep new training progress in a separate report.",
+    "The 75 focused launcher tests overlap existing tests in the 2170 full regression; do not sum them as 2245 unique tests.",
+    "Previously requested research documents and the first-batch progress review can be included as separate coherent commits; they are not new proof of matched frozen-policy driving improvement.",
+    "The current worktree implementation/config hashes match all checked offline/native admission manifests. Hashing does not prove runtime module identity beyond the recorded launch evidence.",
+    "Research PNG visually inspected: scientific training/delay plot only; no native screenshot or authorization contents.",
+    "Hill timeline and narrative files appeared concurrently during this audit; grouped as separate progress evidence for the owning agent final review. Refresh document hashes before staging if their author continues editing."
+  ]
+}

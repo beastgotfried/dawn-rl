@@ -399,6 +399,8 @@ _TOPPLE_V3_MEASUREMENTS = (
     "topple_risk_incident_direction",
 )
 _TOPPLE_V3_REASONS = ("topple_risk_recovery_reason", "topple_risk_break_reason")
+_TOPPLE_ELIGIBILITY_FIELDS = ("topple_eligibility_version", "topple_posture_only",
+                             "topple_frame_eligible", "topple_pose_accepted")
 _VISUAL_MEASUREMENTS = ("fuel_fraction", "body_angle_deg", "near_vertical_stall_seconds",
                         "stall_penalty_episode_total", "refuel_events_paid", "visual_measurement_ms",
                         "refuel_event_timestamp", "refuel_minimum_increase", "refuel_confirmation_samples",
@@ -406,6 +408,49 @@ _VISUAL_MEASUREMENTS = ("fuel_fraction", "body_angle_deg", "near_vertical_stall_
                         "refuel_baseline_fraction", "refuel_minimum_sustained_fraction",
                         *_TOPPLE_MEASUREMENTS, *_TOPPLE_V2_MEASUREMENTS,
                         *_TOPPLE_V3_MEASUREMENTS)
+
+
+def _audit_topple_eligibility(info: dict, expected_config=None) -> bool:
+    """Versioned distance-independent pose evidence, never inferred from cost."""
+    version = info.get("topple_eligibility_version", 1)
+    detector = info.get("topple_detector_version", 1)
+    posture_only = info.get("topple_posture_only", False)
+    if (type(version) is not int or version not in (1, 2)
+            or type(posture_only) is not bool
+            or version == 2 and (type(detector) is not int or detector != 3)):
+        raise CollectionError("invalid topple eligibility version or marker")
+    if expected_config is not None and (
+            version != expected_config.topple_eligibility_version
+            or detector != expected_config.topple_detector_version):
+        raise CollectionError("topple eligibility does not match environment configuration")
+    if version == 1:
+        if posture_only or any(name in info for name in ("topple_frame_eligible", "topple_pose_accepted")):
+            raise CollectionError("legacy topple eligibility cannot claim posture-only evidence")
+        return False
+    if (any(name not in info for name in _TOPPLE_ELIGIBILITY_FIELDS)
+            or type(info["topple_frame_eligible"]) is not bool
+            or type(info["topple_pose_accepted"]) is not bool):
+        raise CollectionError("pose eligibility requires explicit same-frame gates")
+    frame, pose = info["topple_frame_eligible"], info["topple_pose_accepted"]
+    angle = info.get("body_angle_deg")
+    valid_pose = type(angle) in (int, float) and math.isfinite(angle) and -180 <= angle <= 180
+    if pose != valid_pose or pose and not frame:
+        raise CollectionError("pose eligibility disagrees with accepted angle")
+    if (frame and (info.get("terminated") is True or info.get("game_state", "gameplay") != "gameplay")
+            or (not frame) != (info.get("visual_reward_suppressed") == "ineligible_frame")):
+        raise CollectionError("pose eligibility disagrees with gameplay state")
+    if frame:
+        for key in ("stream_epoch", "observation_generation", "history_invalidations", "source_sequence_id"):
+            value = info.get(key, info.get("outcome_" + key))
+            if type(value) is not int or value < 0:
+                raise CollectionError("pose eligibility lacks source provenance")
+        value = info.get("observation_captured_at", info.get("outcome_observation_captured_at"))
+        if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+            raise CollectionError("pose eligibility lacks timestamp provenance")
+    expected = (frame and pose and info.get("reward_deferred") is True and info.get("distance_m") is None)
+    if posture_only != expected or posture_only and info.get("visual_reward_suppressed") != "distance_deferred":
+        raise CollectionError("posture-only marker disagrees with deferred distance evidence")
+    return posture_only
 
 
 def _audit_topple_excursion(audit: dict, info: dict, penalty: float) -> None:
@@ -514,8 +559,9 @@ def _audit_topple_relative(audit: dict, info: dict, penalty: float) -> None:
             or not math.isclose(peak_angle, anchor_abs + peak_outward, abs_tol=1e-8)
             or not math.isclose(reversal, max(0., peak_outward - direction * relative), abs_tol=1e-8)
             or not math.isclose(outward, max(0., direction * relative), abs_tol=1e-8)
-            or info.get("distance_m") is None or info.get("reward_deferred") is True
-            or audit.get("visual_reward_suppressed") is not None):
+            or (not audit.get("topple_posture_only", False) and (
+                info.get("distance_m") is None or info.get("reward_deferred") is True
+                or audit.get("visual_reward_suppressed") is not None))):
         raise CollectionError("relative topple pose or direction evidence is inconsistent")
     if dt > 0 and not math.isclose(rate, direction * wrapped / dt, abs_tol=1e-7):
         raise CollectionError("relative topple rate evidence is inconsistent")
@@ -546,13 +592,14 @@ def _audit_topple_relative(audit: dict, info: dict, penalty: float) -> None:
     elif charged or penalty or (confirmed and outward < 14 - 1e-12):
         raise CollectionError("relative topple confirmation cannot backfill reward")
     if penalty:
-        if (info.get("distance_m") is None or info.get("reward_deferred") is True
+        if not audit.get("topple_posture_only", False) and (info.get("distance_m") is None or info.get("reward_deferred") is True
                 or audit.get("visual_reward_suppressed") is not None):
             raise CollectionError("relative topple penalty lacks trusted distance evidence")
-        _finite(info["distance_m"], "relative topple measured distance")
+        if not audit.get("topple_posture_only", False):
+            _finite(info["distance_m"], "relative topple measured distance")
 
 
-def _audit_visual_reward(audit: dict, info: dict, reward: float) -> None:
+def _audit_visual_reward(audit: dict, info: dict, reward: float, *, expected_config=None) -> None:
     """Require a complete additive accounting when optional shaping is enabled."""
     if not any(name in info for name in _REWARD_COMPONENTS):
         return
@@ -565,8 +612,12 @@ def _audit_visual_reward(audit: dict, info: dict, reward: float) -> None:
             or components["reward_stall"] > 0 or components["reward_topple_risk"] > 0
             or not math.isclose(sum(components.values()), reward, abs_tol=1e-8)):
         raise CollectionError("visual reward components disagree with the transition reward")
-    if info.get("reward_deferred") is True and any(components.values()):
-        raise CollectionError("deferred reward cannot contain nonzero visual or base components")
+    posture_only = _audit_topple_eligibility(info, expected_config)
+    if info.get("reward_deferred") is True and (
+            any(components[name] for name in _LEGACY_REWARD_COMPONENTS)
+            or components["reward_topple_risk"] and not posture_only):
+        raise CollectionError("deferred reward permits only explicitly eligible posture cost")
+    audit.update({name: info[name] for name in _TOPPLE_ELIGIBILITY_FIELDS if name in info})
     audit.update(components)
     for name in _VISUAL_MEASUREMENTS:
         audit[name] = None if info.get(name) is None else _finite(info[name], name)
@@ -679,7 +730,7 @@ def _audit_visual_reward(audit: dict, info: dict, reward: float) -> None:
         _finite(info["distance_m"], "topple risk measured distance")
 
 
-def _extend_terminal(row: dict, previous_info: dict, extension: TerminalBeforeDispatch) -> dict:
+def _extend_terminal(row: dict, previous_info: dict, extension: TerminalBeforeDispatch, *, expected_config=None) -> dict:
     """Finish the previous held action without inventing another execution."""
     info = extension.info
     if (not isinstance(info, dict) or info.get("game_state") != "terminal"
@@ -723,7 +774,9 @@ def _extend_terminal(row: dict, previous_info: dict, extension: TerminalBeforeDi
                  late_terminal=True, terminal_extension_reward=reward)
     if any(name in info or name in row["audit"] for name in _REWARD_COMPONENTS):
         extension_audit = {}
-        _audit_visual_reward(extension_audit, info, reward)
+        _audit_visual_reward(extension_audit, info, reward, expected_config=expected_config)
+        if extension_audit.get("topple_eligibility_version", 1) != row["audit"].get("topple_eligibility_version", 1):
+            raise CollectionError("late terminal changed topple eligibility mode")
         if not all(name in row["audit"] and name in extension_audit for name in _LEGACY_REWARD_COMPONENTS):
             raise CollectionError("late terminal changed reward accounting mode")
         if extension_audit["reward_topple_risk"]:
@@ -736,6 +789,8 @@ def _extend_terminal(row: dict, previous_info: dict, extension: TerminalBeforeDi
                 "topple_risk_persisting", "topple_risk_incident_confirmed", *_TOPPLE_V3_MEASUREMENTS, *_TOPPLE_V3_REASONS,
                 "outcome_source_sequence_id", "outcome_stream_epoch", "outcome_observation_generation",
                 "outcome_history_invalidations")}
+        audit["pre_terminal_visual_reward_evidence"].update({
+            name: row["audit"][name] for name in _TOPPLE_ELIGIBILITY_FIELDS if name in row["audit"]})
         audit["terminal_extension_components"] = {name: extension_audit[name] for name in _REWARD_COMPONENTS}
         audit.update(extension_audit)
         for name in _REWARD_COMPONENTS:
@@ -820,6 +875,7 @@ def _collect_rollout(
     if deadline is not None:
         deadline = _finite(deadline, "deadline")
     trainer.model.eval()
+    expected_visual_config = getattr(getattr(env, "visual_reward", None), "config", None)
     stamp = _policy_stamp(trainer)
     rows: list[dict] = []
     started = clock()
@@ -940,7 +996,8 @@ def _collect_rollout(
                 check_policy()
                 if not rows:
                     raise CollectionError("late terminal has no previously executed action") from extension
-                final_info = _extend_terminal(rows[-1], current_info, extension)
+                final_info = _extend_terminal(rows[-1], current_info, extension,
+                                              expected_config=expected_visual_config)
                 cutoff_reason = "terminal"
                 break
             _attempt["phase"] = "outcome"
@@ -1048,12 +1105,22 @@ def _collect_rollout(
             if type(deferred) is not bool:
                 raise CollectionError("reward_deferred must be an explicit boolean")
             deferred_seconds = _finite(info.get("reward_deferred_seconds", 0.0), "reward_deferred_seconds")
+            # Reward deferral is collector provenance, so pass it into the
+            # visual audit before eligibility is checked.  In particular, an
+            # opt-in posture-only topple sample is valid only when the
+            # distance measurement is explicitly deferred; inferring this
+            # from a missing distance would allow forged or ambiguous rows.
+            _audit_visual_reward(audit, {**info, "terminated": terminated,
+                                         "reward_deferred": deferred,
+                                         "reward_deferred_seconds": deferred_seconds},
+                                 checked_reward, expected_config=expected_visual_config)
+            posture_cost = (audit.get("topple_posture_only") is True
+                            and checked_reward == audit.get("reward_topple_risk"))
             if (deferred_seconds < 0 or (not deferred and deferred_seconds != 0)
                     or (deferred and (deferred_seconds == 0 or info.get("distance_m") is not None
-                                      or checked_reward != 0 or terminated))):
+                                      or checked_reward != 0 and not posture_cost or terminated))):
                 raise CollectionError("deferred progress reward has inconsistent measurement provenance")
             audit.update(reward_deferred=deferred, reward_deferred_seconds=deferred_seconds)
-            _audit_visual_reward(audit, info, checked_reward)
             if rows and (("reward_progress" in rows[0]["audit"]) != ("reward_progress" in audit)):
                 raise CollectionError("reward accounting mode changed within a rollout")
             rows.append({"observations": current, "actions": int(action), "rewards": checked_reward,

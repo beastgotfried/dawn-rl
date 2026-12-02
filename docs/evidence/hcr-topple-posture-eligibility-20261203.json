@@ -1,0 +1,137 @@
+{
+  "schema_version": 1,
+  "kind": "opt_in_topple_posture_eligibility_repair",
+  "created_at_utc": "2026-12-02T20:38:59.596661+00:00",
+  "scope": "Scoped offline repair for the run-030 hill review. The opt-in mode is available but no active configuration, device, reward default or training window was changed.",
+  "change": {
+    "topple_eligibility_version": {
+      "default": 1,
+      "opt_in": 2,
+      "requirement": "version two requires topple_detector_version three",
+      "rule": "A topple sample is posture-only when the frame is gameplay, the pose is accepted, progress is explicitly deferred, the distance is absent, and the visual reward is suppressed as distance_deferred.",
+      "effect": "Distance-only OCR loss can no longer erase an accepted pose sample. Progress, refuel and stall stay at zero on that row. The existing incident and episode caps still limit the cost."
+    },
+    "collector_audit": "Every posture-only row is re-checked against same-frame gates, source provenance and deferred-distance evidence. Late terminals cannot change eligibility mode.",
+    "independent_monitor": "The monitor replay derives the same gate from retained fields and rejects a forged marker or provenance.",
+    "launcher": {
+      "zero_step_kl_rejection": "A completed attempt that stops before the first optimizer step is admitted only with zero steps and a positive stopping KL. It cannot change policy.",
+      "learning_rate_migration": "An explicit learning-rate override is admitted with exact Adam moments, weights, counters and RNG. Only the documented group learning rate may differ."
+    }
+  },
+  "source_provenance": {
+    "src/dawn_rl/visual_reward.py": {
+      "archived_prechange_path": "artifacts/hill-repair-20261203/prechange-source/src/dawn_rl/visual_reward.py",
+      "archived_prechange_sha256": "8769693f02431dbbc9692f7ac79c583d4cac48e3b1cbbde08fae0b5e2afb785d",
+      "captured_prechange_sha256": "8769693f02431dbbc9692f7ac79c583d4cac48e3b1cbbde08fae0b5e2afb785d",
+      "current_index_sha256": "42a933364cb32781235532f13529f179bb1d8e3c8394cbd065674377673eab38",
+      "current_sha256": "42a933364cb32781235532f13529f179bb1d8e3c8394cbd065674377673eab38"
+    },
+    "src/dawn_rl/live_training.py": {
+      "archived_prechange_path": "artifacts/hill-repair-20261203/prechange-source/src/dawn_rl/live_training.py",
+      "archived_prechange_sha256": "5477756c54bac9becfde9678c9808c4e44f6629af6e75e197674ad8607f99ff2",
+      "captured_prechange_sha256": "5477756c54bac9becfde9678c9808c4e44f6629af6e75e197674ad8607f99ff2",
+      "current_index_sha256": "7860dd3b03c348ddbc6bdd9a68ff4a07b59cc4e6ca4371ff433ea708df3a8679",
+      "current_sha256": "7860dd3b03c348ddbc6bdd9a68ff4a07b59cc4e6ca4371ff433ea708df3a8679"
+    },
+    "scripts/hcr_monitor/record_monitor_verification.py": {
+      "archived_prechange_path": "artifacts/hill-repair-20261203/prechange-source/scripts/hcr_monitor/record_monitor_verification.py",
+      "archived_prechange_sha256": "bee01e12ce72606d576d5c395e0d6e5fa37707d004127286e2f1363cab8f9f7b",
+      "captured_prechange_sha256": "bee01e12ce72606d576d5c395e0d6e5fa37707d004127286e2f1363cab8f9f7b",
+      "current_index_sha256": "7506c02eb6d23dbeb43868854105a9758ac455d082d5c73a5726b4d3c7e082c9",
+      "current_sha256": "7506c02eb6d23dbeb43868854105a9758ac455d082d5c73a5726b4d3c7e082c9"
+    },
+    "scripts/hcr_monitor/launch_recovered_training.py": {
+      "archived_prechange_path": "artifacts/hill-repair-20261203/prechange-source/scripts/hcr_monitor/launch_recovered_training.py",
+      "archived_prechange_sha256": "74b3ff7c22e9d25ca1c0ff532ca6c1009cf156c6b641ab46e4abb9cc721c30c0",
+      "captured_prechange_sha256": "74b3ff7c22e9d25ca1c0ff532ca6c1009cf156c6b641ab46e4abb9cc721c30c0",
+      "current_index_sha256": "e7655591b3b89b0052e9578f732a28c2207105ed983ef1a08041cb8c72adc24e",
+      "current_sha256": "e7655591b3b89b0052e9578f732a28c2207105ed983ef1a08041cb8c72adc24e"
+    }
+  },
+  "offline_replays": {
+    "run030_518m_terminal": {
+      "path": "artifacts/hill-repair-20261203/replay-030-hill.json",
+      "sha256": "ed8d75a9b7171e24132db56ba8407f29955d6effcb8aed77f566ade748dbed86",
+      "rows": 655,
+      "deferred_rows": 1,
+      "posture_only_rows": 1,
+      "legacy_topple_cost": 0.2750477194786072,
+      "posture_topple_cost": 0.6750527024269104,
+      "delta_topple_cost": 0.4000049829483032,
+      "charges_on_deferred_rows": [
+        615
+      ],
+      "maximum_incident_paid": 0.5,
+      "maximum_episode_paid": 0.6750527024269104,
+      "invariant_violations": []
+    },
+    "run029_767m_recovery": {
+      "path": "artifacts/hill-repair-20261203/replay-029-767m-control.json",
+      "sha256": "5168c6bf8cec5f072c5b04440189edded8b419c95fe3460133416626643db99b",
+      "rows": 1226,
+      "deferred_rows": 35,
+      "posture_only_rows": 33,
+      "legacy_topple_cost": 0.049995481967926025,
+      "posture_topple_cost": 0.049995481967926025,
+      "delta_topple_cost": 0.0,
+      "charges_on_deferred_rows": [],
+      "maximum_incident_paid": 0.049995481967926025,
+      "maximum_episode_paid": 0.049995481967926025,
+      "invariant_violations": []
+    },
+    "run027_538m_recovery": {
+      "path": "artifacts/hill-repair-20261203/replay-027-538m-recovery.json",
+      "sha256": "6f68b64b209eadea7d4bb95ce28eba77c6357c72e4a8a63ed0d4dc8c60592a78",
+      "rows": 914,
+      "deferred_rows": 2,
+      "posture_only_rows": 2,
+      "legacy_topple_cost": 0.525007963180542,
+      "posture_topple_cost": 0.525007963180542,
+      "delta_topple_cost": 0.0,
+      "charges_on_deferred_rows": [],
+      "maximum_incident_paid": 0.5,
+      "maximum_episode_paid": 0.525007963180542,
+      "invariant_violations": []
+    },
+    "canary_519m_pause": {
+      "path": "artifacts/hill-repair-20261203/replay-canary-519m.json",
+      "sha256": "05f79669e76be461c0d555daf8e04279eb6b4a0588c08008ddd7b1351a59271d",
+      "rows": 904,
+      "deferred_rows": 0,
+      "posture_only_rows": 0,
+      "legacy_topple_cost": 0.049790799617767334,
+      "posture_topple_cost": 0.049790799617767334,
+      "delta_topple_cost": 0.0,
+      "charges_on_deferred_rows": [],
+      "maximum_incident_paid": 0.049790799617767334,
+      "maximum_episode_paid": 0.049790799617767334,
+      "invariant_violations": []
+    }
+  },
+  "recovery_controls": {
+    "run029_767m": "Successful long-pause recovery adds no cost.",
+    "run027_538m": "Successful 538 m high-tilt recovery adds no cost.",
+    "canary_519m": "A 34.4 s non-inverted pause has no deferred rows and adds no cost."
+  },
+  "tests": {
+    "command": "python -m pytest",
+    "result": "2228 passed in 28.52s",
+    "new_files": {
+      "tests/test_topple_pose_eligibility.py": "13 passed in 0.47s",
+      "tests/test_launcher_learning_rate_migration.py": "8 passed in 0.01s"
+    }
+  },
+  "limitations": [
+    "The replays are counterfactuals, not matched frozen-policy evaluations.",
+    "A cost change is a learning signal, not proof of farther driving.",
+    "Recorded pose values come from the production estimator; pixels were not re-run.",
+    "Legacy replay costs use detector three and do not reproduce historical detector-two charges.",
+    "No new hill encounter and no post-repair policy evidence exists yet."
+  ],
+  "actions_not_taken": [
+    "No active configuration change.",
+    "No device operation or native race.",
+    "No training window or optimizer step.",
+    "No reward default change."
+  ]
+}

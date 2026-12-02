@@ -40,6 +40,7 @@ class VisualRewardConfig:
     topple_incident_cap: float = 0.5
     topple_episode_cap: float = 1.0
     topple_detector_version: int = 1
+    topple_eligibility_version: int = 1
 
     def __post_init__(self):
         for name, value in vars(self).items():
@@ -55,6 +56,10 @@ class VisualRewardConfig:
             raise ValueError("topple confirmation needs positive duration and rotation")
         if type(self.topple_detector_version) is not int or self.topple_detector_version not in (1, 2, 3):
             raise ValueError("unknown topple detector version")
+        if (type(self.topple_eligibility_version) is not int
+                or self.topple_eligibility_version not in (1, 2)
+                or self.topple_eligibility_version == 2 and self.topple_detector_version != 3):
+            raise ValueError("topple eligibility version two requires detector three")
 
 
 class ToppleRiskTracker:
@@ -492,10 +497,16 @@ the separately validated, versioned estimators; the UI gate stays external.
                 "refuel_detector_version": 2 if getattr(self.refuel_tracker, "allow_full_topups", False) else 1,
                 "refuel_detection_mode": None, "refuel_baseline_fraction": None,
                 "refuel_minimum_sustained_fraction": None,
-                "visual_reward_suppressed": None}
+                "visual_reward_suppressed": None,
+                "topple_eligibility_version": self.config.topple_eligibility_version,
+                "topple_posture_only": False}
         angle = None
         trusted_distance = False
-        eligible = state == "gameplay" and state_confident and valid_time and pixels is not None
+        eligible = state == "gameplay" and state_confident is True and valid_time and pixels is not None
+        if self.config.topple_eligibility_version == 2:
+            # These are observed boolean gates, not an invented confidence
+            # scalar. Distance-only OCR loss cannot erase valid pose samples.
+            info.update(topple_frame_eligible=bool(eligible), topple_pose_accepted=False)
         if not eligible:
             self.refuel_tracker.reset()
             self._pending_refuels.clear()
@@ -514,6 +525,8 @@ the separately validated, versioned estimators; the UI gate stays external.
             if angle is not None and (not math.isfinite(angle) or not -180 <= angle <= 180):
                 raise ValueError("accepted pose measurement is invalid")
             info.update(fuel_fraction=fraction, body_angle_deg=angle)
+            if self.config.topple_eligibility_version == 2:
+                info["topple_pose_accepted"] = angle is not None
             event = self.refuel_tracker.update(
                 fuel, timestamp=timestamp, episode_id=episode_id,
                 stream_id=(stream_epoch, generation, invalidations), sequence_id=sequence_id,
@@ -570,8 +583,11 @@ the separately validated, versioned estimators; the UI gate stays external.
                 self._stall_paid += cost
                 self._stall_last_time = timestamp
                 info["near_vertical_stall_seconds"] = elapsed
+        posture_only = (self.config.topple_eligibility_version == 2 and eligible
+                        and angle is not None and progress_deferred is True and distance_m is None)
+        info["topple_posture_only"] = bool(posture_only)
         info.update(self._topple.observe(angle, timestamp, contiguous=contiguous,
-                                        eligible=eligible and trusted_distance))
+                                        eligible=bool(eligible and (trusted_distance or posture_only))))
         info.update(stall_penalty_episode_total=self._stall_paid,
                     refuel_events_paid=self._paid_events,
                     visual_measurement_ms=(time.perf_counter()-started)*1000

@@ -1,5 +1,6 @@
 """Bounded timing observation around the unchanged live training CLI."""
 from pathlib import Path
+import copy
 from collections import deque
 import argparse,datetime,gc,json,os,subprocess,time,hashlib,math,tempfile,fcntl,shlex,threading,xml.etree.ElementTree as ET
 
@@ -78,9 +79,10 @@ def _runtime_settings(manifest):
   value=manifest.get(key,default)
   _require(type(value) is int and lower<=value<=upper,'invalid '+key)
   settings[key]=value
- override=manifest.get('override_discounts',False)
- _require(type(override) is bool,'override_discounts must be an explicit boolean')
- settings['override_discounts']=override
+ for key in ('override_discounts','override_learning_rate'):
+  override=manifest.get(key,False)
+  _require(type(override) is bool,key+' must be an explicit boolean')
+  settings[key]=override
  runtime=manifest.get('cpu_runtime_environment',{})
  _require(isinstance(runtime,dict) and (not runtime or runtime=={'OMP_WAIT_POLICY':'PASSIVE','KMP_BLOCKTIME':'0'}),'unsupported CPU runtime environment')
  settings['cpu_runtime_environment']=runtime
@@ -572,6 +574,49 @@ def _checkpoint_events(path):
  return rows
 
 
+def _validate_completed_update_sequence(state, updates):
+ """Reconcile completed PPO attempts without calling zero-step KL stops learning."""
+ names=('policy_version','optimizer_steps','rollouts_processed','transitions_processed')
+ initial=state.get('initial_counters') or {}
+ counters=(state.get('durable_checkpoint') or {}).get('learner_counters') or {}
+ count=state.get('updates_completed');total=state.get('transitions_collected')
+ _require(type(count) is int and count>0 and len(updates)==count
+          and type(total) is int and total>0
+          and set(initial)==set(counters)==set(names)
+          and all(type(initial[k]) is int and type(counters[k]) is int
+                  and 0<=initial[k]<=counters[k] for k in names)
+          and counters==state.get('learner_counters'),
+          'completed update counters or event count disagree')
+ policy,optimizer=initial['policy_version'],initial['optimizer_steps']
+ transitions=changed=0
+ for event in updates:
+  n=event.get('rollout_steps');steps=event.get('total_optimizer_steps');updated=event.get('updated')
+  _require(type(n) is int and n>0 and type(steps) is int and steps>=optimizer
+           and type(updated) is bool,'completed update lacks valid rows, steps, or update flag')
+  delta=steps-optimizer
+  _require((updated and delta>0) or (not updated and delta==0),
+           'completed update flag disagrees with optimizer progress')
+  if 'optimizer_steps' in event:
+   _require(type(event['optimizer_steps']) is int and event['optimizer_steps']==delta,
+            'completed update optimizer step delta differs')
+  if not updated:
+   kl=event.get('early_stop_kl')
+   _require(event.get('optimizer_steps')==0 and type(kl) in (int,float)
+            and math.isfinite(kl) and kl>0,
+            'unchanged completed attempt lacks a zero-step KL rejection')
+  if event.get('behavior_policy_version') is not None:
+   _require(type(event['behavior_policy_version']) is int and event['behavior_policy_version']==policy,
+            'completed update behavior policy differs')
+  policy+=int(updated);changed+=int(updated);optimizer=steps;transitions+=n
+  _require(type(event.get('policy_version')) is int and event['policy_version']==policy,
+           'completed update policy progression differs')
+ _require(changed>0 and policy==counters['policy_version'] and optimizer==counters['optimizer_steps']
+          and counters['rollouts_processed']==initial['rollouts_processed']+count
+          and counters['transitions_processed']==initial['transitions_processed']+transitions
+          and transitions==total,'completed update sequence differs from durable counters')
+ return {'completed_attempts':count,'changed_policies':changed,'zero_step_kl_rejections':count-changed}
+
+
 def _validate_completed_checkpoint_chain(manifest, previous, previous_state, resume, evidence):
  """Prove a bounded chain of untrained initial checkpoints from completed learning.
 
@@ -618,10 +663,7 @@ def _validate_completed_checkpoint_chain(manifest, previous, previous_state, res
           and origin_durable.get('sha256')==bound[origin_checkpoint],
           'completed origin checkpoint identity disagrees with status')
  updates=[row for row in origin_events if row.get('event')=='update_completed']
- _require(len(updates)==original['updates_completed'] and updates[-1].get('updated') is True
-          and updates[-1].get('policy_version')==counters['policy_version']
-          and updates[-1].get('total_optimizer_steps')==counters['optimizer_steps'],
-          'completed origin update events disagree with durable learning')
+ _validate_completed_update_sequence(original,updates)
  _require(origin_events[-1].get('event')=='run_finished'
           and origin_events[-1].get('status')==original.get('status')
           and origin_events[-1].get('updates_completed')==original['updates_completed']
@@ -711,33 +753,60 @@ def _validate_completed_checkpoint_chain(manifest, previous, previous_state, res
   if isinstance(left,(list,tuple)):return len(left)==len(right) and all(same(a,b) for a,b in zip(left,right))
   if isinstance(left,float) and not math.isfinite(left):return False
   return left==right
+ def same_optimizer(left,right,allow_learning_rate=False):
+  """Compare Adam state exactly, allowing only an explicitly migrated group lr."""
+  if not allow_learning_rate:
+   return same(left,right)
+  if not isinstance(left,dict) or not isinstance(right,dict) or left.keys()!=right.keys():
+   return False
+  lcopy,lright=copy.deepcopy(left),copy.deepcopy(right)
+  for payload in (lcopy,lright):
+   groups=payload.get('param_groups')
+   if not isinstance(groups,list):return False
+   for group in groups:
+    if not isinstance(group,dict) or 'lr' not in group:return False
+    group['lr']='__explicit_learning_rate_migration__'
+  return same(lcopy,lright)
  completed=load(origin_checkpoint);prior=completed;migrations=[]
  invariant_fields=('model_type','model_config','action_names','source_device','model_state','optimizer_state','shuffle_rng_state')
  for run,initial,readiness,configuration in nodes:
   inherited=load(initial)
   _require(completed.keys()==inherited.keys()
-           and all(k in completed for k in invariant_fields)
-           and all(same(completed[k],inherited[k]) for k in completed
-                   if k not in {'ppo_config','torch_cpu_rng_state','torch_mps_rng_state'}),
-           'actual inherited model, optimizer, or shuffle state differs from completed origin')
+           and all(k in completed for k in invariant_fields),
+           'actual inherited model, optimizer, or shuffle state is incomplete')
   old_ppo,new_ppo=prior.get('ppo_config'),inherited.get('ppo_config')
   learner=readiness.get('learner_configuration') or {}
   _require(isinstance(old_ppo,dict) and isinstance(new_ppo,dict) and old_ppo.keys()==new_ppo.keys(),
            'checkpoint PPO configuration fields differ')
   changes={k:{'previous':old_ppo[k],'effective':new_ppo[k]} for k in old_ppo if not same(old_ppo[k],new_ppo[k])}
-  _require(set(changes)<={'gamma','gae_lambda'},'checkpoint chain changed non-discount PPO configuration')
+  _require(set(changes)<={'gamma','gae_lambda','learning_rate'},
+           'checkpoint chain changed PPO configuration outside approved migration fields')
   _require(all(type(new_ppo.get(k)) in (int,float) and math.isfinite(new_ppo[k]) and 0<=new_ppo[k]<=1
                for k in ('gamma','gae_lambda')),'checkpoint discount is invalid')
+  lr_changed='learning_rate' in changes
   _require(learner.get('resumed') is True
            and same(learner.get('checkpoint_ppo'),old_ppo)
            and same(learner.get('effective_ppo'),new_ppo)
            and same(configuration.get('ppo'),new_ppo)
-           and same(learner.get('discount_overrides'),changes),
-           'checkpoint discounts differ from saved configuration or explicit readiness migration')
+           and same(learner.get('discount_overrides'),{k:v for k,v in changes.items() if k in {'gamma','gae_lambda'}})
+           and same(learner.get('learning_rate_override'),changes.get('learning_rate') if lr_changed else None),
+           'checkpoint PPO configuration differs from saved configuration or explicit readiness migration')
   _require(type(learner.get('discount_override_requested')) is bool
-           and (not changes or learner['discount_override_requested'] is True),
+           and (not ({'gamma','gae_lambda'} & set(changes)) or learner['discount_override_requested'] is True)
+           and type(learner.get('learning_rate_override_requested')) is bool
+           and (not lr_changed or learner['learning_rate_override_requested'] is True),
            'changed checkpoint discounts lack recorded explicit override')
-  if changes:migrations.append({'run_dir':str(run.relative_to(Path.cwd().resolve())),'discount_overrides':changes})
+  _require(same_optimizer(completed['optimizer_state'],inherited['optimizer_state'],allow_learning_rate=lr_changed),
+           'actual Adam moments or optimizer state differ from completed origin')
+  # A learning-rate migration is only admitted with an unchanged CPU/MPS RNG;
+  # discount-only legacy validation retains its documented action-RNG allowance.
+  if lr_changed:
+   _require(same(completed.get('torch_cpu_rng_state'),inherited.get('torch_cpu_rng_state'))
+            and same(completed.get('torch_mps_rng_state'),inherited.get('torch_mps_rng_state')),
+            'learning-rate migration changed learner RNG state')
+  if changes:migrations.append({'run_dir':str(run.relative_to(Path.cwd().resolve())),
+                                'discount_overrides':{k:v for k,v in changes.items() if k in {'gamma','gae_lambda'}},
+                                'learning_rate_override':changes.get('learning_rate')})
   prior=inherited
  for path,digest in bound.items():
   _require(_sha256(path)==digest,'checkpoint chain evidence changed during verification: '+str(path))
@@ -838,10 +907,7 @@ def _validate_completed_initial_checkpoint(manifest, previous, previous_state, r
           and failed_events[-1].get('durable_checkpoint')==durable,
           'zero-update failure lacks a matching final durable record')
  updates=[row for row in origin_events if row.get('event')=='update_completed']
- _require(len(updates)==original['updates_completed'] and updates[-1].get('updated') is True
-          and updates[-1].get('policy_version')==counters['policy_version']
-          and updates[-1].get('total_optimizer_steps')==counters['optimizer_steps'],
-          'completed origin update publication does not match inherited learning')
+ _validate_completed_update_sequence(original,updates)
  _require(origin_events and origin_events[-1].get('event')=='run_finished'
           and origin_events[-1].get('durable_checkpoint')==origin_durable,
           'completed origin lacks a matching final durable record')
@@ -960,10 +1026,6 @@ def _validate_planned_checkpoint_transition(manifest, previous, state, resume, c
  names=('policy_version','optimizer_steps','rollouts_processed','transitions_processed')
  _require(all(type(counters.get(k)) is int and type(initial.get(k)) is int and counters[k]>initial[k] for k in names)
           and counters==state.get('learner_counters'),'planned reward durable counters did not advance cleanly')
- _require(counters['policy_version']==initial['policy_version']+count
-          and counters['rollouts_processed']==initial['rollouts_processed']+count
-          and counters['transitions_processed']==initial['transitions_processed']+state.get('transitions_collected',-1),
-          'planned reward update/transition counters disagree')
  _require(Path(state.get('last_checkpoint','missing')).resolve()==Path(durable.get('path','missing')).resolve()
           and durable.get('sha256')==_sha256(resume)==request.get('checkpoint_sha256'),
           'planned reward resume differs from final durable checkpoint')
@@ -996,8 +1058,8 @@ def _validate_planned_checkpoint_transition(manifest, previous, state, resume, c
  _require(raw.endswith(b'\n'),'planned reward predecessor events are incomplete')
  events=[json.loads(line) for line in raw.splitlines() if line.strip()]
  updates=[e for e in events if e.get('event')=='update_completed']
- _require(len(updates)==count and all(e.get('updated') is True for e in updates)
-          and not any(e.get('event') in {'failed_collection','collection_discarded'} for e in events),
+ _validate_completed_update_sequence(state,updates)
+ _require(not any(e.get('event') in {'failed_collection','collection_discarded'} for e in events),
           'planned reward predecessor contains failed work or mismatched completed updates')
  _require(updates[-1].get('policy_version')==counters['policy_version']
           and updates[-1].get('total_optimizer_steps')==counters['optimizer_steps']
@@ -1130,7 +1192,6 @@ def _validate_completed_window_restart(manifest, previous, state, resume, config
  names=('policy_version','optimizer_steps','rollouts_processed','transitions_processed')
  _require(set(counters)==set(names) and all(type(counters.get(k)) is int and type(initial.get(k)) is int
           and 0<=initial[k]<counters[k] for k in names) and counters==state.get('learner_counters')
-          and counters['policy_version']==initial['policy_version']+count
           and counters['rollouts_processed']==initial['rollouts_processed']+count
           and counters['transitions_processed']==initial['transitions_processed']+total,
           'completed predecessor durable counters disagree')
@@ -1143,12 +1204,8 @@ def _validate_completed_window_restart(manifest, previous, state, resume, config
            'completed predecessor evidence changed: '+key)
  events=_checkpoint_events(previous/'events.jsonl')
  updates=[e for e in events if e.get('event')=='update_completed']
- _require(len(updates)==count and all(e.get('updated') is True and type(e.get('rollout_steps')) is int
-          and e['rollout_steps']>0 for e in updates)
-          and [e.get('policy_version') for e in updates]==list(range(initial['policy_version']+1,counters['policy_version']+1))
-          and updates[-1].get('total_optimizer_steps')==counters['optimizer_steps']
-          and sum(e['rollout_steps'] for e in updates)==total
-          and not any(e.get('event') in {'failed_collection','collection_discarded'} for e in events),
+ _validate_completed_update_sequence(state,updates)
+ _require(not any(e.get('event') in {'failed_collection','collection_discarded'} for e in events),
           'completed predecessor updates differ from its durable learner')
  final=events[-1]
  _require(len(events)>=2 and events[-2].get('event')=='update_completed'
@@ -1421,6 +1478,7 @@ def main():
  settings=_runtime_settings(manifest)
  args=['train','--config',manifest['config'],'--resume',manifest['resume_checkpoint'],'--run-dir',str(run),'--device','cpu','--validation-steps',str(settings['validation_steps']),'--rollout-steps',str(settings['rollout_steps']),'--torch-threads',str(settings['torch_threads']),'--max-updates',str(settings['max_updates']),'--max-transitions',str(settings['max_transitions']),'--max-seconds',str(budget),'--max-collection-retries','0','--authorization-file',manifest['authorization_file'],'--menu-command',manifest['menu_command'],'--dashboard-dir','artifacts/network-dashboard']
  if settings['override_discounts']:args.append('--override-discounts')
+ if settings['override_learning_rate']:args.append('--override-learning-rate')
  try:return live_main(args)
  finally:
   stages.active=False

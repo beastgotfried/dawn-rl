@@ -46,6 +46,8 @@ TOPPLE_V3_FIELDS = ('topple_risk_anchor_signed_angle_deg', 'topple_risk_relative
     'topple_risk_rotation_direction', 'topple_risk_peak_outward_degrees',
     'topple_risk_reversal_degrees', 'topple_risk_wrapped_delta_deg', 'topple_risk_incident_direction')
 TOPPLE_V3_REASONS = ('topple_risk_recovery_reason', 'topple_risk_break_reason')
+TOPPLE_ELIGIBILITY_FIELDS = ('topple_eligibility_version', 'topple_posture_only',
+                             'topple_frame_eligible', 'topple_pose_accepted')
 REFUEL_FIELDS = ('refuel_event_timestamp', 'refuel_minimum_increase',
                  'refuel_confirmation_samples', 'refuel_confirmation_seconds',
                  'refuel_source_sequence_id')
@@ -56,11 +58,40 @@ VISUAL_DEFAULTS = dict(refuel_bonus=1.0, stall_cost_per_second=0.05,
     max_sample_gap_seconds=0.25, pending_refuel_seconds=4.0,
     topple_cost_per_second=0.0, topple_tilt_degrees=65.0, topple_sustain_seconds=0.15,
     topple_min_rotation_degrees=14.0, topple_incident_cap=0.5, topple_episode_cap=1.0,
-    topple_detector_version=1)
+    topple_detector_version=1, topple_eligibility_version=1)
 
 
 def _number(value):
     return type(value) in (int, float) and math.isfinite(value)
+
+
+def _pose_eligibility(record, cfg):
+    """Independently derive the opt-in gate from retained same-frame evidence."""
+    version = record.get('topple_eligibility_version', 1)
+    marker = record.get('topple_posture_only', False)
+    valid = (type(version) is int and version == cfg['topple_eligibility_version']
+             and type(marker) is bool)
+    if version != 2:
+        return False, (valid and version == 1 and not marker
+                       and not any(k in record for k in ('topple_frame_eligible', 'topple_pose_accepted')))
+    frame, pose = record.get('topple_frame_eligible'), record.get('topple_pose_accepted')
+    angle = record.get('body_angle_deg')
+    accepted = _number(angle) and -180 <= angle <= 180
+    valid = (valid and cfg['topple_detector_version'] == 3
+             and all(k in record for k in TOPPLE_ELIGIBILITY_FIELDS)
+             and type(frame) is bool and type(pose) is bool and pose == accepted
+             and (not pose or frame) and (not frame or not record.get('terminated'))
+             and ((not frame) == (record.get('visual_reward_suppressed') == 'ineligible_frame')))
+    if frame:
+        stamp = record.get('outcome_observation_captured_at')
+        valid = (valid and _number(stamp) and stamp >= 0
+                 and _integer(record.get('outcome_source_sequence_id'))
+                 and all(_integer(record.get(k)) for k in STREAM_FIELDS))
+    expected = (frame is True and pose is True and record.get('reward_deferred') is True
+                and record.get('distance_m') is None and not record.get('terminated'))
+    valid = (valid and marker == expected
+             and (not expected or record.get('visual_reward_suppressed') == 'distance_deferred'))
+    return bool(expected and valid), bool(valid)
 
 
 def _integer(value):
@@ -310,9 +341,11 @@ class _ToppleEvidenceV3:
             return result
 
         angle, stamp = record.get('body_angle_deg'), record.get('outcome_observation_captured_at')
-        admissible = (not record.get('terminated') and not record.get('reward_deferred')
+        posture_only, _ = _pose_eligibility(record, cfg)
+        admissible = (not record.get('terminated') and (posture_only or (
+                      not record.get('reward_deferred')
                       and record.get('visual_reward_suppressed') is None
-                      and _number(record.get('distance_m'))
+                      and _number(record.get('distance_m'))))
                       and _integer(record.get('outcome_source_sequence_id'))
                       and all(_integer(record.get(k)) for k in STREAM_FIELDS))
         rejection = None
@@ -431,6 +464,10 @@ def audit_rewards(events, configuration):
     topple_version = cfg['topple_detector_version']
     if type(topple_version) is not int or topple_version not in (1, 2, 3):
         raise ValueError('Reward audit requires supported integer topple detector version')
+    eligibility_version = cfg['topple_eligibility_version']
+    if (type(eligibility_version) is not int or eligibility_version not in (1, 2)
+            or eligibility_version == 2 and topple_version != 3):
+        raise ValueError('Reward audit requires supported topple eligibility version')
     topple_enabled = enabled and cfg['topple_cost_per_second'] > 0
     previous = {}
     states = {}
@@ -535,6 +572,9 @@ def audit_rewards(events, configuration):
             row_version = event.get('topple_detector_version', 1)
             if type(row_version) is not int or row_version != topple_version:
                 error(event, 'topple_row_version_invalid_or_configuration_mismatch')
+        outer_posture_only, eligibility_valid = _pose_eligibility(event, cfg)
+        if not eligibility_valid:
+            error(event, 'topple_eligibility_invalid_or_configuration_mismatch')
         components = {name: event.get(name, 0.0) for name in ALL_COMPONENTS}
         for name, value in components.items():
             totals[name] += value
@@ -550,7 +590,9 @@ def audit_rewards(events, configuration):
             error(event, 'terminal_component_mismatch')
         if event.get('reward_deferred') is True:
             deferred_count += 1
-            if any(components.values()) or event.get('distance_m') is not None or event.get('terminated'):
+            if (any(components[name] for name in COMPONENTS)
+                    or components[TOPPLE_COMPONENT] and not outer_posture_only
+                    or event.get('distance_m') is not None or event.get('terminated')):
                 error(event, 'deferred_reward_not_zero_or_inconsistent')
 
         # A late terminal extends an already executed gameplay transition. Its
@@ -574,7 +616,11 @@ def audit_rewards(events, configuration):
             record = {**event, **before, 'terminated': False,
                       'reward_deferred': event.get('pre_terminal_reward_deferred', False)}
             components = {name: before.get(name, 0.0) for name in ALL_COMPONENTS}
-            if record['reward_deferred'] and any(components.values()):
+            pre_posture_only, pre_eligibility_valid = _pose_eligibility(record, cfg)
+            if not pre_eligibility_valid:
+                error(event, 'pre_terminal_topple_eligibility_invalid')
+            if record['reward_deferred'] and (any(components[name] for name in COMPONENTS)
+                    or components[TOPPLE_COMPONENT] and not pre_posture_only):
                 error(event, 'pre_terminal_deferred_reward_not_zero')
 
         topple_type = {1: _ToppleEvidence, 2: _ToppleEvidenceV2, 3: _ToppleEvidenceV3}[topple_version]
@@ -599,7 +645,9 @@ def audit_rewards(events, configuration):
             if components['reward_refuel'] or components['reward_stall'] or components[TOPPLE_COMPONENT]:
                 error(event, 'ineligible_frame_paid_visual_reward')
         if record.get('reward_deferred') or suppressed == 'distance_deferred':
-            if components['reward_refuel'] or components['reward_stall'] or components[TOPPLE_COMPONENT]:
+            posture_only, _ = _pose_eligibility(record, cfg)
+            if (components['reward_refuel'] or components['reward_stall']
+                    or components[TOPPLE_COMPONENT] and not posture_only):
                 error(event, 'deferred_frame_paid_visual_reward')
         for name in ('fuel_fraction', 'body_angle_deg', 'near_vertical_stall_seconds',
                      'stall_penalty_episode_total', 'refuel_events_paid', 'visual_measurement_ms', *REFUEL_FIELDS):
@@ -762,6 +810,7 @@ def audit_rewards(events, configuration):
         'refuel_reward_total': totals['reward_refuel'], 'stall_penalty_total': -totals['reward_stall'],
         'topple_risk_enabled': topple_enabled, 'topple_penalty_total': -totals[TOPPLE_COMPONENT],
         'topple_detector_version': topple_version,
+        'topple_eligibility_version': eligibility_version,
         'topple_charges_checked': topple_checked, 'topple_confirmations_reconstructed': topple_confirmed,
         'maximum_episode_topple_penalty': max_episode_topple,
         'maximum_incident_topple_penalty': max_incident_topple,

@@ -129,14 +129,14 @@
     "topple_episode_cap": 5.0,
     "topple_detector_version": 3,
     "topple_eligibility_version": 2,
-    "air_balance_cost_per_second": 0.85,
-    "air_balance_deadband_deg": 22.0,
+    "air_balance_cost_per_second": 0.45,
+    "air_balance_deadband_deg": 25.0,
     "air_balance_scale_deg": 55.0,
-    "air_balance_episode_cap": 6.0,
-    "landing_impact_cost_scale": 1.5,
-    "landing_deadband_deg": 22.0,
+    "air_balance_episode_cap": 14.0,
+    "landing_impact_cost_scale": 0.8,
+    "landing_deadband_deg": 28.0,
     "landing_scale_deg": 45.0,
-    "landing_min_air_seconds": 0.2
+    "landing_min_air_seconds": 0.3
   },
   "trajectory_evidence": {
     "enabled": true,

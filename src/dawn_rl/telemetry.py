@@ -34,6 +34,20 @@ TELEMETRY_FEATURE_NAMES: tuple[str, ...] = (
 )
 TELEMETRY_DIM: int = len(TELEMETRY_FEATURE_NAMES)
 
+TELEMETRY_V8_EXTRA_NAMES: tuple[str, ...] = (
+    "airborne_flag",
+    "min_wheel_clearance",
+    "clearance_rate",
+    "air_time_seconds",
+    "terrain_slope_under",
+    "terrain_slope_ahead",
+    "pitch_vs_terrain_error",
+    "ground_valid",
+)
+TELEMETRY_V8_FEATURE_NAMES: tuple[str, ...] = (*TELEMETRY_FEATURE_NAMES, *TELEMETRY_V8_EXTRA_NAMES)
+TELEMETRY_V8_DIM: int = len(TELEMETRY_V8_FEATURE_NAMES)
+SUPPORTED_TELEMETRY_DIMS: tuple[int, ...] = (TELEMETRY_DIM, TELEMETRY_V8_DIM)
+
 
 def _finite_number(value: object) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -58,7 +72,8 @@ class DrivingTelemetryTracker:
     allocated float32 array of shape ``(TELEMETRY_DIM,)``.
     """
 
-    def __init__(self, *, action_window: int = 10, max_sample_gap_seconds: float = 0.5) -> None:
+    def __init__(self, *, action_window: int = 10, max_sample_gap_seconds: float = 0.5,
+                 dim: int = TELEMETRY_DIM) -> None:
         if isinstance(action_window, bool) or not isinstance(action_window, int) or action_window < 1:
             raise ValueError("action_window must be a positive integer")
         if (isinstance(max_sample_gap_seconds, bool)
@@ -66,8 +81,11 @@ class DrivingTelemetryTracker:
                 or not math.isfinite(max_sample_gap_seconds)
                 or max_sample_gap_seconds <= 0):
             raise ValueError("max_sample_gap_seconds must be finite and positive")
+        if isinstance(dim, bool) or not isinstance(dim, int) or dim not in SUPPORTED_TELEMETRY_DIMS:
+            raise ValueError(f"dim must be one of {SUPPORTED_TELEMETRY_DIMS}")
         self.action_window = action_window
         self.max_sample_gap_seconds = float(max_sample_gap_seconds)
+        self.dim = dim
         self._actions: deque[int] = deque(maxlen=action_window)
         self.reset()
 
@@ -92,6 +110,14 @@ class DrivingTelemetryTracker:
         self._speed_ema = 0.0
         self._distance_valid = 0.0
         self._no_progress_s = 0.0
+        self._airborne = 0.0
+        self._min_clearance = 0.0
+        self._clearance_rate = 0.0
+        self._air_time = 0.0
+        self._slope_under = 0.0
+        self._slope_ahead = 0.0
+        self._pitch_vs_terrain = 0.0
+        self._ground_valid = 0.0
         if info is not None:
             self._ingest_measurements(info, initial=True)
         return self.vector()
@@ -167,6 +193,31 @@ class DrivingTelemetryTracker:
             if self._max_distance_time is not None and timestamp is not None:
                 self._no_progress_s = max(0.0, timestamp - self._max_distance_time)
 
+        if info.get("ground_valid") is True:
+            self._ground_valid = 1.0
+            self._airborne = 1.0 if info.get("airborne") is True else 0.0
+            min_clr = _finite_number(info.get("min_wheel_clearance_radii"))
+            self._min_clearance = _clamp(min_clr / 4.0, -0.5, 2.0) if min_clr is not None else 0.0
+            clr_rate = _finite_number(info.get("clearance_rate_radii_s"))
+            self._clearance_rate = _clamp(clr_rate / 10.0, -2.0, 2.0) if (not initial and clr_rate is not None) else 0.0
+            air_t = _finite_number(info.get("air_time_seconds"))
+            self._air_time = _clamp(air_t / 2.0, 0.0, 2.0) if air_t is not None else 0.0
+            su = _finite_number(info.get("terrain_slope_under_deg"))
+            self._slope_under = _clamp(su / 45.0, -1.5, 1.5) if su is not None else 0.0
+            sa = _finite_number(info.get("terrain_slope_ahead_deg"))
+            self._slope_ahead = _clamp(sa / 45.0, -1.5, 1.5) if sa is not None else 0.0
+            pe = _finite_number(info.get("pitch_vs_terrain_deg"))
+            self._pitch_vs_terrain = _clamp(pe / 45.0, -2.0, 2.0) if pe is not None else 0.0
+        else:
+            self._ground_valid = 0.0
+            self._airborne = 0.0
+            self._min_clearance = 0.0
+            self._clearance_rate = 0.0
+            self._air_time = 0.0
+            self._slope_under = 0.0
+            self._slope_ahead = 0.0
+            self._pitch_vs_terrain = 0.0
+
     def update(self, action: int, info: Mapping[str, Any]) -> np.ndarray:
         """Record the executed action and its resulting observation metadata."""
         if isinstance(action, bool) or not isinstance(action, int) or action not in (0, 1, 2):
@@ -181,7 +232,7 @@ class DrivingTelemetryTracker:
         count = len(self._actions)
         accel_frac = sum(1 for a in self._actions if a == 1) / count if count else 0.0
         brake_frac = sum(1 for a in self._actions if a == 2) / count if count else 0.0
-        values = np.array((
+        base_values = (
             self._pose_sin,
             self._pose_cos,
             self._ang_vel,
@@ -198,10 +249,30 @@ class DrivingTelemetryTracker:
             1.0 if self._prev_action == 2 else 0.0,
             accel_frac,
             brake_frac,
-        ), dtype=np.float32)
+        )
+        if self.dim == TELEMETRY_V8_DIM:
+            values = np.array((*base_values,
+                               self._airborne,
+                               self._min_clearance,
+                               self._clearance_rate,
+                               self._air_time,
+                               self._slope_under,
+                               self._slope_ahead,
+                               self._pitch_vs_terrain,
+                               self._ground_valid), dtype=np.float32)
+        else:
+            values = np.array(base_values, dtype=np.float32)
         if not bool(np.isfinite(values).all()):
             raise ValueError("telemetry vector contains nonfinite values")
         return values
 
 
-__all__ = ["TELEMETRY_DIM", "TELEMETRY_FEATURE_NAMES", "DrivingTelemetryTracker"]
+__all__ = [
+    "SUPPORTED_TELEMETRY_DIMS",
+    "TELEMETRY_DIM",
+    "TELEMETRY_FEATURE_NAMES",
+    "TELEMETRY_V8_DIM",
+    "TELEMETRY_V8_EXTRA_NAMES",
+    "TELEMETRY_V8_FEATURE_NAMES",
+    "DrivingTelemetryTracker",
+]

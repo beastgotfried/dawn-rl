@@ -41,6 +41,14 @@ class VisualRewardConfig:
     topple_episode_cap: float = 1.0
     topple_detector_version: int = 1
     topple_eligibility_version: int = 1
+    air_balance_cost_per_second: float = 0.0
+    air_balance_deadband_deg: float = 22.0
+    air_balance_scale_deg: float = 55.0
+    air_balance_episode_cap: float = 6.0
+    landing_impact_cost_scale: float = 0.0
+    landing_deadband_deg: float = 22.0
+    landing_scale_deg: float = 45.0
+    landing_min_air_seconds: float = 0.20
 
     def __post_init__(self):
         for name, value in vars(self).items():
@@ -60,6 +68,12 @@ class VisualRewardConfig:
                 or self.topple_eligibility_version not in (1, 2)
                 or self.topple_eligibility_version == 2 and self.topple_detector_version != 3):
             raise ValueError("topple eligibility version two requires detector three")
+        if not 0 < self.air_balance_deadband_deg < 180 or not 0 < self.air_balance_scale_deg <= 180:
+            raise ValueError("air balance angle bounds must be in (0, 180)")
+        if not 0 < self.landing_deadband_deg < 180 or not 0 < self.landing_scale_deg <= 180:
+            raise ValueError("landing angle bounds must be in (0, 180)")
+        if self.landing_min_air_seconds <= 0:
+            raise ValueError("landing_min_air_seconds must be positive")
 
 
 class ToppleRiskTracker:
@@ -399,6 +413,213 @@ class ToppleRiskTracker:
         return info
 
 
+class AirBalanceTracker:
+    """Strictly causal takeoff, mid-air, and touchdown balance cost tracker.
+
+    Never penalizes grounded hill climbing where both wheels touch the terrain.
+    Scores vehicle pitch relative to measured terrain slope (blending ahead and
+    under-vehicle slopes while airborne) and rewards corrective angular motion
+    by sharply reducing cost when spin opposes the pitch error.
+    """
+
+    def __init__(self, config: VisualRewardConfig):
+        self.config = config
+        self.reset()
+
+    def __eq__(self, other):
+        return type(self) is type(other) and vars(self) == vars(other)
+
+    def reset(self):
+        self.episode_paid = 0.0
+        self.touchdown_events = 0
+        self.break_streak()
+
+    def break_streak(self):
+        self._last_time = None
+        self._last_angle = None
+        self._last_clearance = None
+        self._was_airborne = False
+        self._air_time_s = 0.0
+        self._last_air_pitch_err = None
+
+    @staticmethod
+    def _finite_opt(value):
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+        parsed = float(value)
+        return parsed if math.isfinite(parsed) else None
+
+    def observe(self, angle, ground, timestamp, *, contiguous, eligible):
+        cfg = self.config
+        info = {
+            "reward_air_balance": 0.0,
+            "air_balance_penalty_episode_total": self.episode_paid,
+            "air_balance_touchdown_penalty": 0.0,
+            "air_balance_touchdown_error_deg": None,
+            "air_balance_phase": "unknown",
+            "ground_valid": False,
+            "airborne": False,
+            "single_wheel_contact": False,
+            "rear_clearance_radii": None,
+            "front_clearance_radii": None,
+            "min_wheel_clearance_radii": None,
+            "clearance_rate_radii_s": None,
+            "air_time_seconds": 0.0,
+            "terrain_slope_under_deg": None,
+            "terrain_slope_ahead_deg": None,
+            "pitch_vs_terrain_deg": None,
+        }
+        valid_time = (not isinstance(timestamp, bool) and isinstance(timestamp, (int, float))
+                      and math.isfinite(timestamp) and timestamp >= 0.0)
+        valid_angle = (not isinstance(angle, bool) and isinstance(angle, (int, float))
+                       and math.isfinite(angle) and -180.0 <= angle <= 180.0)
+        g_valid = isinstance(ground, dict) and ground.get("ground_valid") is True
+        if not valid_time or not valid_angle or not g_valid:
+            self.break_streak()
+            return info
+
+        timestamp = float(timestamp)
+        angle = float(angle)
+        rear_c = self._finite_opt(ground.get("rear_clearance_radii"))
+        front_c = self._finite_opt(ground.get("front_clearance_radii"))
+        min_c = self._finite_opt(ground.get("min_wheel_clearance_radii"))
+        s_under = self._finite_opt(ground.get("terrain_slope_under_deg"))
+        s_ahead = self._finite_opt(ground.get("terrain_slope_ahead_deg"))
+        if min_c is None:
+            self.break_streak()
+            return info
+
+        airborne = bool(ground.get("airborne")) or min_c >= 0.65
+        single_wheel = bool(ground.get("single_wheel_contact"))
+        if not contiguous:
+            self.break_streak()
+
+        dt = 0.0
+        ang_vel = None
+        clearance_rate = None
+        if self._last_time is not None:
+            dt = timestamp - self._last_time
+            if 0.0 < dt <= cfg.max_sample_gap_seconds:
+                if self._last_angle is not None:
+                    wrapped = (angle - self._last_angle + 180.0) % 360.0 - 180.0
+                    if abs(wrapped) <= 60.0 and abs(wrapped) / dt <= 480.0:
+                        ang_vel = wrapped / dt
+                if self._last_clearance is not None:
+                    clearance_rate = (min_c - self._last_clearance) / dt
+            else:
+                self.break_streak()
+                dt = 0.0
+
+        # Target slope: blend upcoming landing hill when airborne; use slope
+        # directly beneath the vehicle while grounded or single-wheel.
+        if airborne:
+            if s_ahead is not None and s_under is not None:
+                target_slope = 0.65 * s_ahead + 0.35 * s_under
+            elif s_ahead is not None:
+                target_slope = s_ahead
+            elif s_under is not None:
+                target_slope = s_under
+            else:
+                target_slope = 0.0
+        else:
+            if s_under is not None:
+                target_slope = s_under
+            elif s_ahead is not None:
+                target_slope = s_ahead
+            else:
+                target_slope = 0.0
+
+        pitch_err = (angle - target_slope + 180.0) % 360.0 - 180.0
+        prev_was_airborne = self._was_airborne
+        prev_air_time = self._air_time_s
+        prev_air_pitch_err = self._last_air_pitch_err
+
+        if airborne:
+            self._air_time_s = prev_air_time + dt if (prev_was_airborne and dt > 0.0) else 0.0
+        else:
+            self._air_time_s = 0.0
+
+        is_touchdown = prev_was_airborne and (not airborne) and min_c <= 0.55
+        if is_touchdown:
+            phase = "touchdown"
+        elif airborne:
+            if (not prev_was_airborne) or (clearance_rate is not None and clearance_rate > 1.0):
+                phase = "outgoing"
+            elif clearance_rate is not None and clearance_rate < -1.0:
+                phase = "incoming"
+            else:
+                phase = "airborne"
+        elif single_wheel and clearance_rate is not None and clearance_rate > 0.5:
+            phase = "outgoing"
+        else:
+            phase = "grounded"
+
+        continuous_cost = 0.0
+        touchdown_cost = 0.0
+        touchdown_err = None
+        enabled = cfg.air_balance_cost_per_second > 0.0 or cfg.landing_impact_cost_scale > 0.0
+        if eligible and enabled:
+            if (airborne or single_wheel) and dt > 0.0 and cfg.air_balance_cost_per_second > 0.0:
+                pitch_excess = max(0.0, min(1.0, (abs(pitch_err) - cfg.air_balance_deadband_deg) / cfg.air_balance_scale_deg))
+                launch_spin_excess = 0.0
+                if ((phase == "outgoing" or single_wheel) and ang_vel is not None
+                        and abs(ang_vel) > 90.0 and (pitch_err * ang_vel > 0.0 or abs(pitch_err) < 10.0)):
+                    launch_spin_excess = 0.5 * min(1.0, (abs(ang_vel) - 90.0) / 180.0)
+                severity = min(1.25, pitch_excess + launch_spin_excess)
+                if severity > 0.0:
+                    spin_mult = 1.0
+                    if ang_vel is not None and abs(pitch_err) >= 10.0:
+                        if pitch_err * ang_vel > 0.0 and abs(ang_vel) >= 20.0:
+                            spin_mult = 2.0
+                        elif pitch_err * ang_vel < 0.0 and abs(ang_vel) >= 20.0:
+                            spin_mult = 0.35
+                    phase_mult = (1.5 if phase == "incoming" else
+                                  1.25 if phase == "outgoing" else
+                                  1.0 if phase == "airborne" else 0.85)
+                    continuous_cost = dt * cfg.air_balance_cost_per_second * severity * spin_mult * phase_mult
+
+            if is_touchdown and prev_air_time >= cfg.landing_min_air_seconds and cfg.landing_impact_cost_scale > 0.0:
+                self.touchdown_events += 1
+                err_candidates = [abs(pitch_err)]
+                if prev_air_pitch_err is not None:
+                    err_candidates.append(abs(prev_air_pitch_err))
+                touchdown_err = max(err_candidates)
+                if touchdown_err > cfg.landing_deadband_deg:
+                    touchdown_cost = cfg.landing_impact_cost_scale * min(
+                        1.0, (touchdown_err - cfg.landing_deadband_deg) / cfg.landing_scale_deg)
+
+        remaining = max(0.0, cfg.air_balance_episode_cap - self.episode_paid)
+        total_cost = min(continuous_cost + touchdown_cost, remaining)
+        actual_touchdown_cost = min(touchdown_cost, total_cost) if touchdown_cost > 0.0 else 0.0
+        self.episode_paid += total_cost
+
+        self._last_time = timestamp
+        self._last_angle = angle
+        self._last_clearance = min_c
+        self._was_airborne = airborne
+        self._last_air_pitch_err = pitch_err if airborne else None
+
+        info.update({
+            "reward_air_balance": -total_cost,
+            "air_balance_penalty_episode_total": self.episode_paid,
+            "air_balance_touchdown_penalty": actual_touchdown_cost,
+            "air_balance_touchdown_error_deg": touchdown_err,
+            "air_balance_phase": phase,
+            "ground_valid": True,
+            "airborne": airborne,
+            "single_wheel_contact": single_wheel,
+            "rear_clearance_radii": rear_c,
+            "front_clearance_radii": front_c,
+            "min_wheel_clearance_radii": min_c,
+            "clearance_rate_radii_s": clearance_rate,
+            "air_time_seconds": self._air_time_s,
+            "terrain_slope_under_deg": s_under,
+            "terrain_slope_ahead_deg": s_ahead,
+            "pitch_vs_terrain_deg": pitch_err,
+        })
+        return info
+
+
 class VisualRewardShaper:
     """Observe the same genuine outcome frame used by the base reward.
 
@@ -437,6 +658,7 @@ the separately validated, versioned estimators; the UI gate stays external.
         self._pending_refuels = []
         self._paid_events = 0
         self._topple = ToppleRiskTracker(self.config)
+        self._air_balance = AirBalanceTracker(self.config)
         self.last_info = {}
 
     def _break_stall(self):
@@ -501,6 +723,7 @@ the separately validated, versioned estimators; the UI gate stays external.
                 "topple_eligibility_version": self.config.topple_eligibility_version,
                 "topple_posture_only": False}
         angle = None
+        ground = None
         trusted_distance = False
         eligible = state == "gameplay" and state_confident is True and valid_time and pixels is not None
         if self.config.topple_eligibility_version == 2:
@@ -520,6 +743,7 @@ the separately validated, versioned estimators; the UI gate stays external.
                 fuel, pose = prepared_measurement.fuel, prepared_measurement.pose
             fraction = fuel.get("fill_fraction") if fuel.get("accepted") is True else None
             angle = pose.get("body_angle_deg") if pose.get("pose_accepted") is True else None
+            ground = pose.get("ground") if pose.get("pose_accepted") is True else None
             if fraction is not None and (not math.isfinite(fraction) or not 0 <= fraction <= 1):
                 raise ValueError("accepted fuel measurement is invalid")
             if angle is not None and (not math.isfinite(angle) or not -180 <= angle <= 180):
@@ -586,11 +810,15 @@ the separately validated, versioned estimators; the UI gate stays external.
         posture_only = (self.config.topple_eligibility_version == 2 and eligible
                         and angle is not None and progress_deferred is True and distance_m is None)
         info["topple_posture_only"] = bool(posture_only)
+        posture_eligible = bool(eligible and (trusted_distance or posture_only))
         info.update(self._topple.observe(angle, timestamp, contiguous=contiguous,
-                                        eligible=bool(eligible and (trusted_distance or posture_only))))
+                                        eligible=posture_eligible))
+        info.update(self._air_balance.observe(angle, ground, timestamp, contiguous=contiguous,
+                                              eligible=posture_eligible))
         info.update(stall_penalty_episode_total=self._stall_paid,
                     refuel_events_paid=self._paid_events,
                     visual_measurement_ms=(time.perf_counter()-started)*1000
                     + (prepared_measurement.elapsed_ms if prepared_measurement is not None else 0.0))
         self.last_info = info
-        return info["reward_refuel"]+info["reward_stall"]+info["reward_topple_risk"]
+        return (info["reward_refuel"] + info["reward_stall"]
+                + info["reward_topple_risk"] + info["reward_air_balance"])

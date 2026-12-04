@@ -31,7 +31,7 @@ from .hcr import HCRAction
 from .fuel_vision import FULL_TOPUP_MINIMUM_FRACTION, FULL_TOPUP_MINIMUM_INCREASE
 from .live_env import LiveEnvironmentError, LiveTimingError, TerminalBeforeDispatch
 from .ppo import PPOTrainer, RolloutBatch
-from .telemetry import DrivingTelemetryTracker, TELEMETRY_DIM
+from .telemetry import DrivingTelemetryTracker, SUPPORTED_TELEMETRY_DIMS, TELEMETRY_DIM
 from .race_vision import RewardUnavailable
 from .thread_runtime import collection_thread_qos
 from .training_boundary import consume_reward_boundary
@@ -413,6 +413,15 @@ def _collection_measurements(rows, inference_times, env, *, environment_metrics=
 
 _LEGACY_REWARD_COMPONENTS = ("reward_progress", "reward_terminal", "reward_refuel", "reward_stall")
 _REWARD_COMPONENTS = (*_LEGACY_REWARD_COMPONENTS, "reward_topple_risk")
+_OPTIONAL_REWARD_COMPONENTS = ("reward_air_balance",)
+_AIR_BALANCE_NUMERIC_FIELDS = (
+    "air_balance_penalty_episode_total", "air_balance_touchdown_penalty",
+    "air_balance_touchdown_error_deg", "rear_clearance_radii", "front_clearance_radii",
+    "min_wheel_clearance_radii", "clearance_rate_radii_s", "air_time_seconds",
+    "terrain_slope_under_deg", "terrain_slope_ahead_deg", "pitch_vs_terrain_deg",
+)
+_AIR_BALANCE_BOOL_FIELDS = ("ground_valid", "airborne", "single_wheel_contact")
+_AIR_BALANCE_PHASES = frozenset({"grounded", "outgoing", "airborne", "incoming", "touchdown", "unknown"})
 _TOPPLE_MEASUREMENTS = ("topple_risk_dt_seconds", "topple_risk_sustained_seconds",
                         "topple_risk_sample_count", "topple_risk_outward_degrees",
                         "topple_risk_outward_rate_deg_s", "topple_risk_charged_seconds",
@@ -646,21 +655,39 @@ def _audit_visual_reward(audit: dict, info: dict, reward: float, *, expected_con
     try:
         components = {name: _finite(info[name], name) for name in _LEGACY_REWARD_COMPONENTS}
         components["reward_topple_risk"] = _finite(info.get("reward_topple_risk", 0.0), "reward_topple_risk")
+        has_air_balance = "reward_air_balance" in info
+        air_balance_reward = _finite(info.get("reward_air_balance", 0.0), "reward_air_balance")
     except (KeyError, TypeError, ValueError) as exc:
         raise CollectionError("visual reward component accounting is incomplete") from exc
     if (components["reward_terminal"] > 0 or components["reward_refuel"] < 0
             or components["reward_stall"] > 0 or components["reward_topple_risk"] > 0
-            or not math.isclose(sum(components.values()), reward, abs_tol=1e-8)):
+            or air_balance_reward > 0
+            or not math.isclose(sum(components.values()) + air_balance_reward, reward, abs_tol=1e-8)):
         raise CollectionError("visual reward components disagree with the transition reward")
     posture_only = _audit_topple_eligibility(info, expected_config)
     if info.get("reward_deferred") is True and (
             any(components[name] for name in _LEGACY_REWARD_COMPONENTS)
-            or components["reward_topple_risk"] and not posture_only):
+            or (components["reward_topple_risk"] or air_balance_reward) and not posture_only):
         raise CollectionError("deferred reward permits only explicitly eligible posture cost")
     audit.update({name: info[name] for name in _TOPPLE_ELIGIBILITY_FIELDS if name in info})
     audit.update(components)
+    if has_air_balance:
+        audit["reward_air_balance"] = air_balance_reward
     for name in _VISUAL_MEASUREMENTS:
         audit[name] = None if info.get(name) is None else _finite(info[name], name)
+    for name in _AIR_BALANCE_NUMERIC_FIELDS:
+        if name in info:
+            audit[name] = None if info.get(name) is None else _finite(info[name], name)
+    for name in _AIR_BALANCE_BOOL_FIELDS:
+        if name in info:
+            if type(info[name]) is not bool:
+                raise CollectionError(f"{name} must be an explicit boolean")
+            audit[name] = info[name]
+    if "air_balance_phase" in info:
+        phase = info["air_balance_phase"]
+        if phase not in _AIR_BALANCE_PHASES:
+            raise CollectionError("unknown air_balance_phase")
+        audit["air_balance_phase"] = phase
     topple_version = info.get("topple_detector_version", 1)
     if type(topple_version) is not int or topple_version not in (1, 2, 3):
         raise CollectionError("unknown topple detector version")
@@ -736,9 +763,17 @@ def _audit_visual_reward(audit: dict, info: dict, reward: float, *, expected_con
     if suppressed not in (None, "ineligible_frame", "distance_deferred"):
         raise CollectionError("unknown visual reward suppression reason")
     audit["visual_reward_suppressed"] = suppressed
-    if suppressed == "ineligible_frame" and any(components[name] for name in
-                                                ("reward_refuel", "reward_stall", "reward_topple_risk")):
+    if suppressed == "ineligible_frame" and (any(components[name] for name in
+                                                ("reward_refuel", "reward_stall", "reward_topple_risk"))
+                                           or air_balance_reward != 0.0):
         raise CollectionError("ineligible frame cannot pay visual reward")
+    if air_balance_reward < 0.0:
+        ab_total = audit.get("air_balance_penalty_episode_total")
+        ab_cap = expected_config.air_balance_episode_cap if expected_config is not None else None
+        if (audit.get("body_angle_deg") is None or audit.get("ground_valid") is not True
+                or ab_total is None or ab_total + 1e-9 < -air_balance_reward
+                or (ab_cap is not None and ab_total > ab_cap + 1e-9)):
+            raise CollectionError("air balance penalty lacks valid ground/pose/cap evidence")
     if components["reward_stall"] < 0:
         if (audit.get("body_angle_deg") is None or info.get("distance_m") is None
                 or audit.get("near_vertical_stall_seconds") is None
@@ -821,6 +856,8 @@ def _extend_terminal(row: dict, previous_info: dict, extension: TerminalBeforeDi
             raise CollectionError("late terminal changed reward accounting mode")
         if extension_audit["reward_topple_risk"]:
             raise CollectionError("late terminal extension cannot charge topple risk")
+        if extension_audit.get("reward_air_balance", 0.0):
+            raise CollectionError("late terminal extension cannot charge air balance cost")
         audit["pre_terminal_visual_reward_evidence"] = {
             name: row["audit"].get(name, 0.0 if name == "reward_topple_risk" else None)
             for name in (*_REWARD_COMPONENTS, *_VISUAL_MEASUREMENTS,
@@ -835,6 +872,9 @@ def _extend_terminal(row: dict, previous_info: dict, extension: TerminalBeforeDi
         audit.update(extension_audit)
         for name in _REWARD_COMPONENTS:
             audit[name] = row["audit"].get(name, 0.0) + extension_audit[name]
+        if "reward_air_balance" in row["audit"] or "reward_air_balance" in extension_audit:
+            audit["reward_air_balance"] = (row["audit"].get("reward_air_balance", 0.0)
+                                           + extension_audit.get("reward_air_balance", 0.0))
         if row["audit"].get("reward_topple_risk", 0.0) < 0:
             for name in (*_TOPPLE_MEASUREMENTS, *_TOPPLE_V2_MEASUREMENTS,
                          *_TOPPLE_V3_MEASUREMENTS, *_TOPPLE_V3_REASONS,
@@ -998,9 +1038,10 @@ def _collect_rollout(
         telemetry_dim = trainer.model.config.telemetry_dim
         tracker: DrivingTelemetryTracker | None = None
         if telemetry_dim > 0 and (not isinstance(observation, dict) or "telemetry" not in observation):
-            if telemetry_dim != TELEMETRY_DIM:
-                raise CollectionError(f"built-in telemetry tracker produces {TELEMETRY_DIM} features, not {telemetry_dim}")
-            tracker = DrivingTelemetryTracker()
+            if telemetry_dim not in SUPPORTED_TELEMETRY_DIMS:
+                raise CollectionError(
+                    f"built-in telemetry tracker supports {SUPPORTED_TELEMETRY_DIMS} features, not {telemetry_dim}")
+            tracker = DrivingTelemetryTracker(dim=telemetry_dim)
             tracker.reset(reset_info)
         current = _images(observation, trainer, telemetry=tracker.vector() if tracker is not None else None)
         current_info = reset_info
@@ -1168,7 +1209,10 @@ def _collect_rollout(
                                          "reward_deferred_seconds": deferred_seconds},
                                  checked_reward, expected_config=expected_visual_config)
             posture_cost = (audit.get("topple_posture_only") is True
-                            and checked_reward == audit.get("reward_topple_risk"))
+                            and math.isclose(
+                                checked_reward,
+                                audit.get("reward_topple_risk", 0.0) + audit.get("reward_air_balance", 0.0),
+                                abs_tol=1e-8))
             if (deferred_seconds < 0 or (not deferred and deferred_seconds != 0)
                     or (deferred and (deferred_seconds == 0 or info.get("distance_m") is not None
                                       or checked_reward != 0 and not posture_cost or terminated))):
@@ -1326,6 +1370,13 @@ def _collect_rollout(
         metrics["prepare_optimization_seconds"] = prepare_optimization_seconds
     if rows and "reward_progress" in rows[0]["audit"]:
         metrics.update({name: sum(row["audit"][name] for row in rows) for name in _REWARD_COMPONENTS})
+        if "reward_air_balance" in rows[0]["audit"]:
+            metrics["reward_air_balance"] = sum(row["audit"].get("reward_air_balance", 0.0) for row in rows)
+            metrics["air_steps"] = sum(1 for row in rows if row["audit"].get("airborne") is True)
+            metrics["air_touchdown_events"] = sum(
+                1 for row in rows if row["audit"].get("air_balance_phase") == "touchdown")
+            metrics["air_touchdown_penalties"] = sum(
+                1 for row in rows if (row["audit"].get("air_balance_touchdown_penalty") or 0.0) > 0.0)
         metrics["refuel_events_detected"] = sum(row["audit"]["refuel_detected"] for row in rows)
         visual_times = [row["audit"]["visual_measurement_ms"] for row in rows
                         if row["audit"].get("visual_measurement_ms") is not None]

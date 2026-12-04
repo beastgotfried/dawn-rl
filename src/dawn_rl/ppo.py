@@ -616,33 +616,49 @@ class PPOTrainer:
         device: str = "cpu",
         restore_rng: bool = True,
     ) -> PPOTrainer:
-        """Warm-start a telemetry-enabled model losslessly from a visual-only checkpoint.
+        """Warm-start or widen a telemetry-enabled model losslessly from a checkpoint.
 
-        Copies all visual CNN, HUD, MLP, policy-head, and value-head weights
-        and their Adam moments from the saved learner, while zero-initializing
-        the residual telemetry projection so step-0 predictions are identical.
+        Supports both visual-only -> telemetry (0 -> D) and telemetry widening
+        (D_old -> D_new with D_new > D_old and matching telemetry_hidden_dim).
+        Copies all existing weights and Adam moments, and zero-initializes only
+        the newly added projection/input columns so step-0 predictions match.
         """
         base = cls.load_checkpoint(path, device=device, restore_rng=restore_rng)
-        if base.model.config.telemetry_dim != 0:
-            raise ValueError("checkpoint already has telemetry_dim > 0")
+        old_td = base.model.config.telemetry_dim
+        if old_td >= telemetry_dim:
+            raise ValueError("checkpoint telemetry_dim must be smaller than requested telemetry_dim")
+        if old_td > 0 and base.model.config.telemetry_hidden_dim != telemetry_hidden_dim:
+            raise ValueError("telemetry widening requires matching telemetry_hidden_dim")
         upgraded_cfg = HudPolicyConfig(
             **{**asdict(base.model.config),
                "telemetry_dim": telemetry_dim,
                "telemetry_hidden_dim": telemetry_hidden_dim}
         )
         upgraded_model = HudImpalaActorCritic(upgraded_cfg).to(device).eval()
-        missing, unexpected = upgraded_model.load_state_dict(base.model.state_dict(), strict=False)
-        if unexpected or not all(name.startswith("telemetry_encoder.") for name in missing):
-            raise ValueError("unexpected parameter mismatch during telemetry upgrade")
+        base_state = base.model.state_dict()
+        if old_td == 0:
+            missing, unexpected = upgraded_model.load_state_dict(base_state, strict=False)
+            if unexpected or not all(name.startswith("telemetry_encoder.") for name in missing):
+                raise ValueError("unexpected parameter mismatch during telemetry upgrade")
+        else:
+            widened_state = {}
+            for name, tensor in base_state.items():
+                if name == "telemetry_encoder.0.weight":
+                    new_w = torch.zeros((telemetry_hidden_dim, telemetry_dim), dtype=tensor.dtype, device=tensor.device)
+                    new_w[:, :old_td] = tensor
+                    widened_state[name] = new_w
+                else:
+                    widened_state[name] = tensor
+            upgraded_model.load_state_dict(widened_state, strict=True)
         trainer = cls(upgraded_model, base.config, device=device)
         trainer.shuffle_generator.set_state(base.shuffle_generator.get_state())
         trainer.policy_version = base.policy_version
         trainer.optimizer_steps = base.optimizer_steps
         trainer.rollouts_processed = base.rollouts_processed
         trainer.transitions_processed = base.transitions_processed
-        # Transfer Adam moments for all matching parameters by name, and zero-init
-        # fresh Adam slots for the new telemetry parameters when moments exist so
-        # initial checkpoints satisfy full-coverage Adam validation.
+        # Transfer Adam moments for all matching parameters by name, widening
+        # telemetry_encoder.0.weight moments with zero-init for the new columns
+        # so initial checkpoints satisfy full-coverage Adam validation.
         old_params_by_name = dict(base.model.named_parameters())
         old_state = base.optimizer.state
         if old_state:
@@ -651,10 +667,18 @@ class PPOTrainer:
                 old_param = old_params_by_name.get(name)
                 if old_param is not None and old_param in old_state:
                     entry = old_state[old_param]
-                    trainer.optimizer.state[param] = {
-                        k: v.detach().clone().to(device if k != "step" else v.device)
-                        for k, v in entry.items()
-                    }
+                    if old_td > 0 and name == "telemetry_encoder.0.weight":
+                        new_entry = {"step": entry["step"].detach().clone()}
+                        for moment_key in ("exp_avg", "exp_avg_sq"):
+                            buf = torch.zeros_like(param, device=device)
+                            buf[:, :old_td] = entry[moment_key].detach().clone().to(device)
+                            new_entry[moment_key] = buf
+                        trainer.optimizer.state[param] = new_entry
+                    else:
+                        trainer.optimizer.state[param] = {
+                            k: v.detach().clone().to(device if k != "step" else v.device)
+                            for k, v in entry.items()
+                        }
                 else:
                     trainer.optimizer.state[param] = {
                         "step": torch.zeros_like(sample_step),

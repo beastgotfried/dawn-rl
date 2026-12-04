@@ -382,7 +382,7 @@ def main(argv=None) -> int:
         if requested_telemetry_dim > 0:
             loaded_probe = torch.load(args.resume.expanduser(), map_location="cpu", weights_only=True)
             saved_td = (loaded_probe.get("model_config") or {}).get("telemetry_dim", 0) if isinstance(loaded_probe, dict) else 0
-            if saved_td == 0:
+            if saved_td < requested_telemetry_dim:
                 trainer = PPOTrainer.upgrade_checkpoint_for_telemetry(
                     args.resume, telemetry_dim=requested_telemetry_dim,
                     telemetry_hidden_dim=requested_telemetry_hidden, device=args.device)

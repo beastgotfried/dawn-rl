@@ -1067,6 +1067,42 @@ def test_episode_renewal_never_masks_a_failed_or_unverified_boundary(problem):
         env.close()
 
 
+def test_prepare_timing_retry_allows_stream_renewal_after_confirmed_halt():
+    env, old, created, _ = renewable_env()
+    try:
+        env.reset()
+        env._failure_diagnostics = {"failure_latched": True, "failure_kind": "timing"}
+        env._failure_frames = (("current", {}, None),)
+        env.halt()
+        env.prepare_timing_retry()
+        assert env._failure_diagnostics is None and env._failure_frames is None
+        env.reset()
+        assert len(created) == 1 and old.closed
+        assert env._episode == 2 and env._stream_epoch == 1
+    finally:
+        env.close()
+
+
+@pytest.mark.parametrize("case", ["not_halted", "environment", "halt", "stream_renewal", "missing_kind"])
+def test_prepare_timing_retry_rejects_unhalted_or_non_timing_failure(case):
+    env, _, created, _ = renewable_env()
+    try:
+        env.reset()
+        env.halt()
+        if case == "not_halted":
+            env._halted = False
+            env._failure_diagnostics = {"failure_latched": True, "failure_kind": "timing"}
+        elif case == "missing_kind":
+            env._failure_diagnostics = {"failure_latched": True}
+        else:
+            env._failure_diagnostics = {"failure_latched": True, "failure_kind": case}
+        with pytest.raises(LiveEnvironmentError):
+            env.prepare_timing_retry()
+        assert env._failure_diagnostics is not None and created == []
+    finally:
+        env.close()
+
+
 def scripted_stopped_boundary(clocked_env, monkeypatch, states, *, stale=False, fail_read=None):
     """Exercise boundary confirmation with a clock, without threads or menus."""
     import dawn_rl.live_env as module

@@ -1693,6 +1693,9 @@ def run_training(
                 if not retry:
                     state["stop_reason"] = "collection_retry_limit"
                     raise
+                prepare_retry = getattr(env, "prepare_timing_retry", None)
+                if callable(prepare_retry):
+                    prepare_retry()
                 continue  # Reset afresh using the SAME policy and update index.
             collection_metrics = rollout.metrics
             cancelled_before_update = stop_event is not None and stop_event.is_set()

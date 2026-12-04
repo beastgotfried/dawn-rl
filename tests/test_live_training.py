@@ -1000,6 +1000,8 @@ def test_cleanup_failure_is_visible_after_committed_update(trainer, tmp_path):
 
 def test_timing_retry_discards_partial_data_and_preserves_policy(trainer, tmp_path):
     env = TimingRace(trainer)
+    retry_preparations = []
+    env.prepare_timing_retry = lambda: retry_preparations.append(env.halted)
     batches = []
     trainer.observer = lambda owner, batch, metrics: batches.append(batch)
     result = run_training(
@@ -1007,6 +1009,7 @@ def test_timing_retry_discards_partial_data_and_preserves_policy(trainer, tmp_pa
     assert result["status"] == "completed" and result["stop_reason"] == "transition_limit"
     assert result["updates_completed"] == 1 and result["transitions_collected"] == 4
     assert result["discarded_rollouts"] == result["collection_retries"] == 1
+    assert retry_preparations == [True]
     assert trainer.policy_version == trainer.rollouts_processed == trainer.optimizer_steps == 1
     assert trainer.transitions_processed == 4
     assert env.resets == env.halt_count == 2 and env.closed

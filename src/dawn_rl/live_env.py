@@ -1062,6 +1062,23 @@ class LiveRaceEnv:
         self._renew_episode_stream(time.monotonic() + self.config.reset_timeout_seconds,
                                    retire_only=True)
 
+    def prepare_timing_retry(self):
+        """Clear a latched timing failure only after a clean confirmed halt.
+
+        Only an authorized collection retry after a confirmed halt may invoke
+        this. Non-timing failures stay latched and continue to block renewal.
+        """
+        if self._closed or self._closing:
+            raise LiveEnvironmentError("environment is closed")
+        if not self._halted:
+            raise LiveEnvironmentError("timing retry requires a clean confirmed halt")
+        latched = self._failure_diagnostics
+        if latched is not None:
+            if latched.get("failure_kind") != "timing":
+                raise LiveEnvironmentError("timing retry cannot clear a non-timing failure")
+            self._failure_diagnostics = None
+            self._failure_frames = None
+
     def _verified_stopped_frame(self, capture, deadline):
         verified_after = time.monotonic()
         sample = None

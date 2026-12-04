@@ -28,7 +28,7 @@
     "control_hz": 10.0,
     "max_frame_age_seconds": 0.08,
     "max_action_age_seconds": 0.25,
-    "max_history_gap_seconds": 0.075
+    "max_history_gap_seconds": 0.15
   },
   "hud_calibration": {
     "screen_width": 1200,

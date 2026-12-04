@@ -31,6 +31,7 @@ from .hcr import HCRAction
 from .fuel_vision import FULL_TOPUP_MINIMUM_FRACTION, FULL_TOPUP_MINIMUM_INCREASE
 from .live_env import LiveEnvironmentError, LiveTimingError, TerminalBeforeDispatch
 from .ppo import PPOTrainer, RolloutBatch
+from .telemetry import DrivingTelemetryTracker, TELEMETRY_DIM
 from .race_vision import RewardUnavailable
 from .thread_runtime import collection_thread_qos
 from .training_boundary import consume_reward_boundary
@@ -158,6 +159,7 @@ class BatchCollectionConfig:
     max_episodes: int = 16
     max_seconds: float = 600.0
     max_observation_bytes: int = 512 * 1024 * 1024
+    finish_active_episode_max_steps: int | None = None
 
     def __post_init__(self):
         object.__setattr__(self, "target_steps", _integer(self.target_steps, "target_steps", 16384))
@@ -165,6 +167,11 @@ class BatchCollectionConfig:
         object.__setattr__(self, "max_seconds", _finite(self.max_seconds, "max_seconds", positive=True))
         object.__setattr__(self, "max_observation_bytes", _integer(
             self.max_observation_bytes, "max_observation_bytes", 4 * 1024**3))
+        if self.finish_active_episode_max_steps is not None:
+            ceiling = _integer(self.finish_active_episode_max_steps, "finish_active_episode_max_steps", 16384)
+            if ceiling < self.target_steps:
+                raise ValueError("finish_active_episode_max_steps must be >= target_steps")
+            object.__setattr__(self, "finish_active_episode_max_steps", ceiling)
 
 
 @dataclass(frozen=True)
@@ -189,15 +196,34 @@ class CollectedRollout:
     transitions: tuple[dict[str, Any], ...] = ()
 
 
-def _images(observation: object, trainer: PPOTrainer) -> dict[str, torch.Tensor]:
-    if not isinstance(observation, dict) or set(observation) != set(trainer.model.config.observation_shapes):
+def _images(observation: object, trainer: PPOTrainer, *, telemetry: np.ndarray | None = None) -> dict[str, torch.Tensor]:
+    shapes = trainer.model.config.observation_shapes
+    has_telemetry = "telemetry" in shapes
+    visual_keys = {"screen", "fuel", "rpm"}
+    if not isinstance(observation, dict):
+        raise CollectionError("environment observation must contain exactly screen, fuel and rpm")
+    if has_telemetry:
+        if set(observation) == visual_keys:
+            if telemetry is None:
+                raise CollectionError("telemetry-enabled policy requires causal telemetry vector")
+        elif set(observation) != set(shapes):
+            raise CollectionError("environment observation must contain screen, fuel, rpm (and optional telemetry)")
+    elif set(observation) != visual_keys:
         raise CollectionError("environment observation must contain exactly screen, fuel and rpm")
     result = {}
-    for name, shape in trainer.model.config.observation_shapes.items():
+    for name in ("screen", "fuel", "rpm"):
+        shape = shapes[name]
         value = observation[name]
         if not isinstance(value, np.ndarray) or value.dtype != np.uint8 or value.shape != shape:
             raise CollectionError(f"environment {name} must be RGB-history uint8 with model shape {shape}")
         result[name] = torch.from_numpy(np.array(value, copy=True, order="C"))
+    if has_telemetry:
+        t_shape = shapes["telemetry"]
+        t_value = observation["telemetry"] if "telemetry" in observation else telemetry
+        if (not isinstance(t_value, np.ndarray) or t_value.dtype != np.float32
+                or t_value.shape != t_shape or not bool(np.isfinite(t_value).all())):
+            raise CollectionError(f"telemetry must be finite float32 with model shape {t_shape}")
+        result["telemetry"] = torch.from_numpy(np.array(t_value, copy=True, order="C"))
     return result
 
 
@@ -453,19 +479,26 @@ def _audit_topple_eligibility(info: dict, expected_config=None) -> bool:
     return posture_only
 
 
-def _audit_topple_excursion(audit: dict, info: dict, penalty: float) -> None:
+def _audit_topple_excursion(audit: dict, info: dict, penalty: float, *, expected_config=None) -> None:
     """Check v2 scalar evidence; independent monitoring also replays history."""
     required = (*_TOPPLE_MEASUREMENTS, *_TOPPLE_V2_MEASUREMENTS)
     if any(audit.get(name) is None for name in required):
         raise CollectionError("topple excursion lacks pose/time/cap evidence")
+    max_gap = expected_config.max_sample_gap_seconds if expected_config is not None else 0.25
+    cost_rate = expected_config.topple_cost_per_second if expected_config is not None else 0.25
+    inc_cap = expected_config.topple_incident_cap if expected_config is not None else 0.5
+    ep_cap = expected_config.topple_episode_cap if expected_config is not None else 1.0
+    tilt_deg = expected_config.topple_tilt_degrees if expected_config is not None else 65.0
+    sustain_s = expected_config.topple_sustain_seconds if expected_config is not None else 0.15
+    min_rot = expected_config.topple_min_rotation_degrees if expected_config is not None else 14.0
     dt, sustained, samples, outward, rate, charged, incident, total = (
         audit[name] for name in _TOPPLE_MEASUREMENTS)
     anchor, peak = (audit[name] for name in _TOPPLE_V2_MEASUREMENTS)
     confirmed, persisting = audit["topple_risk_confirmed"], audit["topple_risk_persisting"]
-    if (samples % 1 or not 0 <= dt <= .25 or not -360 <= rate <= 360
-            or charged > dt+1e-12 or incident > .5+1e-9 or total > 1.+1e-9
+    if (samples % 1 or not 0 <= dt <= max_gap + 1e-12 or not -360 <= rate <= 360
+            or charged > dt+1e-12 or incident > inc_cap+1e-9 or total > ep_cap+1e-9
             or incident+1e-9 < penalty or total+1e-9 < incident
-            or penalty > charged*.25+1e-9):
+            or penalty > charged*cost_rate+1e-9):
         raise CollectionError("topple excursion evidence violates time/cap bounds")
     if samples == 0:
         if (confirmed or persisting or penalty or
@@ -473,7 +506,7 @@ def _audit_topple_excursion(audit: dict, info: dict, penalty: float) -> None:
             raise CollectionError("inactive topple excursion contains active evidence")
         return
     angle = audit.get("body_angle_deg")
-    if (angle is None or not 60 <= abs(angle) <= 180 or not 65 <= anchor <= peak <= 180
+    if (angle is None or not 60 <= abs(angle) <= 180 or not tilt_deg <= anchor <= peak <= 180
             or peak+1e-9 < abs(angle)
             or not math.isclose(outward, max(0., abs(angle)-anchor), abs_tol=1e-8)
             or info.get("distance_m") is None or info.get("reward_deferred") is True
@@ -483,21 +516,21 @@ def _audit_topple_excursion(audit: dict, info: dict, penalty: float) -> None:
         raise CollectionError("topple excursion lacks eligible contiguous posture evidence")
     _finite(info["distance_m"], "topple risk measured distance")
     if confirmed:
-        if (samples < 3 or sustained < .15-1e-12 or peak-anchor < 14-1e-12
+        if (samples < 3 or sustained < sustain_s-1e-12 or peak-anchor < min_rot-1e-12
                 or peak-abs(angle) >= 10):
             raise CollectionError("topple excursion lacks sustained outward confirmation")
-    elif (persisting or charged or penalty or abs(angle) < 65 or peak-abs(angle) > 5):
+    elif (persisting or charged or penalty or abs(angle) < tilt_deg or peak-abs(angle) > 5):
         raise CollectionError("unconfirmed topple excursion cannot charge or persist")
     if persisting:
         if (not confirmed or samples < 4 or dt <= 0
                 or not math.isclose(charged, dt, abs_tol=1e-12)
-                or sustained-dt < .15-1e-12):
+                or sustained-dt < sustain_s-1e-12):
             raise CollectionError("persisting topple excursion lacks a prior confirmation")
-    elif charged or penalty or (confirmed and outward < 14-1e-12):
+    elif charged or penalty or (confirmed and outward < min_rot-1e-12):
         raise CollectionError("topple confirmation cannot backfill a reward interval")
 
 
-def _audit_topple_relative(audit: dict, info: dict, penalty: float) -> None:
+def _audit_topple_relative(audit: dict, info: dict, penalty: float, *, expected_config=None) -> None:
     """Audit v3 relative rotation evidence without treating inversion as recovery.
 
     Version three integrates signed, wrapped motion from the high-tilt anchor.
@@ -510,6 +543,13 @@ def _audit_topple_relative(audit: dict, info: dict, penalty: float) -> None:
     if (any(audit.get(name) is None for name in required)
             or any(name not in info for name in _TOPPLE_V3_REASONS)):
         raise CollectionError("relative topple excursion lacks explicit evidence")
+    max_gap = expected_config.max_sample_gap_seconds if expected_config is not None else 0.25
+    cost_rate = expected_config.topple_cost_per_second if expected_config is not None else 0.25
+    inc_cap = expected_config.topple_incident_cap if expected_config is not None else 0.5
+    ep_cap = expected_config.topple_episode_cap if expected_config is not None else 1.0
+    tilt_deg = expected_config.topple_tilt_degrees if expected_config is not None else 65.0
+    sustain_s = expected_config.topple_sustain_seconds if expected_config is not None else 0.15
+    min_rot = expected_config.topple_min_rotation_degrees if expected_config is not None else 14.0
     dt, sustained, samples, outward, rate, charged, incident, total = (
         audit[name] for name in _TOPPLE_MEASUREMENTS)
     anchor_abs, peak_angle = (audit[name] for name in _TOPPLE_V2_MEASUREMENTS)
@@ -529,11 +569,11 @@ def _audit_topple_relative(audit: dict, info: dict, penalty: float) -> None:
             math.isfinite(float(value)) for value in
             (dt, sustained, outward, rate, charged, incident, total,
              anchor_abs, peak_angle, anchor, relative, peak_outward, reversal, wrapped))
-            or not 0 <= dt <= .25 or not -360 <= rate <= 360
+            or not 0 <= dt <= max_gap + 1e-12 or not -360 <= rate <= 360
             or not -45 <= wrapped <= 45 or charged > dt + 1e-12
-            or incident > .5 + 1e-9 or total > 1. + 1e-9
+            or incident > inc_cap + 1e-9 or total > ep_cap + 1e-9
             or incident + 1e-9 < penalty or total + 1e-9 < incident
-            or penalty > charged * .25 + 1e-9):
+            or penalty > charged * cost_rate + 1e-9):
         raise CollectionError("relative topple evidence violates time/cap bounds")
     if recovery_reason not in (None, "relative_reversal", "upright_orientation"):
         raise CollectionError("unknown relative topple recovery reason")
@@ -553,7 +593,7 @@ def _audit_topple_relative(audit: dict, info: dict, penalty: float) -> None:
         return
     angle = audit.get("body_angle_deg")
     if (angle is None or not math.isfinite(float(angle)) or not 60 <= abs(angle) <= 180
-            or not 65 <= abs(anchor) <= 180 or anchor_abs != abs(anchor)
+            or not tilt_deg <= abs(anchor) <= 180 or anchor_abs != abs(anchor)
             or direction != (incident_direction if incident_confirmed else (1 if anchor > 0 else -1))
             or peak_outward < max(0., direction * relative) - 1e-8
             or not math.isclose(peak_angle, anchor_abs + peak_outward, abs_tol=1e-8)
@@ -578,18 +618,18 @@ def _audit_topple_relative(audit: dict, info: dict, penalty: float) -> None:
             samples > 1 or confirmed or persisting or charged or penalty):
         raise CollectionError("relative topple evidence break cannot preserve or charge an excursion")
     if confirmed:
-        if (samples < 3 or sustained < .15 - 1e-12 or peak_outward < 14 - 1e-12
+        if (samples < 3 or sustained < sustain_s - 1e-12 or peak_outward < min_rot - 1e-12
                 or reversal >= 10 - 1e-12):
             raise CollectionError("relative topple lacks sustained outward confirmation")
     elif (persisting or charged or penalty
           or (reversal >= 10 - 1e-12 if incident_confirmed else reversal > 5 + 1e-12)
-          or abs(angle) < 65):
+          or abs(angle) < tilt_deg):
         raise CollectionError("unconfirmed relative topple cannot charge or persist")
     if persisting:
         if (samples < 4 or dt <= 0 or not math.isclose(charged, dt, abs_tol=1e-12)
-                or sustained - dt < .15 - 1e-12):
+                or sustained - dt < sustain_s - 1e-12):
             raise CollectionError("relative topple persistence lacks prior confirmation")
-    elif charged or penalty or (confirmed and outward < 14 - 1e-12):
+    elif charged or penalty or (confirmed and outward < min_rot - 1e-12):
         raise CollectionError("relative topple confirmation cannot backfill reward")
     if penalty:
         if not audit.get("topple_posture_only", False) and (info.get("distance_m") is None or info.get("reward_deferred") is True
@@ -708,9 +748,9 @@ def _audit_visual_reward(audit: dict, info: dict, reward: float, *, expected_con
             raise CollectionError("stall penalty lacks measured posture/distance/time/cap evidence")
         _finite(info["distance_m"], "stall measured distance")
     if topple_version == 2:
-        _audit_topple_excursion(audit, info, -components["reward_topple_risk"])
+        _audit_topple_excursion(audit, info, -components["reward_topple_risk"], expected_config=expected_config)
     elif topple_version == 3:
-        _audit_topple_relative(audit, info, -components["reward_topple_risk"])
+        _audit_topple_relative(audit, info, -components["reward_topple_risk"], expected_config=expected_config)
     elif components["reward_topple_risk"] < 0:
         if any(audit.get(name) is None for name in _TOPPLE_MEASUREMENTS):
             raise CollectionError("topple risk penalty lacks confirmed pose/time/cap evidence")
@@ -955,7 +995,14 @@ def _collect_rollout(
             episode_deadline = min(episode_deadline, deadline)
         if clock() >= episode_deadline:
             raise CollectionCancelled("run deadline reached during reset")
-        current = _images(observation, trainer)
+        telemetry_dim = trainer.model.config.telemetry_dim
+        tracker: DrivingTelemetryTracker | None = None
+        if telemetry_dim > 0 and (not isinstance(observation, dict) or "telemetry" not in observation):
+            if telemetry_dim != TELEMETRY_DIM:
+                raise CollectionError(f"built-in telemetry tracker produces {TELEMETRY_DIM} features, not {telemetry_dim}")
+            tracker = DrivingTelemetryTracker()
+            tracker.reset(reset_info)
+        current = _images(observation, trainer, telemetry=tracker.vector() if tracker is not None else None)
         current_info = reset_info
         selected = sample(current, reset_info)
         for index in range(cfg.max_steps):
@@ -988,7 +1035,10 @@ def _collect_rollout(
 
             try:
                 _attempt["phase"] = "action"
-                overlap_step = getattr(env, 'step_with_outcome_callback', None)
+                # When causal telemetry is enabled, let step() finish its visual
+                # measurement first so the next forward sees same-frame pose,
+                # fuel, speed, and stall duration (CPU forward is ~1.3 ms).
+                overlap_step = None if tracker is not None else getattr(env, 'step_with_outcome_callback', None)
                 next_observation, reward, terminated, truncated, info = (
                     overlap_step(action, prepare_next) if callable(overlap_step) else env.step(action))
             except TerminalBeforeDispatch as extension:
@@ -1020,8 +1070,11 @@ def _collect_rollout(
                 checked_reward = _finite(reward, "reward")
             except ValueError as exc:
                 raise CollectionError("environment returned a nonfinite or invalid reward") from exc
+            if tracker is not None:
+                tracker.update(int(action), info)
             if prepared_next is None:
-                following = _images(next_observation, trainer)
+                following = _images(next_observation, trainer,
+                                    telemetry=tracker.vector() if tracker is not None else None)
             else:
                 following, prepared_info, prepared_output, prepared_started, prepared_ended, prepared_observation = prepared_next
                 if prepared_observation is not next_observation:
@@ -1306,8 +1359,13 @@ def collect_training_batch(
     cfg = collector_config if collector_config is not None else CollectorConfig()
     if not isinstance(cfg, CollectorConfig):
         raise TypeError("collector_config must be CollectorConfig")
-    raw_bytes_per_step = sum(math.prod(shape) for shape in trainer.model.config.observation_shapes.values())
-    if raw_bytes_per_step * config.target_steps > config.max_observation_bytes:
+    dtypes = trainer.model.config.observation_dtypes
+    raw_bytes_per_step = sum(
+        math.prod(shape) * (4 if dtypes[name] == torch.float32 else 1)
+        for name, shape in trainer.model.config.observation_shapes.items()
+    )
+    hard_cap = config.finish_active_episode_max_steps or config.target_steps
+    if raw_bytes_per_step * hard_cap > config.max_observation_bytes:
         raise ValueError("batch target exceeds the raw observation storage cap")
     started = clock()
     until = started + config.max_seconds
@@ -1329,8 +1387,9 @@ def collect_training_batch(
     try:
         while count < config.target_steps and len(segments) < config.max_episodes:
             check_boundary()
+            remaining_cap = hard_cap - count
             segment = collect_rollout(
-                trainer, env, CollectorConfig(min(cfg.max_steps, config.target_steps-count),
+                trainer, env, CollectorConfig(min(cfg.max_steps, remaining_cap),
                                              cfg.max_episode_seconds),
                 deadline=until, stop_event=stop_event, clock=clock,
             )
@@ -1338,7 +1397,7 @@ def collect_training_batch(
             # row must mark the reset boundary so GAE cannot leak across races.
             segments.append(segment)
             count += segment.batch.size
-            if (count > config.target_steps or segment.batch.policy_version != stamp[0]
+            if (count > hard_cap or segment.batch.policy_version != stamp[0]
                     or segment.metrics.get("halt_confirmed") is not True
                     or not bool((segment.batch.terminated[-1] | segment.batch.truncated[-1]).item())):
                 raise CollectionError("completed episode lacks frozen-policy halt/boundary evidence")
@@ -1365,8 +1424,8 @@ def collect_training_batch(
             "episodes_collected": len(segments), "episode_metrics": episode_metrics,
             "terminal_episodes": sum(bool(segment.batch.terminated[-1]) for segment in segments),
             "truncated_episodes": sum(bool(segment.batch.truncated[-1]) for segment in segments),
-            "batch_target_steps": config.target_steps, "batch_target_reached": count == config.target_steps,
-            "batch_stop_reason": "target_steps" if count == config.target_steps else "episode_limit",
+            "batch_target_steps": config.target_steps, "batch_target_reached": count >= config.target_steps,
+            "batch_stop_reason": "target_steps" if count >= config.target_steps else "episode_limit",
             "batch_reward_sum": sum(segment.metrics["episode_return"] for segment in segments),
             "collection_seconds": max(0.0, clock()-started), "halt_confirmed": True,
             "action_selection_mode": "stochastic", "behavior_policy_version": stamp[0],
@@ -1602,8 +1661,12 @@ def run_training(
                         deadline=started + bound.max_seconds, stop_event=stop_event, clock=clock,
                     )
                 else:
+                    effective_target = min(batch_config.target_steps, remaining)
+                    effective_cap = (min(batch_config.finish_active_episode_max_steps, remaining)
+                                     if batch_config.finish_active_episode_max_steps is not None else None)
                     rollout = collect_training_batch(
-                        trainer, env, replace(batch_config, target_steps=min(batch_config.target_steps, remaining)),
+                        trainer, env, replace(batch_config, target_steps=effective_target,
+                                              finish_active_episode_max_steps=effective_cap),
                         collector_config=cfg, deadline=started + bound.max_seconds,
                         stop_event=stop_event, clock=clock,
                     )

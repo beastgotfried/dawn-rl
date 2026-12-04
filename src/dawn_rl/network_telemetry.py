@@ -118,9 +118,11 @@ def _location(name):
         return "fuel", "fuel-encoder"
     if name.startswith("rpm_encoder."):
         return "rpm", "rpm-encoder"
+    if name.startswith("telemetry_encoder."):
+        return "telemetry", "telemetry-encoder"
     if name == "concat":
         return "shared", "fusion"
-    if name.startswith("mlp."):
+    if name.startswith("mlp.") or name == "telemetry.add":
         return "shared", "decision"
     return ("action", "actor") if name == "policy_head" else ("value", "value")
 
@@ -219,14 +221,23 @@ class _GraphProbe:
         self.node("concat", "Concatenate visual + HUD features", "Concat", inputs[0],
                   [(parent, "data") for parent in parents])
 
+    def _telemetry_add(self, module, inputs):
+        mlp_tail = f"mlp.{len(self.model.mlp) - 1}"
+        tel_tail = f"telemetry_encoder.{len(self.model.telemetry_encoder) - 1}"
+        self.node("telemetry.add", "Telemetry residual addition", "Add", inputs[0],
+                  [(mlp_tail, "residual"), (tel_tail, "data")])
+
     def run(self):
         for branch, value in self.observations.items():
-            self.node(f"input.{branch}", f"{branch} image input", "Input", value)
+            label = f"{branch} telemetry input" if branch == "telemetry" else f"{branch} image input"
+            self.node(f"input.{branch}", label, "Input", value)
         try:
             for branch, module in (("screen", self.model.encoder), ("fuel", self.model.fuel_encoder),
                                    ("rpm", self.model.rpm_encoder)):
                 self.handles.append(module.register_forward_pre_hook(self._normalization(branch)))
             self.handles.append(self.model.mlp.register_forward_pre_hook(self._concat))
+            if self.model.telemetry_encoder is not None:
+                self.handles.append(self.model.policy_head.register_forward_pre_hook(self._telemetry_add))
             for name, module in self.model.named_modules():
                 if isinstance(module, ResidualBlock):
                     self.handles.append(module.register_forward_hook(self._residual(name)))
@@ -282,15 +293,18 @@ class NetworkRecorder:
         batch_size = None
         device = next(self.model.parameters()).device
         prepared = {}
+        dtypes = self.model.config.observation_dtypes
         for name, shape in self.model.config.observation_shapes.items():
             value = observations[name]
+            expected_dtype = dtypes[name]
+            expected_ndim = len(shape) + 1
             if isinstance(value, np.ndarray):
                 value = torch.from_numpy(value.copy())
-            if not isinstance(value, Tensor) or value.dtype != torch.uint8:
-                raise TypeError(f"{name} must be a uint8 tensor or NumPy array")
-            if value.ndim == 3:
+            if not isinstance(value, Tensor) or value.dtype != expected_dtype:
+                raise TypeError(f"{name} must be a {expected_dtype} tensor or NumPy array")
+            if value.ndim == len(shape):
                 value = value.unsqueeze(0)
-            if value.ndim != 4 or value.shape[0] < 1 or tuple(value.shape[1:]) != shape:
+            if value.ndim != expected_ndim or value.shape[0] < 1 or tuple(value.shape[1:]) != shape:
                 raise ValueError(f"{name} has an invalid observation shape")
             if batch_size is not None and value.shape[0] != batch_size:
                 raise ValueError("observation batch sizes differ")

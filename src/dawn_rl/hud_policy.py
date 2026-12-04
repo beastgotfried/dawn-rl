@@ -32,27 +32,54 @@ class HudPolicyConfig(PolicyConfig):
     rpm_height: int = 48
     rpm_width: int = 64
     hud_embedding_dim: int = 32
+    telemetry_dim: int = 0
+    telemetry_hidden_dim: int = 64
     observation_keys: ClassVar[tuple[str, ...]] = ("screen", "fuel", "rpm")
 
     def __post_init__(self) -> None:
         super().__post_init__()
         for name in (
             "fuel_height", "fuel_width", "rpm_height", "rpm_width",
-            "hud_embedding_dim",
+            "hud_embedding_dim", "telemetry_hidden_dim",
         ):
             object.__setattr__(self, name, _positive_integer(getattr(self, name), name))
+        if (isinstance(self.telemetry_dim, bool) or not isinstance(self.telemetry_dim, int)
+                or self.telemetry_dim < 0):
+            raise ValueError("telemetry_dim must be a nonnegative integer")
         if self.channels_per_frame != 3:
             raise ValueError("HUD policy observations must contain RGB images")
 
     @property
-    def observation_shapes(self) -> dict[str, tuple[int, int, int]]:
-        """Per-branch CHW shapes, excluding the common batch dimension."""
+    def observation_shapes(self) -> dict[str, tuple[int, ...]]:
+        """Per-branch shapes, excluding the common batch dimension."""
 
-        return {
+        shapes: dict[str, tuple[int, ...]] = {
             "screen": self.input_shape,
             "fuel": (3, self.fuel_height, self.fuel_width),
             "rpm": (3, self.rpm_height, self.rpm_width),
         }
+        if self.telemetry_dim > 0:
+            shapes["telemetry"] = (self.telemetry_dim,)
+        return shapes
+
+    @property
+    def observation_dtypes(self) -> dict[str, torch.dtype]:
+        """Expected tensor dtype for every observation branch."""
+
+        dtypes = {"screen": torch.uint8, "fuel": torch.uint8, "rpm": torch.uint8}
+        if self.telemetry_dim > 0:
+            dtypes["telemetry"] = torch.float32
+        return dtypes
+
+    def expected_observation_keys(self) -> tuple[str, ...]:
+        return ("screen", "fuel", "rpm", "telemetry") if self.telemetry_dim > 0 else self.observation_keys
+
+    def to_dict(self) -> dict[str, object]:
+        values = asdict(self)
+        if values.get("telemetry_dim") == 0 and values.get("telemetry_hidden_dim") == 64:
+            values.pop("telemetry_dim", None)
+            values.pop("telemetry_hidden_dim", None)
+        return values
 
 
 def _hud_encoder(embedding_dim: int) -> nn.Sequential:
@@ -89,21 +116,37 @@ class HudImpalaActorCritic(ImpalaActorCritic):
             nn.Linear(parsed.embedding_dim + 2 * parsed.hud_embedding_dim, parsed.hidden_dim),
             nn.ReLU(),
         )
+        if parsed.telemetry_dim > 0:
+            # Zero-init final projection so warm-starting from a visual-only
+            # checkpoint preserves exact step-0 logits and value predictions.
+            self.telemetry_encoder: nn.Sequential | None = nn.Sequential(
+                nn.Linear(parsed.telemetry_dim, parsed.telemetry_hidden_dim),
+                nn.ReLU(),
+                nn.Linear(parsed.telemetry_hidden_dim, parsed.hidden_dim),
+            )
+            nn.init.zeros_(self.telemetry_encoder[-1].weight)
+            nn.init.zeros_(self.telemetry_encoder[-1].bias)
+        else:
+            self.telemetry_encoder = None
 
     def forward(self, observations: Mapping[str, Tensor]) -> tuple[Tensor, Tensor]:
+        expected_keys = self.config.expected_observation_keys()
         if not isinstance(observations, Mapping):
             raise TypeError("observations must be a mapping of screen, fuel, and rpm tensors")
-        if set(observations) != set(self.config.observation_keys):
-            raise ValueError("observations must contain exactly screen, fuel, and rpm")
+        if set(observations) != set(expected_keys):
+            raise ValueError("observations must contain exactly " + ", ".join(expected_keys))
         batch_size = None
         device = None
+        dtypes = self.config.observation_dtypes
         for name, expected_shape in self.config.observation_shapes.items():
             tensor = observations[name]
+            expected_dtype = dtypes[name]
             if not isinstance(tensor, Tensor):
                 raise TypeError(f"{name} must be a torch.Tensor")
-            if tensor.dtype != torch.uint8:
-                raise TypeError(f"{name} must have dtype torch.uint8; normalization is internal")
-            if tensor.ndim != 4 or tensor.shape[0] <= 0 or tuple(tensor.shape[1:]) != expected_shape:
+            if tensor.dtype != expected_dtype:
+                raise TypeError(f"{name} must have dtype {expected_dtype}; normalization is internal")
+            expected_ndim = len(expected_shape) + 1
+            if tensor.ndim != expected_ndim or tensor.shape[0] <= 0 or tuple(tensor.shape[1:]) != expected_shape:
                 raise ValueError(f"{name} must have shape [batch, {expected_shape}] with batch > 0")
             if batch_size is None:
                 batch_size, device = tensor.shape[0], tensor.device
@@ -119,6 +162,11 @@ class HudImpalaActorCritic(ImpalaActorCritic):
         visual_features = self.embedding(self.encoder(screen))
         fused = torch.cat((visual_features, self.fuel_encoder(fuel), self.rpm_encoder(rpm)), dim=-1)
         features = self.mlp(fused)
+        if self.telemetry_encoder is not None:
+            telemetry = observations["telemetry"]
+            if not bool(torch.isfinite(telemetry).all()):
+                raise ValueError("telemetry must contain finite float32 values")
+            features = features + self.telemetry_encoder(telemetry)
         return self.policy_head(features), self.value_head(features).squeeze(-1)
 
     def get_action_and_value(
@@ -146,18 +194,21 @@ class HudImpalaActorCritic(ImpalaActorCritic):
 
         destination = Path(path).expanduser()
         destination.parent.mkdir(parents=True, exist_ok=True)
+        schema = {
+            "dtype": "uint8",
+            "channel_order": "RGB",
+            "screen_history": "oldest_to_newest",
+            "hud_source": "newest_screen_frame",
+            "shapes": {name: list(shape) for name, shape in self.config.observation_shapes.items()},
+        }
+        if self.config.telemetry_dim > 0:
+            schema["telemetry_dtype"] = "float32"
         torch.save({
             "format_version": HUD_CHECKPOINT_VERSION,
             "model_type": HUD_MODEL_TYPE,
-            "config": asdict(self.config),
+            "config": self.config.to_dict(),
             "action_names": list(ACTION_NAMES),
-            "observation_schema": {
-                "dtype": "uint8",
-                "channel_order": "RGB",
-                "screen_history": "oldest_to_newest",
-                "hud_source": "newest_screen_frame",
-                "shapes": {name: list(shape) for name, shape in self.config.observation_shapes.items()},
-            },
+            "observation_schema": schema,
             "state_dict": {name: tensor.detach().cpu() for name, tensor in self.state_dict().items()},
         }, destination)
         return destination
@@ -191,6 +242,8 @@ class HudImpalaActorCritic(ImpalaActorCritic):
             "hud_source": "newest_screen_frame",
             "shapes": {name: list(shape) for name, shape in parsed.observation_shapes.items()},
         }
+        if parsed.telemetry_dim > 0:
+            expected_schema["telemetry_dtype"] = "float32"
         if payload.get("observation_schema") != expected_schema:
             raise ValueError("checkpoint observation schema does not match the HUD policy")
         state_dict = payload.get("state_dict")

@@ -37,7 +37,7 @@ def read_configuration(path: Path) -> dict:
     keys = {"schema_version", "transport", "timing", "hud_calibration", "race_calibration",
             "controls", "environment", "reward", "ppo"}
     if (not isinstance(payload, dict) or not keys <= set(payload)
-            or set(payload)-keys-{"visual_reward", "trajectory_evidence", "training_batch"} or payload["schema_version"] != 1):
+            or set(payload)-keys-{"visual_reward", "trajectory_evidence", "training_batch", "model"} or payload["schema_version"] != 1):
         raise ValueError("live configuration requires schema 1 and all documented fields")
     forbidden = {"authorization", "tls_root_certificates"} & set(payload["transport"])
     if forbidden:
@@ -45,9 +45,9 @@ def read_configuration(path: Path) -> dict:
     transport = EmulatorStreamConfig(**payload["transport"])
     timing = TimingConfig(**payload["timing"])
     if (timing.capture_hz, timing.history_hz, timing.control_hz) not in (
-            (30, None, 20), (60, 30, 20), (60, 30, 10)):
+            (30, None, 20), (60, 30, 20), (60, 30, 10), (60, 15, 10), (60, 10, 10)):
         raise ValueError("this HCR1 experiment requires 20 Hz control with 30 Hz observations/default history, "
-                         "or 10/20 Hz control with 60 Hz fresh heads and 30 Hz history")
+                         "or 10/20 Hz control with 60 Hz fresh heads and 10/15/30 Hz history")
     if timing.max_action_age_seconds != transport.max_action_age_seconds:
         raise ValueError("transport and actor action-age bounds must match")
     if timing.max_action_age_seconds + 1e-9 < 1.0 / timing.control_hz + timing.max_frame_age_seconds:
@@ -70,14 +70,34 @@ def read_configuration(path: Path) -> dict:
         TrajectoryEvidenceConfig(**payload["trajectory_evidence"])
     if "training_batch" in payload:
         _check_batch_configuration(payload["training_batch"])
+    if "model" in payload:
+        _check_model_configuration(payload["model"])
     return payload
+
+
+def _check_model_configuration(value: dict) -> None:
+    """Validate optional model overrides without importing Torch for check."""
+    if not isinstance(value, dict) or not set(value) <= {"telemetry_dim", "telemetry_hidden_dim"}:
+        raise ValueError("model configuration permits only telemetry_dim and telemetry_hidden_dim")
+    td = value.get("telemetry_dim", 0)
+    hd = value.get("telemetry_hidden_dim", 64)
+    if isinstance(td, bool) or not isinstance(td, int) or td < 0:
+        raise ValueError("model.telemetry_dim must be a nonnegative integer")
+    if isinstance(hd, bool) or not isinstance(hd, int) or hd < 1:
+        raise ValueError("model.telemetry_hidden_dim must be a positive integer")
 
 
 def _check_batch_configuration(value: dict) -> None:
     """Validate the explicit collection bounds without importing Torch for check."""
     bounds = {"target_steps": 16384, "max_episodes": 256, "max_observation_bytes": 4*1024**3}
-    if not isinstance(value, dict) or set(value) != {*bounds, "max_seconds"}:
+    required = {*bounds, "max_seconds"}
+    optional = {"finish_active_episode_max_steps"}
+    if not isinstance(value, dict) or not required <= set(value) or set(value) - required - optional:
         raise ValueError("training_batch requires explicit target_steps, max_episodes, max_seconds, max_observation_bytes")
+    if "finish_active_episode_max_steps" in value and value["finish_active_episode_max_steps"] is not None:
+        ceiling = value["finish_active_episode_max_steps"]
+        if isinstance(ceiling, bool) or not isinstance(ceiling, int) or ceiling < value["target_steps"] or ceiling > 16384:
+            raise ValueError("training_batch.finish_active_episode_max_steps must be an int in [target_steps, 16384]")
     for key, maximum in bounds.items():
         if type(value[key]) is not int or not 1 <= value[key] <= maximum:
             raise ValueError(f"training_batch {key} must be an integer in [1,{maximum}]")
@@ -174,18 +194,23 @@ def validate_measurements(metrics: dict, *, min_transitions: int = 100,
 
 
 def _configure_resumed_ppo(trainer, configured, *, override_discounts: bool = False,
-                           override_learning_rate: bool = False) -> dict:
-    """Explicit, recorded discount/step-size migration; preserve learned state."""
+                           override_learning_rate: bool = False,
+                           override_ppo_hparams: bool = False) -> dict:
+    """Explicit, recorded PPO hyperparameter migration; preserve learned state."""
     previous, requested = asdict(trainer.config), asdict(configured)
     changed = {name for name in previous if previous[name] != requested[name]}
-    allowed = {"gamma", "gae_lambda"} | ({"learning_rate"} if override_learning_rate else set())
+    if override_ppo_hparams:
+        allowed = set(previous)
+    else:
+        allowed = {"gamma", "gae_lambda"} | ({"learning_rate"} if override_learning_rate else set())
     forbidden = changed - allowed
     if forbidden:
         raise ValueError("resumed PPO configuration differs in " + ", ".join(sorted(forbidden))
                          + "; --override-discounts permits only gamma and gae_lambda; "
-                         "learning_rate requires --override-learning-rate")
+                         "learning_rate requires --override-learning-rate; "
+                         "other PPO fields require --override-ppo-hparams")
     discount_changes = changed & {"gamma", "gae_lambda"}
-    if discount_changes and not override_discounts:
+    if discount_changes and not (override_discounts or override_ppo_hparams):
         raise ValueError("resumed PPO discounts differ from configuration; use --override-discounts "
                          "to explicitly change gamma/gae_lambda while retaining learner state")
     if "learning_rate" in changed:
@@ -193,19 +218,24 @@ def _configure_resumed_ppo(trainer, configured, *, override_discounts: bool = Fa
         groups = trainer.optimizer.param_groups
         if len(groups) != 1 or groups[0].get("lr") != previous["learning_rate"]:
             raise ValueError("saved optimizer learning rate disagrees with learner configuration")
+    previous_dict = trainer.config.to_dict()
     if changed:
         trainer.config = replace(trainer.config, **{name: requested[name] for name in changed})
         if "learning_rate" in changed:
             trainer.optimizer.param_groups[0]["lr"] = configured.learning_rate
+    effective_dict = trainer.config.to_dict()
     effective = asdict(trainer.config)
-    return {"resumed": True, "discount_override_requested": override_discounts,
-            "checkpoint_ppo": previous, "effective_ppo": effective,
+    return {"resumed": True, "discount_override_requested": override_discounts or override_ppo_hparams,
+            "checkpoint_ppo": previous_dict, "effective_ppo": effective_dict,
             "discount_overrides": {name: {"previous": previous[name], "effective": effective[name]}
                                    for name in sorted(discount_changes)},
-            "learning_rate_override_requested": override_learning_rate,
+            "learning_rate_override_requested": override_learning_rate or override_ppo_hparams,
             "learning_rate_override": ({"previous": previous["learning_rate"],
                                          "effective": effective["learning_rate"]}
-                                        if "learning_rate" in changed else None)}
+                                        if "learning_rate" in changed else None),
+            "ppo_hparams_override_requested": override_ppo_hparams,
+            "ppo_hparam_overrides": {name: {"previous": previous[name], "effective": effective[name]}
+                                     for name in sorted(changed)}}
 
 
 def _transport_diagnostics(transport) -> dict | None:
@@ -263,6 +293,8 @@ def parser():
                    help="On resume, explicitly replace gamma/gae_lambda; a learning-rate change needs its separate flag.")
     p.add_argument("--override-learning-rate", action="store_true",
                    help="Explicitly adopt configured learning_rate on resume; keep Adam moments and record the change.")
+    p.add_argument("--override-ppo-hparams", action="store_true",
+                   help="Explicitly adopt all configured PPO hyperparameters on resume while preserving weights and Adam moments.")
     p.add_argument("--device", choices=("cpu", "mps"), default="cpu")
     p.add_argument("--max-updates", type=int, default=10)
     p.add_argument("--max-transitions", type=int, default=5120)
@@ -304,6 +336,8 @@ def main(argv=None) -> int:
         p.error("--override-discounts requires --resume")
     if args.override_learning_rate and args.resume is None:
         p.error("--override-learning-rate requires --resume")
+    if args.override_ppo_hparams and args.resume is None:
+        p.error("--override-ppo-hparams requires --resume")
     if args.run_dir.exists():
         p.error("use a new run directory; existing runs are never overwritten")
     if not 100 <= args.validation_steps <= 2000:
@@ -323,7 +357,8 @@ def main(argv=None) -> int:
                                 max_collection_retries=args.max_collection_retries)
         batch_config = BatchCollectionConfig(**payload["training_batch"]) if "training_batch" in payload else None
         rollout_steps = args.rollout_steps if args.rollout_steps is not None else (
-            batch_config.target_steps if batch_config is not None else 512)
+            (batch_config.finish_active_episode_max_steps or batch_config.target_steps)
+            if batch_config is not None else 512)
         collection = CollectorConfig(rollout_steps, payload["environment"]["max_episode_seconds"])
         config = PPOConfig(**payload["ppo"])
         if args.seed < 0:
@@ -339,24 +374,53 @@ def main(argv=None) -> int:
         "environment": {key: os.environ.get(key) for key in ("OMP_WAIT_POLICY", "KMP_BLOCKTIME")},
     }
     torch.manual_seed(args.seed)
-    trainer = (PPOTrainer.load_checkpoint(args.resume, device=args.device) if args.resume else
-               PPOTrainer(HudImpalaActorCritic.load_checkpoint(args.checkpoint), config,
-                          device=args.device, seed=args.seed))
+    model_cfg_overrides = payload.get("model", {})
+    requested_telemetry_dim = model_cfg_overrides.get("telemetry_dim", 0)
+    requested_telemetry_hidden = model_cfg_overrides.get("telemetry_hidden_dim", 64)
+    telemetry_upgraded = False
+    if args.resume:
+        if requested_telemetry_dim > 0:
+            loaded_probe = torch.load(args.resume.expanduser(), map_location="cpu", weights_only=True)
+            saved_td = (loaded_probe.get("model_config") or {}).get("telemetry_dim", 0) if isinstance(loaded_probe, dict) else 0
+            if saved_td == 0:
+                trainer = PPOTrainer.upgrade_checkpoint_for_telemetry(
+                    args.resume, telemetry_dim=requested_telemetry_dim,
+                    telemetry_hidden_dim=requested_telemetry_hidden, device=args.device)
+                telemetry_upgraded = True
+            else:
+                trainer = PPOTrainer.load_checkpoint(args.resume, device=args.device)
+                if trainer.model.config.telemetry_dim != requested_telemetry_dim:
+                    p.error("resumed checkpoint telemetry_dim differs from configured model.telemetry_dim")
+        else:
+            trainer = PPOTrainer.load_checkpoint(args.resume, device=args.device)
+    else:
+        trainer = PPOTrainer(HudImpalaActorCritic.load_checkpoint(args.checkpoint), config,
+                             device=args.device, seed=args.seed)
+        if trainer.model.config.telemetry_dim != requested_telemetry_dim:
+            p.error("checkpoint telemetry_dim differs from configured model.telemetry_dim")
     if batch_config is not None:
-        raw_bytes = sum(math.prod(shape) for shape in trainer.model.config.observation_shapes.values())
-        if raw_bytes * batch_config.target_steps > batch_config.max_observation_bytes:
+        dtypes = getattr(trainer.model.config, "observation_dtypes", {})
+        raw_bytes = sum(math.prod(shape) * (4 if dtypes.get(name) == torch.float32 else 1)
+                        for name, shape in trainer.model.config.observation_shapes.items())
+        cap_steps = batch_config.finish_active_episode_max_steps or batch_config.target_steps
+        if raw_bytes * cap_steps > batch_config.max_observation_bytes:
             p.error("batch target exceeds the raw observation storage cap before native startup")
     try:
         report["learner_configuration"] = (
             _configure_resumed_ppo(trainer, config, override_discounts=args.override_discounts,
-                                   override_learning_rate=args.override_learning_rate) if args.resume else
+                                   override_learning_rate=args.override_learning_rate,
+                                   override_ppo_hparams=args.override_ppo_hparams) if args.resume else
             {"resumed": False, "discount_override_requested": False, "checkpoint_ppo": None,
-             "effective_ppo": asdict(trainer.config), "discount_overrides": {}})
+             "effective_ppo": trainer.config.to_dict(), "discount_overrides": {}})
+        if telemetry_upgraded or requested_telemetry_dim > 0:
+            report["learner_configuration"]["telemetry_upgraded"] = telemetry_upgraded
+            report["learner_configuration"]["telemetry_dim"] = getattr(trainer.model.config, "telemetry_dim", 0)
     except (ValueError, TypeError) as exc:
         p.error(str(exc))
     # Finish warmup before opening controls or starting a race.
     with torch.inference_mode():
-        warmup = {name: torch.zeros((1, *shape), dtype=torch.uint8, device=trainer.device)
+        dtypes = getattr(trainer.model.config, "observation_dtypes", {})
+        warmup = {name: torch.zeros((1, *shape), dtype=dtypes.get(name, torch.uint8), device=trainer.device)
                   for name, shape in trainer.model.config.observation_shapes.items()}
         for _ in range(10):
             trainer.model.get_action_and_value(warmup, deterministic=False)

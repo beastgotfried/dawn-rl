@@ -177,7 +177,8 @@ def run_native_evaluation(plan_path,conditions_path,menu_command,output_dir,*,au
         # Warmup is local, deterministic, and precedes opening this attempt's
         # transport. It consumes no action sample or optimizer step.
         with torch.inference_mode():
-            images={name:torch.zeros((1,*shape),dtype=torch.uint8) for name,shape in trainer.model.config.observation_shapes.items()}
+            dtypes=getattr(trainer.model.config,'observation_dtypes',{})
+            images={name:torch.zeros((1,*shape),dtype=dtypes.get(name,torch.uint8)) for name,shape in trainer.model.config.observation_shapes.items()}
             for _ in range(10):
                 trainer.model.get_action_and_value(images,deterministic=True)
         return trainer

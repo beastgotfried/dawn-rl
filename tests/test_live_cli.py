@@ -42,7 +42,7 @@ def test_batch_cli_passes_explicit_limits_and_defaults_to_no_retry(tmp_path, mon
     monkeypatch.setattr(live_training, "run_training", run)
     assert main(args) == 0
     assert len(calls) == 1
-    assert asdict(calls[0]["batch_config"]) == value["training_batch"]
+    assert {k: v for k, v in asdict(calls[0]["batch_config"]).items() if v is not None} == value["training_batch"]
     assert calls[0]["collector_config"].max_steps == 2048
     assert calls[0]["limits"].max_collection_retries == 0
     assert handlers == original
@@ -427,7 +427,7 @@ def test_discount_migration_preserves_loaded_weights_optimizer_counters_and_rng(
     assert resumed.optimizer.state_dict()["param_groups"] == optimizer_state["param_groups"]
     for parameter, values in resumed.optimizer.state_dict()["state"].items():
         assert all(torch.equal(value, optimizer_state["state"][parameter][name]) for name, value in values.items())
-    assert provenance["effective_ppo"] == asdict(requested)
+    assert provenance["effective_ppo"] == requested.to_dict()
     resumed.save_checkpoint(tmp_path / "new.pt")
     future = PPOTrainer.load_checkpoint(tmp_path / "new.pt")
     matching = _configure_resumed_ppo(future, requested)

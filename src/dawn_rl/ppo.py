@@ -51,6 +51,7 @@ class PPOConfig:
     minibatch_size: int = 32
     normalize_advantages: bool = True
     target_kl: float | None = 0.03
+    kl_stop_mode: str = "minibatch"
 
     def __post_init__(self) -> None:
         for name in ("learning_rate", "max_grad_norm"):
@@ -66,6 +67,14 @@ class PPOConfig:
             raise ValueError("normalize_advantages must be boolean")
         if self.target_kl is not None:
             object.__setattr__(self, "target_kl", _real(self.target_kl, "target_kl", minimum=0))
+        if self.kl_stop_mode not in ("minibatch", "epoch_exact"):
+            raise ValueError("kl_stop_mode must be minibatch or epoch_exact")
+
+    def to_dict(self) -> dict[str, Any]:
+        values = asdict(self)
+        if values.get("kl_stop_mode") == "minibatch":
+            values.pop("kl_stop_mode", None)
+        return values
 
 
 def _cpu_tensor(value: object, name: str) -> Tensor:
@@ -96,14 +105,21 @@ class RolloutBatch:
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "policy_version", _integer(self.policy_version, "policy_version", minimum=0))
-        if not isinstance(self.observations, dict) or set(self.observations) != {"screen", "fuel", "rpm"}:
-            raise ValueError("observations must contain exactly screen, fuel, rpm")
+        if not isinstance(self.observations, dict) or set(self.observations) not in (
+                {"screen", "fuel", "rpm"}, {"screen", "fuel", "rpm", "telemetry"}):
+            raise ValueError("observations must contain exactly screen, fuel, rpm (and optional telemetry)")
         owned = {}
         size = None
         for name, raw in self.observations.items():
             tensor = _cpu_tensor(raw, name)
-            if tensor.dtype != torch.uint8 or tensor.ndim != 4 or any(dimension <= 0 for dimension in tensor.shape):
-                raise ValueError(f"{name} must be nonempty uint8 [T,C,H,W]")
+            if name == "telemetry":
+                if tensor.dtype != torch.float32 or tensor.ndim != 2 or any(dimension <= 0 for dimension in tensor.shape):
+                    raise ValueError("telemetry must be nonempty float32 [T,D]")
+                if not bool(torch.isfinite(tensor).all()):
+                    raise ValueError("telemetry must contain finite float32 values")
+            else:
+                if tensor.dtype != torch.uint8 or tensor.ndim != 4 or any(dimension <= 0 for dimension in tensor.shape):
+                    raise ValueError(f"{name} must be nonempty uint8 [T,C,H,W]")
             if size is not None and tensor.shape[0] != size:
                 raise ValueError("observation lengths must match")
             size = tensor.shape[0]
@@ -265,8 +281,10 @@ class PPOTrainer:
         if owned.policy_version != self.policy_version:
             raise ValueError("rollout policy_version does not match the current frozen policy")
         for name, shape in self.model.config.observation_shapes.items():
-            if tuple(owned.observations[name].shape[1:]) != shape:
+            if name not in owned.observations or tuple(owned.observations[name].shape[1:]) != shape:
                 raise ValueError(f"rollout {name} shape differs from the model")
+        if set(owned.observations) != set(self.model.config.observation_shapes):
+            raise ValueError("rollout observation keys differ from the model")
         advantages, returns = compute_gae(owned, self.config)
         raw_advantages = advantages.clone()
         if self.config.normalize_advantages and owned.size > 1:
@@ -281,6 +299,7 @@ class PPOTrainer:
         epochs_completed = 0
         row_exposures = torch.zeros(owned.size, dtype=torch.int32)
         early_stop_minibatch = None
+        epoch_exact_kls: list[float] = []
         try:
             # Retain only the three-action distributions, not another model or
             # image batch. This reference is the frozen pre-update policy;
@@ -314,20 +333,43 @@ class PPOTrainer:
                     old_log_probs = owned.old_log_probs[indices].to(self.device)
                     targets = returns[indices].to(self.device)
                     minibatch_advantages = advantages[indices].to(self.device)
-                    _, log_probs, entropy, values = self.model.get_action_and_value(images, action=actions)
+                    logits, values = self.model(images)
+                    _, log_probs, entropy, values = self.model.get_action_and_value_from_output(
+                        logits, values, action=actions)
                     log_ratio = log_probs - old_log_probs
                     ratio = log_ratio.exp()
                     approx_kl = ((ratio - 1) - log_ratio).mean()
                     if not bool(torch.isfinite(ratio).all() and torch.isfinite(approx_kl)):
                         raise FloatingPointError("nonfinite PPO importance ratio or KL")
-                    if self.config.target_kl is not None and float(approx_kl.detach().item()) > self.config.target_kl:
-                        early_stop_kl = float(approx_kl.detach().item())
-                        early_stop_minibatch = {
-                            "epoch": epoch, "minibatch": start // self.config.minibatch_size,
-                            "row_indices": indices.tolist(), "samples": len(indices),
-                            "approx_kl": early_stop_kl,
-                        }
-                        break  # Do not apply the offending minibatch's update.
+                    if self.config.target_kl is not None:
+                        if self.config.kl_stop_mode == "minibatch":
+                            if float(approx_kl.detach().item()) > self.config.target_kl:
+                                early_stop_kl = float(approx_kl.detach().item())
+                                early_stop_minibatch = {
+                                    "epoch": epoch, "minibatch": start // self.config.minibatch_size,
+                                    "row_indices": indices.tolist(), "samples": len(indices),
+                                    "approx_kl": early_stop_kl,
+                                }
+                                break  # Do not apply the offending minibatch's update.
+                        else:
+                            # Emergency brake only if exact categorical KL on this
+                            # minibatch exceeds 3x target_kl; normal stopping runs
+                            # on full-batch exact KL at epoch boundaries so every
+                            # row receives full-epoch coverage.
+                            current_logs = torch.log_softmax(logits.detach(), dim=-1)
+                            ref_logs = initial_log_distributions[indices].to(self.device)
+                            mb_exact_kl = float((ref_logs.exp() * (ref_logs - current_logs)).sum(dim=-1).clamp_min(0).mean().item())
+                            if not math.isfinite(mb_exact_kl):
+                                raise FloatingPointError("nonfinite minibatch exact categorical KL")
+                            if mb_exact_kl > 3.0 * self.config.target_kl:
+                                early_stop_kl = mb_exact_kl
+                                early_stop_minibatch = {
+                                    "epoch": epoch, "minibatch": start // self.config.minibatch_size,
+                                    "row_indices": indices.tolist(), "samples": len(indices),
+                                    "exact_categorical_kl": early_stop_kl,
+                                    "trigger": "emergency_3x_exact_kl",
+                                }
+                                break
                     unclipped = -minibatch_advantages * ratio
                     clipped = -minibatch_advantages * ratio.clamp(1 - self.config.clip_coef, 1 + self.config.clip_coef)
                     policy_loss = torch.maximum(unclipped, clipped).mean()
@@ -355,6 +397,33 @@ class PPOTrainer:
                 if early_stop_kl is not None:
                     break
                 epochs_completed += 1
+                if self.config.kl_stop_mode == "epoch_exact" and self.config.target_kl is not None:
+                    self.model.eval()
+                    epoch_kl_sum = 0.0
+                    with torch.inference_mode():
+                        for start in range(0, owned.size, self.config.minibatch_size):
+                            end = min(start + self.config.minibatch_size, owned.size)
+                            images = {name: tensor[start:end].to(self.device)
+                                      for name, tensor in owned.observations.items()}
+                            logits, _ = self.model(images)
+                            current_logs = torch.log_softmax(logits, dim=-1)
+                            ref_logs = initial_log_distributions[start:end].to(self.device)
+                            kl_vals = (ref_logs.exp() * (ref_logs - current_logs)).sum(dim=-1).clamp_min(0)
+                            if not bool(torch.isfinite(kl_vals).all()):
+                                raise FloatingPointError("nonfinite epoch exact categorical KL")
+                            epoch_kl_sum += float(kl_vals.sum().item())
+                    self.model.train()
+                    epoch_exact_kl = epoch_kl_sum / owned.size
+                    epoch_exact_kls.append(epoch_exact_kl)
+                    if epoch_exact_kl > self.config.target_kl:
+                        early_stop_kl = epoch_exact_kl
+                        early_stop_minibatch = {
+                            "epoch": epoch, "minibatch": None,
+                            "samples": owned.size,
+                            "exact_categorical_kl": epoch_exact_kl,
+                            "trigger": "epoch_exact_kl",
+                        }
+                        break
             # The accepted minibatch average mixes intermediate policies and is
             # not the final policy's KL. Measure the committed candidate against
             # every rollout action while gameplay is already stopped. Chunking
@@ -431,7 +500,8 @@ class PPOTrainer:
             "final_full_batch_clip_fraction": final_clipped / owned.size,
             "final_full_batch_max_abs_log_ratio": final_max_abs_log_ratio,
             "final_full_batch_diagnostic_seconds": diagnostic_seconds,
-            "early_stop_kl": early_stop_kl, "updated": steps > 0,
+            "early_stop_kl": early_stop_kl, "kl_stop_mode": self.config.kl_stop_mode,
+            "epoch_exact_kls": epoch_exact_kls, "updated": steps > 0,
             "policy_version": self.policy_version, "advantage_mean_before_normalization": float(raw_advantages.mean().item()),
             "explained_variance_before_update": explained_variance,
         }
@@ -464,7 +534,7 @@ class PPOTrainer:
         destination.parent.mkdir(parents=True, exist_ok=True)
         payload = {
             "format_version": 1, "checkpoint_type": "hud_ppo_learner", "model_type": HUD_MODEL_TYPE,
-            "model_config": asdict(self.model.config), "ppo_config": asdict(self.config),
+            "model_config": self.model.config.to_dict(), "ppo_config": self.config.to_dict(),
             "action_names": list(ACTION_NAMES), "source_device": self.device,
             "model_state": _tree_to_cpu(self.model.state_dict()),
             "optimizer_state": _tree_to_cpu(self.optimizer.state_dict()),
@@ -534,6 +604,63 @@ class PPOTrainer:
         except BaseException:
             torch.set_rng_state(original_cpu_rng)
             raise
+        return trainer
+
+    @classmethod
+    def upgrade_checkpoint_for_telemetry(
+        cls,
+        path: str | Path,
+        *,
+        telemetry_dim: int,
+        telemetry_hidden_dim: int = 64,
+        device: str = "cpu",
+        restore_rng: bool = True,
+    ) -> PPOTrainer:
+        """Warm-start a telemetry-enabled model losslessly from a visual-only checkpoint.
+
+        Copies all visual CNN, HUD, MLP, policy-head, and value-head weights
+        and their Adam moments from the saved learner, while zero-initializing
+        the residual telemetry projection so step-0 predictions are identical.
+        """
+        base = cls.load_checkpoint(path, device=device, restore_rng=restore_rng)
+        if base.model.config.telemetry_dim != 0:
+            raise ValueError("checkpoint already has telemetry_dim > 0")
+        upgraded_cfg = HudPolicyConfig(
+            **{**asdict(base.model.config),
+               "telemetry_dim": telemetry_dim,
+               "telemetry_hidden_dim": telemetry_hidden_dim}
+        )
+        upgraded_model = HudImpalaActorCritic(upgraded_cfg).to(device).eval()
+        missing, unexpected = upgraded_model.load_state_dict(base.model.state_dict(), strict=False)
+        if unexpected or not all(name.startswith("telemetry_encoder.") for name in missing):
+            raise ValueError("unexpected parameter mismatch during telemetry upgrade")
+        trainer = cls(upgraded_model, base.config, device=device)
+        trainer.shuffle_generator.set_state(base.shuffle_generator.get_state())
+        trainer.policy_version = base.policy_version
+        trainer.optimizer_steps = base.optimizer_steps
+        trainer.rollouts_processed = base.rollouts_processed
+        trainer.transitions_processed = base.transitions_processed
+        # Transfer Adam moments for all matching parameters by name, and zero-init
+        # fresh Adam slots for the new telemetry parameters when moments exist so
+        # initial checkpoints satisfy full-coverage Adam validation.
+        old_params_by_name = dict(base.model.named_parameters())
+        old_state = base.optimizer.state
+        if old_state:
+            sample_step = next(iter(old_state.values()))["step"]
+            for name, param in trainer.model.named_parameters():
+                old_param = old_params_by_name.get(name)
+                if old_param is not None and old_param in old_state:
+                    entry = old_state[old_param]
+                    trainer.optimizer.state[param] = {
+                        k: v.detach().clone().to(device if k != "step" else v.device)
+                        for k, v in entry.items()
+                    }
+                else:
+                    trainer.optimizer.state[param] = {
+                        "step": torch.zeros_like(sample_step),
+                        "exp_avg": torch.zeros_like(param, device=device),
+                        "exp_avg_sq": torch.zeros_like(param, device=device),
+                    }
         return trainer
 
 

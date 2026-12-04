@@ -135,7 +135,8 @@ def main():
     counters = lambda: (trainer.policy_version, trainer.optimizer_steps, trainer.transitions_processed)
     original_counters = counters()
     with torch.inference_mode():
-        warmup = {name: torch.zeros((1, *shape), dtype=torch.uint8)
+        dtypes = getattr(trainer.model.config, 'observation_dtypes', {})
+        warmup = {name: torch.zeros((1, *shape), dtype=dtypes.get(name, torch.uint8))
                   for name, shape in trainer.model.config.observation_shapes.items()}
         for _ in range(10):
             trainer.model.get_action_and_value(warmup)

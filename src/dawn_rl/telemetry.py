@@ -1,0 +1,207 @@
+"""Strictly causal driving telemetry features for HCR1 policies.
+
+Every scalar feature is computed solely from confirmed past observations and
+executed actions. No future frames, unaccepted estimates, or nonfinite values
+can enter the vector. Features are bounded and paired with explicit validity
+flags so missing OCR or pose readings never fabricate physical motion.
+"""
+from __future__ import annotations
+
+from collections import deque
+from collections.abc import Mapping
+import math
+from typing import Any
+
+import numpy as np
+
+TELEMETRY_FEATURE_NAMES: tuple[str, ...] = (
+    "pose_sin",
+    "pose_cos",
+    "angular_velocity",
+    "angular_velocity_ema",
+    "pose_valid",
+    "fuel_fraction",
+    "fuel_valid",
+    "forward_speed",
+    "forward_speed_ema",
+    "distance_valid",
+    "no_progress_seconds",
+    "prev_action_coast",
+    "prev_action_accelerate",
+    "prev_action_brake",
+    "recent_accel_fraction",
+    "recent_brake_fraction",
+)
+TELEMETRY_DIM: int = len(TELEMETRY_FEATURE_NAMES)
+
+
+def _finite_number(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    parsed = float(value)
+    return parsed if math.isfinite(parsed) else None
+
+
+def _clamp(value: float, low: float, high: float) -> float:
+    return high if value > high else (low if value < low else value)
+
+
+def _wrapped_delta_deg(current: float, previous: float) -> float:
+    return (current - previous + 180.0) % 360.0 - 180.0
+
+
+class DrivingTelemetryTracker:
+    """Per-episode bounded causal telemetry state.
+
+    Call ``reset(reset_info)`` at episode start and ``update(action, info)``
+    after each accepted environment transition. ``vector()`` returns a freshly
+    allocated float32 array of shape ``(TELEMETRY_DIM,)``.
+    """
+
+    def __init__(self, *, action_window: int = 10, max_sample_gap_seconds: float = 0.5) -> None:
+        if isinstance(action_window, bool) or not isinstance(action_window, int) or action_window < 1:
+            raise ValueError("action_window must be a positive integer")
+        if (isinstance(max_sample_gap_seconds, bool)
+                or not isinstance(max_sample_gap_seconds, (int, float))
+                or not math.isfinite(max_sample_gap_seconds)
+                or max_sample_gap_seconds <= 0):
+            raise ValueError("max_sample_gap_seconds must be finite and positive")
+        self.action_window = action_window
+        self.max_sample_gap_seconds = float(max_sample_gap_seconds)
+        self._actions: deque[int] = deque(maxlen=action_window)
+        self.reset()
+
+    def reset(self, info: Mapping[str, Any] | None = None) -> np.ndarray:
+        """Reset all temporal accumulators for a new episode."""
+        self._actions.clear()
+        self._prev_action: int | None = None
+        self._pose_sin = 0.0
+        self._pose_cos = 1.0
+        self._pose_valid = 0.0
+        self._last_angle: float | None = None
+        self._last_angle_time: float | None = None
+        self._ang_vel = 0.0
+        self._ang_vel_ema = 0.0
+        self._fuel = 1.0
+        self._fuel_valid = 0.0
+        self._last_distance: float | None = None
+        self._last_distance_time: float | None = None
+        self._max_distance: float | None = None
+        self._max_distance_time: float | None = None
+        self._speed = 0.0
+        self._speed_ema = 0.0
+        self._distance_valid = 0.0
+        self._no_progress_s = 0.0
+        if info is not None:
+            self._ingest_measurements(info, initial=True)
+        return self.vector()
+
+    def _timestamp(self, info: Mapping[str, Any]) -> float | None:
+        for key in ("outcome_observation_captured_at", "observation_captured_at"):
+            value = _finite_number(info.get(key))
+            if value is not None and value >= 0.0:
+                return value
+        return None
+
+    def _ingest_measurements(self, info: Mapping[str, Any], *, initial: bool = False) -> None:
+        timestamp = self._timestamp(info)
+
+        angle = _finite_number(info.get("body_angle_deg"))
+        if angle is not None and -180.0 <= angle <= 180.0:
+            radians = math.radians(angle)
+            self._pose_sin = math.sin(radians)
+            self._pose_cos = math.cos(radians)
+            self._pose_valid = 1.0
+            if (not initial and self._last_angle is not None
+                    and self._last_angle_time is not None and timestamp is not None):
+                dt = timestamp - self._last_angle_time
+                if 0.0 < dt <= self.max_sample_gap_seconds:
+                    raw_rate = _wrapped_delta_deg(angle, self._last_angle) / dt
+                    self._ang_vel = _clamp(raw_rate / 180.0, -2.0, 2.0)
+                    alpha = 1.0 - math.exp(-dt / 0.5)
+                    self._ang_vel_ema = (1.0 - alpha) * self._ang_vel_ema + alpha * self._ang_vel
+                else:
+                    self._ang_vel = 0.0
+            else:
+                self._ang_vel = 0.0
+            self._last_angle = angle
+            self._last_angle_time = timestamp
+        else:
+            self._pose_valid = 0.0
+            self._ang_vel = 0.0
+
+        fuel = _finite_number(info.get("fuel_fraction"))
+        if fuel is not None and 0.0 <= fuel <= 1.0:
+            self._fuel = fuel
+            self._fuel_valid = 1.0
+        else:
+            self._fuel_valid = 0.0
+
+        distance = _finite_number(info.get("distance_m"))
+        deferred = info.get("reward_deferred") is True
+        if distance is not None and not deferred:
+            self._distance_valid = 1.0
+            if (not initial and self._last_distance is not None
+                    and self._last_distance_time is not None and timestamp is not None):
+                dt = timestamp - self._last_distance_time
+                if 0.0 < dt <= 4.0:
+                    raw_speed = (distance - self._last_distance) / dt
+                    self._speed = _clamp(raw_speed / 20.0, -1.0, 2.0)
+                    alpha = 1.0 - math.exp(-dt / 1.0)
+                    self._speed_ema = (1.0 - alpha) * self._speed_ema + alpha * self._speed
+                else:
+                    self._speed = 0.0
+            else:
+                self._speed = 0.0
+            self._last_distance = distance
+            self._last_distance_time = timestamp
+            if self._max_distance is None or distance > self._max_distance:
+                self._max_distance = distance
+                self._max_distance_time = timestamp
+                self._no_progress_s = 0.0
+            elif self._max_distance_time is not None and timestamp is not None:
+                self._no_progress_s = max(0.0, timestamp - self._max_distance_time)
+        else:
+            self._distance_valid = 0.0
+            self._speed = 0.0
+            if self._max_distance_time is not None and timestamp is not None:
+                self._no_progress_s = max(0.0, timestamp - self._max_distance_time)
+
+    def update(self, action: int, info: Mapping[str, Any]) -> np.ndarray:
+        """Record the executed action and its resulting observation metadata."""
+        if isinstance(action, bool) or not isinstance(action, int) or action not in (0, 1, 2):
+            raise ValueError("action must be 0, 1, or 2")
+        self._prev_action = action
+        self._actions.append(action)
+        self._ingest_measurements(info, initial=False)
+        return self.vector()
+
+    def vector(self) -> np.ndarray:
+        """Return a fresh finite float32 vector of shape ``(TELEMETRY_DIM,)``."""
+        count = len(self._actions)
+        accel_frac = sum(1 for a in self._actions if a == 1) / count if count else 0.0
+        brake_frac = sum(1 for a in self._actions if a == 2) / count if count else 0.0
+        values = np.array((
+            self._pose_sin,
+            self._pose_cos,
+            self._ang_vel,
+            self._ang_vel_ema,
+            self._pose_valid,
+            self._fuel if self._fuel_valid > 0.5 else 0.0,
+            self._fuel_valid,
+            self._speed,
+            self._speed_ema,
+            self._distance_valid,
+            _clamp(self._no_progress_s / 5.0, 0.0, 2.0),
+            1.0 if self._prev_action == 0 else 0.0,
+            1.0 if self._prev_action == 1 else 0.0,
+            1.0 if self._prev_action == 2 else 0.0,
+            accel_frac,
+            brake_frac,
+        ), dtype=np.float32)
+        if not bool(np.isfinite(values).all()):
+            raise ValueError("telemetry vector contains nonfinite values")
+        return values
+
+
+__all__ = ["TELEMETRY_DIM", "TELEMETRY_FEATURE_NAMES", "DrivingTelemetryTracker"]

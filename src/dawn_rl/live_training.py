@@ -27,6 +27,7 @@ from typing import Any, Callable, Protocol
 import numpy as np
 import torch
 
+from .fast_inference import get_or_sync_onnx_runner
 from .hcr import HCRAction
 from .fuel_vision import FULL_TOPUP_MINIMUM_FRACTION, FULL_TOPUP_MINIMUM_INCREASE
 from .live_env import LiveEnvironmentError, LiveTimingError, TerminalBeforeDispatch
@@ -237,6 +238,9 @@ def _policy_stamp(trainer: PPOTrainer) -> tuple:
 
 def _forward(trainer: PPOTrainer, images: dict[str, torch.Tensor]):
     """Pure same-frame computation: no categorical RNG or reward access."""
+    runner = get_or_sync_onnx_runner(trainer, _policy_stamp(trainer))
+    if runner is not None:
+        return runner.forward(images)
     with torch.inference_mode():
         return trainer.model({name: tensor.unsqueeze(0).to(trainer.device) for name, tensor in images.items()})
 
@@ -245,33 +249,59 @@ def _sample(trainer: PPOTrainer, images: dict[str, torch.Tensor], *, prepared_ou
             deterministic: bool = False):
     with torch.inference_mode():
         if prepared_output is None:
-            action, log_prob, entropy, value = trainer.model.get_action_and_value(
-                {name: tensor.unsqueeze(0).to(trainer.device) for name, tensor in images.items()},
-                deterministic=deterministic,
-            )
+            runner = get_or_sync_onnx_runner(trainer, _policy_stamp(trainer))
+            if runner is not None:
+                logits, values = runner.forward(images)
+                action, log_prob, entropy, value = trainer.model.get_action_and_value_from_output(
+                    logits, values, deterministic=deterministic)
+            else:
+                action, log_prob, entropy, value = trainer.model.get_action_and_value(
+                    {name: tensor.unsqueeze(0).to(trainer.device) for name, tensor in images.items()},
+                    deterministic=deterministic,
+                )
         else:
             action, log_prob, entropy, value = trainer.model.get_action_and_value_from_output(
                 *prepared_output, deterministic=deterministic)
-        for name, tensor in (("log probability", log_prob), ("entropy", entropy), ("value", value)):
-            if tensor.shape != (1,) or not bool(torch.isfinite(tensor).all()):
-                raise CollectionError(f"policy returned invalid {name}")
         if action.shape != (1,) or action.dtype not in (torch.int32, torch.int64):
             raise CollectionError("policy returned invalid action")
-        if float(log_prob.item()) > 1e-6:
+        for name, tensor in (("log probability", log_prob), ("entropy", entropy), ("value", value)):
+            if tensor.shape != (1,):
+                raise CollectionError(f"policy returned invalid {name}")
+        # One single host transfer replaces seven separate MPS->CPU pipeline
+        # stalls per tick when running on an accelerator.
+        packed = torch.cat((
+            log_prob.reshape(1).to(dtype=torch.float32),
+            entropy.reshape(1).to(dtype=torch.float32),
+            value.reshape(1).to(dtype=torch.float32),
+            action.reshape(1).to(dtype=torch.float32),
+        )).cpu().tolist()
+        lp_val, ent_val, val_val = float(packed[0]), float(packed[1]), float(packed[2])
+        act_int = int(action.cpu().item()) if action.device.type == "cpu" else int(round(packed[3]))
+        for name, scalar in (("log probability", lp_val), ("entropy", ent_val), ("value", val_val)):
+            if not math.isfinite(scalar):
+                raise CollectionError(f"policy returned invalid {name}")
+        if lp_val > 1e-6:
             raise CollectionError("policy log probability cannot be positive")
         try:
-            selected = HCRAction(int(action.item()))
+            selected = HCRAction(act_int)
         except ValueError as exc:
             raise CollectionError("policy action is outside the HCR action space") from exc
-        return selected, float(log_prob.item()), float(value.item()), float(entropy.item())
+        return selected, lp_val, val_val, ent_val
 
 
 def _value(trainer: PPOTrainer, images: dict[str, torch.Tensor]) -> float:
-    with torch.inference_mode():
-        _, value = trainer.model({name: tensor.unsqueeze(0).to(trainer.device) for name, tensor in images.items()})
-    if value.shape != (1,) or not bool(torch.isfinite(value).all()):
+    runner = get_or_sync_onnx_runner(trainer, _policy_stamp(trainer))
+    if runner is not None:
+        _, value = runner.forward(images)
+    else:
+        with torch.inference_mode():
+            _, value = trainer.model({name: tensor.unsqueeze(0).to(trainer.device) for name, tensor in images.items()})
+    if value.shape != (1,):
         raise CollectionError("policy returned invalid bootstrap value")
-    return float(value.item())
+    val_val = float(value.cpu().item())
+    if not math.isfinite(val_val):
+        raise CollectionError("policy returned invalid bootstrap value")
+    return val_val
 
 
 def _audit_observation(audit: dict, prefix: str, metadata: dict) -> None:
@@ -1769,6 +1799,9 @@ def run_training(
             publish("updating", last_rollout=collection_metrics)
             behavior_checkpoint = dict(state["durable_checkpoint"])
             result = trainer.update(rollout.batch)
+            # Re-export updated weights to ONNX Runtime while gameplay is halted
+            # so tick 0 of the next race never stalls on CoreML compilation.
+            get_or_sync_onnx_runner(trainer, _policy_stamp(trainer))
             state["updates_completed"] += 1
             state["training_started"] = state["training_started"] or result["updated"]
             state["last_update"] = result

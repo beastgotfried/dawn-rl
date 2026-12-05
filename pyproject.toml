@@ -17,6 +17,7 @@ dependencies = [
 test = ["pytest>=8", "build>=1"]
 rl = ["torch>=2.6,<3"]
 streaming = ["grpcio>=1.60,<2", "protobuf>=4.25,<7"]
+fast = ["opencv-python-headless>=4.10", "onnxruntime>=1.20", "onnx>=1.16"]
 
 [project.scripts]
 dawn-rl-preflight = "dawn_rl.preflight:main"

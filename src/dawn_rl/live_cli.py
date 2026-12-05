@@ -424,6 +424,14 @@ def main(argv=None) -> int:
                   for name, shape in trainer.model.config.observation_shapes.items()}
         for _ in range(10):
             trainer.model.get_action_and_value(warmup, deterministic=False)
+    from .fast_inference import get_or_sync_onnx_runner
+    from .live_training import _policy_stamp
+    runner = get_or_sync_onnx_runner(trainer, _policy_stamp(trainer))
+    if runner is not None:
+        cpu_warmup = {name: torch.zeros(shape, dtype=dtypes.get(name, torch.uint8))
+                      for name, shape in trainer.model.config.observation_shapes.items()}
+        for _ in range(5):
+            runner.forward(cpu_warmup)
     stop, old_handlers = threading.Event(), {}
     initial_optimizer_steps = trainer.optimizer_steps
     env, transport, output, failure = None, None, None, None

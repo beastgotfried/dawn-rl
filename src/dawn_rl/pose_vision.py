@@ -6,11 +6,18 @@ This estimates image geometry, never contact force, balance reward, or rotation 
 from __future__ import annotations
 import numpy as np
 
+try:
+    import cv2 as _cv2
+    _cv2.setNumThreads(1)
+except ImportError:  # pragma: no cover - optional fast extra
+    _cv2 = None
+
 VERSION = 'offline-pose-v2-20261122'
 # Fixed Hill Climber viewport search region; other layouts must abstain upstream.
 SCENE = (64, 90, 600, 386)
 GROUND_SCENE = (64, 90, 900, 440)
 _GROUND_HUD_TOP_Y = 370.0
+_KERNEL_3X3 = np.ones((3, 3), dtype=np.uint8)
 _COS = np.cos(np.arange(20) * (2 * np.pi / 20))
 _SIN = np.sin(np.arange(20) * (2 * np.pi / 20))
 _AXIAL_OFFSETS = np.tile(np.linspace(.26, .50, 9), 9)
@@ -24,6 +31,11 @@ del _dx, _dy, _dr
 
 
 def _close(mask):
+    if _cv2 is not None:
+        return _cv2.morphologyEx(
+            mask.astype(np.uint8), _cv2.MORPH_CLOSE, _KERNEL_3X3,
+            borderType=_cv2.BORDER_CONSTANT, borderValue=0,
+        ).astype(bool)
     p = np.pad(mask, 1)
     d = np.zeros_like(mask)
     for dy in range(3):
@@ -38,7 +50,14 @@ def _close(mask):
 
 
 def _largest_component(mask):
-    """Run-length union-find avoids per-pixel Python and external dependencies."""
+    """Connected-component extraction using OpenCV C++ when available, else run-length union-find."""
+    if _cv2 is not None:
+        n, labels, stats, _ = _cv2.connectedComponentsWithStats(mask.astype(np.uint8), connectivity=8)
+        if n <= 1:
+            return None
+        winner = 1 + int(np.argmax(stats[1:, _cv2.CC_STAT_AREA]))
+        yy, xx = np.nonzero(labels == winner)
+        return xx, yy
     padded = np.pad(mask, ((0, 0), (1, 1)))
     changes = padded[:, 1:] != padded[:, :-1]
     rows, cols = np.nonzero(changes)
@@ -92,35 +111,42 @@ def _wheel_search(mask, origin, center, axis, normal, body_length, sides):
     candidates = center + offsets_a * axis + offsets_n * normal
     radii_unique = _RADIUS_FACTORS * body_length
     h, w = mask.shape
+    mask_flat = mask.reshape(-1)
     xy = (candidates - origin) / 2
     rr = radii_unique / 2
+    x0 = xy[..., 0, None, None]
+    y0 = xy[..., 1, None, None]
+    rc = rr[:, None] * _COS
+    rs = rr[:, None] * _SIN
+
     def initial_sample(scale):
-        # Preserve arithmetic and candidate/radius tie order; reuse identical
-        # radius-ray products instead of recomputing them for every center.
-        xx = np.rint(xy[..., 0, None, None] + (rr[:, None] * _COS * scale)).astype(np.intp)
-        yy = np.rint(xy[..., 1, None, None] + (rr[:, None] * _SIN * scale)).astype(np.intp)
+        xx = np.rint(x0 + (rc * scale)).astype(np.intp)
+        yy = np.rint(y0 + (rs * scale)).astype(np.intp)
         valid = (xx >= 0) & (xx < w) & (yy >= 0) & (yy < h)
-        yy *= w
-        yy += xx
-        return (np.take(mask, yy, mode='clip') & valid).mean(axis=-1)
+        idx = np.clip(yy * w + xx, 0, mask_flat.size - 1)
+        return (mask_flat[idx] & valid).mean(axis=-1)
+
     initial_ring = .5 * (initial_sample(.74) + initial_sample(.94))
     initial_outside = initial_sample(1.20)
     initial_score = (initial_ring - .55 * initial_outside).reshape(len(sides), -1)
     initial_indices = np.argmax(initial_score, axis=1)
     batch = np.arange(len(sides))
-    # Refinement has25unique centers and3radii. The old flattened ordering
-    # repeats each center three times, then repeats the radius triplet25times.
     candidates = candidates[batch, initial_indices // len(_RADIUS_FACTORS), None, :] + _REFINE_OFFSETS[::3]
     radii = np.maximum(5., radii_unique[initial_indices % len(_RADIUS_FACTORS), None] + _REFINE_RADII[:3])
     xy = (candidates - origin) / 2
     rr = radii / 2
+    rx0 = xy[..., 0, None, None]
+    ry0 = xy[..., 1, None, None]
+    rrc = rr[:, None, :, None] * _COS
+    rrs = rr[:, None, :, None] * _SIN
+
     def refined_sample(scale):
-        xx = np.rint(xy[..., 0, None, None] + (rr[:, None, :, None] * _COS * scale)).astype(np.intp)
-        yy = np.rint(xy[..., 1, None, None] + (rr[:, None, :, None] * _SIN * scale)).astype(np.intp)
+        xx = np.rint(rx0 + (rrc * scale)).astype(np.intp)
+        yy = np.rint(ry0 + (rrs * scale)).astype(np.intp)
         valid = (xx >= 0) & (xx < w) & (yy >= 0) & (yy < h)
-        yy *= w
-        yy += xx
-        return (np.take(mask, yy, mode='clip') & valid).mean(axis=-1).reshape(len(sides), -1)
+        idx = np.clip(yy * w + xx, 0, mask_flat.size - 1)
+        return (mask_flat[idx] & valid).mean(axis=-1).reshape(len(sides), -1)
+
     ring = .5 * (refined_sample(.74) + refined_sample(.94))
     outside = refined_sample(1.20)
     score = ring - .55 * outside

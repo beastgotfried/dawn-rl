@@ -294,6 +294,21 @@ class RaceVision:
         self._bank_characters: tuple[str, ...] = ()
         self._character_order = np.empty(0, dtype=np.intp)
         self._character_starts = np.empty(0, dtype=np.intp)
+        self._state_bank_templates: tuple[StateTemplate, ...] = ()
+        self._state_bank_entries: tuple[tuple[StateTemplate, float, tuple[tuple[tuple[int, int, int, int], np.ndarray], ...]], ...] = ()
+
+    def _state_bank(self):
+        templates = tuple(self.calibration.states)
+        if (len(templates) != len(self._state_bank_templates)
+                or any(cur is not cached for cur, cached in zip(templates, self._state_bank_templates))):
+            scale = float(255 * PATCH_SIZE[0] * PATCH_SIZE[1] * 3)
+            self._state_bank_entries = tuple(
+                (template, template.max_error * scale,
+                 tuple((tuple(patch.roi), patch.pixels.astype(np.int16)) for patch in template.patches))
+                for template in templates
+            )
+            self._state_bank_templates = templates
+        return self._state_bank_entries
 
     def _glyph_bank(self) -> tuple[tuple[GlyphTemplate, ...], np.ndarray]:
         # Calibration tools may append, replace, or reorder frozen templates
@@ -384,19 +399,19 @@ class RaceVision:
         _rgb(frame, cfg.width, cfg.height)
         candidates = []
         current_patches = {}
-        for template in cfg.states:
+        inv_scale = 1.0 / float(255 * PATCH_SIZE[0] * PATCH_SIZE[1] * 3)
+        for template, max_sum, patch_entries in self._state_bank():
             errors = []
-            for patch in template.patches:
-                roi = tuple(patch.roi)
+            for roi, ref_pixels in patch_entries:
                 current = current_patches.get(roi)
                 if current is None:
-                    current = np.asarray(Image.fromarray(_crop(frame, patch.roi)).resize(
-                        PATCH_SIZE, Image.Resampling.BILINEAR)).astype(np.int16)
+                    current = np.asarray(Image.fromarray(_crop(frame, roi)).resize(
+                        PATCH_SIZE, Image.Resampling.BILINEAR), dtype=np.int16)
                     current_patches[roi] = current
-                error = float(np.abs(current - patch.pixels.astype(np.int16)).mean() / 255)
-                if error > template.max_error:
+                diff_sum = int(np.abs(current - ref_pixels).sum())
+                if diff_sum > max_sum:
                     break
-                errors.append(error)
+                errors.append(diff_sum * inv_scale)
             else:
                 candidates.append((template, max(errors)))
         # A known overlay can leave the background HUD intact. Its positively

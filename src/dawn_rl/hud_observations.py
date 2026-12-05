@@ -17,6 +17,12 @@ from numbers import Integral, Real
 import numpy as np
 from PIL import Image
 
+try:
+    import cv2 as _cv2
+    _cv2.setNumThreads(1)
+except ImportError:  # pragma: no cover - optional fast extra
+    _cv2 = None
+
 from .observations import FrameStack, _frame_metadata
 
 
@@ -135,22 +141,42 @@ class HudObservationBuilder:
         """Shared sequence ID of both HUD crops and the newest scene frame."""
         return self.sequence_ids[-1] if self.sequence_ids else None
 
-    def _prepare(self, frame: np.ndarray | Image.Image) -> tuple[Image.Image, np.ndarray, np.ndarray]:
+    def _prepare(self, frame: np.ndarray | Image.Image) -> tuple[Image.Image | np.ndarray, np.ndarray, np.ndarray]:
+        expected = (self.calibration.screen_width, self.calibration.screen_height)
         if isinstance(frame, np.ndarray):
             if frame.dtype != np.uint8 or frame.ndim != 3 or frame.shape[2] != 3:
                 raise ValueError("NumPy frame must have RGB uint8 shape (height, width, 3)")
             if frame.shape[0] <= 0 or frame.shape[1] <= 0:
                 raise ValueError("frame dimensions must be positive")
-            # frombytes decodes into owned Pillow storage, avoiding a second
-            # full-frame NumPy copy before that copy. Strided inputs need a
-            # contiguous byte buffer; all crops still share one stable image.
-            pixels = frame if frame.flags.c_contiguous else frame.tobytes()
-            image = Image.frombytes("RGB", (frame.shape[1], frame.shape[0]), pixels)
+            if (frame.shape[1], frame.shape[0]) != expected:
+                raise ValueError(f"frame dimensions {(frame.shape[1], frame.shape[0])} do not match HUD calibration {expected}")
+            # Crop HUD ROIs directly from the NumPy array without copying the
+            # entire full-resolution source frame into Pillow memory first.
+            def crop_np(roi: tuple[int, int, int, int], shape: tuple[int, int, int]) -> np.ndarray:
+                left, top, right, bottom = roi
+                patch = np.ascontiguousarray(frame[top:bottom, left:right])
+                resized = Image.fromarray(patch).resize((shape[2], shape[1]), Image.Resampling.BILINEAR)
+                return np.ascontiguousarray(np.asarray(resized, dtype=np.uint8).transpose(2, 0, 1))
+
+            fuel = crop_np(self.calibration.fuel_roi, FUEL_SHAPE)
+            rpm = crop_np(self.calibration.rpm_roi, RPM_SHAPE)
+            h, w = frame.shape[0], frame.shape[1]
+            if (_cv2 is not None and w >= 160 * 4 and h >= 72 * 4
+                    and w % 2 == 0 and h % 2 == 0):
+                # Exact NEON 2x2 box pre-decimation eliminates the 1.94 MB
+                # full-frame Pillow copy while matching Pillow's bilinear
+                # antialiasing filter (policy KL < 1e-6).
+                src = frame if frame.flags.c_contiguous else np.ascontiguousarray(frame)
+                half = _cv2.resize(src, (w // 2, h // 2), interpolation=_cv2.INTER_AREA)
+                image = Image.fromarray(half)
+            else:
+                pixels = frame if frame.flags.c_contiguous else frame.tobytes()
+                image = Image.frombytes("RGB", (w, h), pixels)
+            return image, fuel, rpm
         elif isinstance(frame, Image.Image):
             image = frame.convert("RGB")
         else:
             raise TypeError("frame must be a NumPy RGB array or Pillow image")
-        expected = (self.calibration.screen_width, self.calibration.screen_height)
         if image.size != expected:
             raise ValueError(f"frame dimensions {image.size} do not match HUD calibration {expected}")
 

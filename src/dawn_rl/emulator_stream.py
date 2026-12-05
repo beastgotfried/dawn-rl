@@ -647,9 +647,20 @@ class _CaptureTrace:
 
 
 class _SharedFrame:
+    _SLOT_COUNT = 3
+
     def __init__(self, ctx, width, height, *, diagnostic_trace=False):
         self.width, self.height = width, height
-        self.data = ctx.RawArray("B", width * height * 3)
+        frame_bytes = width * height * 3
+        # Three-slot ring buffer: producer copies 1.94 MB pixels into its private
+        # writing slot and consumer copies out of its pinned reading slot completely
+        # outside self.lock. self.lock only guards nanosecond slot-index swaps,
+        # eliminating shared_frame_lock_timeout stalls during GC or OS preemption.
+        self._slots = tuple(ctx.RawArray("B", frame_bytes) for _ in range(self._SLOT_COUNT))
+        self._slot_meta = tuple(ctx.RawArray("d", 14) for _ in range(self._SLOT_COUNT))
+        # [latest_slot, reading_slot, writing_slot]
+        self._slot_state = ctx.RawArray("i", [-1, -1, 0])
+        self.data = self._slots[0]
         # Capture, receipt, sequence, count, first capture, sequence gaps,
         # decode completion, shared publication, absolute anchor drift.
         # Five optional gRPC callback/iterator measurements follow the original
@@ -702,25 +713,39 @@ class _SharedFrame:
         return out
 
     def publish(self, frame: RawFrame):
+        # Copy full RGB frame and per-frame metadata into the producer's private
+        # writing slot before acquiring self.lock so memory bandwidth never blocks
+        # the consumer or triggers lock timeouts.
+        slot = int(self._slot_state[2])
+        np.frombuffer(self._slots[slot], dtype=np.uint8)[:] = frame.pixels.reshape(-1)
+        slot_meta = self._slot_meta[slot]
+        slot_meta[0:3] = frame.captured_at, frame.received_at, frame.sequence_id
+        slot_meta[6] = frame.decoded_at if frame.decoded_at is not None else math.nan
+        slot_meta[8] = (frame.clock_offset_drift_seconds
+                        if frame.clock_offset_drift_seconds is not None else math.nan)
+        for index, name in enumerate(("grpc_deserialize_started_at", "grpc_deserialize_completed_at",
+                                      "grpc_deserialize_cpu_seconds", "grpc_next_started_at",
+                                      "grpc_iterator_returned_at"), 9):
+            value = getattr(frame, name)
+            slot_meta[index] = value if value is not None else math.nan
         if not self.lock.acquire(timeout=0.05):
             raise RuntimeError("shared frame lock unavailable")
         try:
-            np.frombuffer(self.data, dtype=np.uint8)[:] = frame.pixels.reshape(-1)
             if self.meta[3] == 0:
                 self.meta[4] = frame.captured_at
             else:
                 self.meta[5] += max(0, frame.sequence_id - int(self.meta[2]) - 1)
             self.meta[0:3] = frame.captured_at, frame.received_at, frame.sequence_id
-            self.meta[6] = frame.decoded_at if frame.decoded_at is not None else math.nan
-            self.meta[8] = (frame.clock_offset_drift_seconds
-                            if frame.clock_offset_drift_seconds is not None else math.nan)
-            for index, name in enumerate(("grpc_deserialize_started_at", "grpc_deserialize_completed_at",
-                                          "grpc_deserialize_cpu_seconds", "grpc_next_started_at",
-                                          "grpc_iterator_returned_at"), 9):
-                value = getattr(frame, name)
-                self.meta[index] = value if value is not None else math.nan
             self.meta[3] += 1
-            self.meta[7] = time.monotonic()
+            published_at = time.monotonic()
+            slot_meta[7] = published_at
+            self.meta[7] = published_at
+            self._slot_state[0] = slot
+            reading = int(self._slot_state[1])
+            for candidate in range(self._SLOT_COUNT):
+                if candidate != slot and candidate != reading:
+                    self._slot_state[2] = candidate
+                    break
             self.ready.set()
         finally:
             self.lock.release()
@@ -733,20 +758,33 @@ class _SharedFrame:
             if count == previous_count:
                 self.ready.clear()
                 return None
-            pixels = np.frombuffer(self.data, dtype=np.uint8).reshape(self.height, self.width, 3).copy()
+            slot = int(self._slot_state[0])
+            self._slot_state[1] = slot
+            self.ready.clear()
+        finally:
+            self.lock.release()
+        try:
+            pixels = np.frombuffer(self._slots[slot], dtype=np.uint8).reshape(
+                self.height, self.width, 3).copy()
             pixels.flags.writeable = False
-            frame = RawFrame(pixels, self.meta[0], self.meta[1], int(self.meta[2]),
-                             decoded_at=self.meta[6] if math.isfinite(self.meta[6]) else None,
-                             shared_published_at=self.meta[7], shared_taken_at=time.monotonic(),
-                             clock_offset_drift_seconds=self.meta[8] if math.isfinite(self.meta[8]) else None,
-                             **{name: self.meta[index] if math.isfinite(self.meta[index]) else None
+            meta = tuple(self._slot_meta[slot])
+            frame = RawFrame(pixels, meta[0], meta[1], int(meta[2]),
+                             decoded_at=meta[6] if math.isfinite(meta[6]) else None,
+                             shared_published_at=meta[7], shared_taken_at=time.monotonic(),
+                             clock_offset_drift_seconds=meta[8] if math.isfinite(meta[8]) else None,
+                             **{name: meta[index] if math.isfinite(meta[index]) else None
                                 for index, name in enumerate(("grpc_deserialize_started_at", "grpc_deserialize_completed_at",
                                                               "grpc_deserialize_cpu_seconds", "grpc_next_started_at",
                                                               "grpc_iterator_returned_at"), 9)})
-            self.ready.clear()
             return frame, count
         finally:
-            self.lock.release()
+            if self.lock.acquire(timeout=0.05):
+                try:
+                    self._slot_state[1] = -1
+                finally:
+                    self.lock.release()
+            else:
+                self._slot_state[1] = -1
 
 
 class _Flag:

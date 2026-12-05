@@ -1,0 +1,1048 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>HCR1 Synthetic Physics Game &amp; Frozen-CNN RL Studio</title>
+<style>
+  :root {
+    --bg: #0c1118;
+    --panel: #141c27;
+    --panel2: #1b2534;
+    --border: #2a394e;
+    --text: #e6edf5;
+    --muted: #8fa3bc;
+    --accent: #38bdf8;
+    --green: #22c55e;
+    --amber: #f59e0b;
+    --red: #ef4444;
+    --purple: #a855f7;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    font-size: 13px;
+  }
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 16px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--border);
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .title-block h1 { margin: 0; font-size: 15px; font-weight: 700; letter-spacing: 0.2px; }
+  .title-block .sub { color: var(--muted); font-size: 11px; margin-top: 2px; }
+  .badges { display: flex; gap: 7px; flex-wrap: wrap; }
+  .badge {
+    padding: 4px 9px;
+    border-radius: 999px;
+    background: var(--panel2);
+    border: 1px solid var(--border);
+    font-size: 11px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  .badge.frozen { border-color: #38bdf866; color: var(--accent); }
+  .badge.train { border-color: #22c55e66; color: var(--green); }
+  .badge.warn { border-color: #f59e0b66; color: var(--amber); }
+  .badge.live { border-color: #22c55e; background: #14532d66; color: #86efac; font-weight: 600; }
+
+  main {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 380px;
+    gap: 12px;
+    padding: 12px;
+    max-width: 1620px;
+    margin: 0 auto;
+  }
+  @media (max-width: 1120px) { main { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px;
+  }
+  .card h2 {
+    margin: 0 0 10px 0;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.7px;
+    color: var(--muted);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+  }
+  .canvas-wrap {
+    position: relative;
+    width: 100%;
+    border-radius: 8px;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    background: #6db8ec;
+  }
+  canvas#game { display: block; width: 100%; height: auto; aspect-ratio: 1200 / 540; }
+  .toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 7px;
+    margin-top: 9px;
+    align-items: center;
+  }
+  button, select, input[type="number"] {
+    background: var(--panel2);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 6px 10px;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: #0284c7; border-color: #0ea5e9; font-weight: 600; }
+  button.primary:hover { background: #0369a1; }
+  button.danger { background: #991b1b; border-color: #ef4444; font-weight: 600; }
+  button.active { background: #15803d; border-color: #22c55e; font-weight: 600; }
+  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 7px; }
+  .grid-6 { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
+  @media (max-width: 720px) {
+    .grid-4, .grid-6 { grid-template-columns: repeat(2, 1fr); }
+    .grid-3 { grid-template-columns: 1fr; }
+  }
+  .stat {
+    background: var(--panel2);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 7px 9px;
+  }
+  .stat .k { font-size: 10px; text-transform: uppercase; color: var(--muted); letter-spacing: 0.3px; }
+  .stat .v { font-size: 15px; font-weight: 700; font-family: ui-monospace, monospace; margin-top: 2px; }
+  .stat .s { font-size: 10px; color: var(--muted); margin-top: 1px; font-family: ui-monospace, monospace; }
+  .mini-stat {
+    background: #101722;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 5px 7px;
+  }
+  .mini-stat .k { font-size: 9px; text-transform: uppercase; color: var(--muted); }
+  .mini-stat .v { font-size: 12px; font-weight: 700; font-family: ui-monospace, monospace; margin-top: 1px; }
+
+  .progress-wrap {
+    background: #0f1620;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 12px;
+    margin-bottom: 10px;
+  }
+  .progress-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 6px;
+  }
+  .pct-big { font-size: 20px; font-weight: 800; font-family: ui-monospace, monospace; color: var(--accent); }
+  .progress-meta { font-size: 11px; color: var(--muted); font-family: ui-monospace, monospace; }
+  .progress-track {
+    height: 10px;
+    background: #090e15;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    overflow: hidden;
+  }
+  .progress-fill {
+    height: 100%;
+    background: linear-gradient(90deg, #0284c7, #22c55e);
+    width: 0%;
+    transition: width 0.25s ease;
+  }
+  .progress-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 8px;
+  }
+  .tag {
+    font-size: 10px;
+    font-family: ui-monospace, monospace;
+    background: var(--panel2);
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    padding: 3px 7px;
+    color: #cbd5e1;
+  }
+  .tag b { color: var(--accent); font-weight: 600; }
+
+  .kv-list { display: flex; flex-direction: column; gap: 5px; }
+  .kv-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 11px;
+    padding-bottom: 5px;
+    border-bottom: 1px solid #1f2b3d;
+  }
+  .kv-row:last-child { border-bottom: none; padding-bottom: 0; }
+  .kv-row .k { color: var(--muted); }
+  .kv-row .v { font-family: ui-monospace, monospace; text-align: right; word-break: break-all; }
+
+  .prob-bar-wrap { margin-top: 8px; display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+  .prob-box { background: var(--panel2); border: 1px solid var(--border); border-radius: 7px; padding: 6px 8px; }
+  .prob-track { height: 7px; background: #0b1016; border-radius: 4px; overflow: hidden; margin-top: 5px; }
+  .prob-fill { height: 100%; transition: width 0.08s linear; }
+
+  .slider-row {
+    display: grid;
+    grid-template-columns: 120px 1fr 50px;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 6px;
+  }
+  .slider-row label { color: var(--muted); font-size: 11px; }
+  .slider-row input[type="range"] { width: 100%; accent-color: var(--accent); }
+  .slider-row .val { text-align: right; font-family: ui-monospace, monospace; font-size: 11px; }
+  .stack { display: flex; flex-direction: column; gap: 12px; }
+  .chart-box {
+    background: #0c1117;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px;
+  }
+  .chart-title { font-size: 11px; color: var(--muted); margin-bottom: 4px; display: flex; justify-content: space-between; gap: 6px; }
+  svg.spark { width: 100%; height: 105px; display: block; }
+  .keys-hint { color: var(--muted); font-size: 11px; margin-left: auto; }
+  .log-box {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11px;
+    background: #0b1016;
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 8px;
+    max-height: 150px;
+    overflow-y: auto;
+    color: #cbd5e1;
+    margin-top: 8px;
+    white-space: pre-wrap;
+  }
+  .good { color: var(--green); }
+  .warn { color: var(--amber); }
+  .bad { color: var(--red); }
+</style>
+</head>
+<body>
+<header>
+  <div class="title-block">
+    <h1>HCR1 Synthetic Physics Game &amp; Frozen-CNN RL Studio</h1>
+    <div class="sub">Real HCR1 APK v1.73.3 Box2D physics (g=-10, 6.5 kg Jeep, Countryside sprites) + exact v8 24-dim telemetry &amp; reward</div>
+  </div>
+  <div class="badges">
+    <span class="badge" id="badge-run-state">IDLE</span>
+    <span class="badge frozen" id="badge-frozen">Frozen CNN: Loading...</span>
+    <span class="badge train" id="badge-trainable">Decision Head: ...</span>
+    <span class="badge" id="badge-version">Policy: ...</span>
+    <span class="badge warn" id="badge-bank">Visual Bank: ...</span>
+  </div>
+</header>
+
+<main>
+  <section class="stack">
+    <!-- INTERACTIVE ARENA -->
+    <div class="card">
+      <h2>
+        <span>Interactive HCR1 Arena (60 Hz Box2D Physics / 10 Hz Control)</span>
+        <span id="term-status" style="color: var(--green);">AI DRIVING</span>
+      </h2>
+      <div class="canvas-wrap">
+        <canvas id="game" width="1200" height="540"></canvas>
+      </div>
+      <div class="toolbar">
+        <button id="btn-human">Human Play</button>
+        <button id="btn-ai" class="active">Watch AI Policy</button>
+        <button id="btn-det">Stochastic</button>
+        <button id="btn-reset" class="primary">Reset Run (R)</button>
+        <select id="sel-engine">
+          <option value="box2d">Box2D Physics (HCR1)</option>
+          <option value="spring">Spring Physics (Legacy)</option>
+        </select>
+        <select id="sel-mode">
+          <option value="real_hcr1_700_840">Real HCR1 700-840m Trace</option>
+          <option value="real_hcr1_harder">Real HCR1 700-840m Harder</option>
+          <option value="real_700_840_curriculum">Real 700-840m Mix</option>
+          <option value="steep_bowl_escape">Steep Bowl Escape (Stuck)</option>
+          <option value="double_bump_traps">Double-Bump Steep Wall (750m)</option>
+          <option value="escape_and_bumps">Escape &amp; Bumps Mix</option>
+          <option value="hard_hills_500m">Hard Hills 500m+</option>
+          <option value="double_crest_traps">Double Crest Traps</option>
+          <option value="low_fuel_climbs">Low-Fuel Climbs</option>
+          <option value="air_balance_jumps">Air Balance Jumps</option>
+          <option value="countryside_full">Countryside Full</option>
+          <option value="mixed_curriculum">Mixed Curriculum</option>
+        </select>
+        <label style="color:var(--muted);font-size:11px;">Seed <input id="inp-seed" type="number" value="101" style="width:70px;" /></label>
+        <label style="color:var(--muted);font-size:11px;">Speed
+          <select id="sel-speed">
+            <option value="1">1x</option>
+            <option value="2">2x</option>
+            <option value="4">4x</option>
+          </select>
+        </label>
+        <span class="keys-hint">A/Left = Brake · D/Right = Gas · R = Reset</span>
+      </div>
+
+      <div class="grid-3" style="margin-top:9px;">
+        <div class="stat"><div class="k">Distance / Virtual</div><div class="v" id="st-dist">0.0 m</div><div class="s" id="st-maxdist">max 0.0 m · refuels 0</div></div>
+        <div class="stat"><div class="k">Pitch / Terrain Err</div><div class="v" id="st-pitch">0.0°</div><div class="s" id="st-slopes">under 0° · ahead 0°</div></div>
+        <div class="stat"><div class="k">Episode Return / Value</div><div class="v" id="st-ret">0.00</div><div class="s" id="st-phase">phase: grounded</div></div>
+      </div>
+
+      <div class="prob-bar-wrap">
+        <div class="prob-box">
+          <div style="display:flex;justify-content:space-between;font-size:11px;"><span>COAST (0)</span><span id="p0-txt">0%</span></div>
+          <div class="prob-track"><div class="prob-fill" id="p0-bar" style="width:0%;background:#94a3b8;"></div></div>
+        </div>
+        <div class="prob-box">
+          <div style="display:flex;justify-content:space-between;font-size:11px;"><span>GAS / ACCEL (1)</span><span id="p1-txt">0%</span></div>
+          <div class="prob-track"><div class="prob-fill" id="p1-bar" style="width:0%;background:#22c55e;"></div></div>
+        </div>
+        <div class="prob-box">
+          <div style="display:flex;justify-content:space-between;font-size:11px;"><span>BRAKE / REV (2)</span><span id="p2-txt">0%</span></div>
+          <div class="prob-track"><div class="prob-fill" id="p2-bar" style="width:0%;background:#ef4444;"></div></div>
+        </div>
+      </div>
+
+      <!-- LIVE 24-DIM TELEMETRY STRIP -->
+      <div class="grid-6" style="margin-top:8px;">
+        <div class="mini-stat"><div class="k">Speed</div><div class="v" id="tel-spd">0.0 m/s</div></div>
+        <div class="mini-stat"><div class="k">Fuel</div><div class="v" id="tel-fuel">100%</div></div>
+        <div class="mini-stat"><div class="k">Airborne</div><div class="v" id="tel-air">NO</div></div>
+        <div class="mini-stat"><div class="k">Clearance</div><div class="v" id="tel-clr">0.00 r</div></div>
+        <div class="mini-stat"><div class="k">Ang Vel</div><div class="v" id="tel-av">0.0°/s</div></div>
+        <div class="mini-stat"><div class="k">No Progress</div><div class="v" id="tel-noprog">0.0 s</div></div>
+      </div>
+    </div>
+
+    <!-- TRAINING MISSION CONTROL & PROGRESS -->
+    <div class="card">
+      <h2>
+        <span>Frozen-CNN Synthetic RL Training Progress &amp; Diagnostics</span>
+        <span id="train-state-label" style="color:var(--muted);">IDLE</span>
+      </h2>
+
+      <div class="progress-wrap">
+        <div class="progress-top">
+          <div>
+            <span class="pct-big" id="tr-pct">0.0%</span>
+            <span class="progress-meta" id="tr-upd-count" style="margin-left:10px;">0 / 0 updates</span>
+            <span class="progress-meta" id="tr-step-count" style="margin-left:10px;">0 / 0 steps</span>
+          </div>
+          <div class="progress-meta" id="tr-time-eta">Elapsed 0.0s · ETA —</div>
+        </div>
+        <div class="progress-track"><div class="progress-fill" id="tr-progress-bar"></div></div>
+        <div class="progress-tags" id="tr-active-tags">
+          <span class="tag">Stage: <b id="tag-mode">—</b></span>
+          <span class="tag">Engine: <b id="tag-engine">box2d</b></span>
+          <span class="tag">Difficulty: <b id="tag-diff">—</b></span>
+          <span class="tag">Domain Rand: <b id="tag-dr">—</b></span>
+          <span class="tag">LR: <b id="tag-lr">—</b></span>
+          <span class="tag">Throughput: <b id="tag-sps">—</b></span>
+        </div>
+      </div>
+
+      <!-- LIVE PPO DIAGNOSTIC KPI TILES -->
+      <div class="grid-4" style="margin-bottom:10px;">
+        <div class="stat"><div class="k">Exact KL (target 0.025)</div><div class="v" id="kpi-kl">—</div><div class="s" id="kpi-epochs">epochs: — · clip: —</div></div>
+        <div class="stat"><div class="k">Entropy / Grad Norm</div><div class="v" id="kpi-ent">—</div><div class="s" id="kpi-gnorm">grad_norm: —</div></div>
+        <div class="stat"><div class="k">Value Loss / Expl. Var</div><div class="v" id="kpi-vloss">—</div><div class="s" id="kpi-ev">EV: —</div></div>
+        <div class="stat"><div class="k">Rollout Action Split</div><div class="v" id="kpi-act-gas">—</div><div class="s" id="kpi-act-all">C — · G — · B —</div></div>
+      </div>
+
+      <div class="grid-3">
+        <div class="chart-box">
+          <div class="chart-title"><span>Median &amp; Max Distance (m)</span><span id="lbl-dist-latest">-</span></div>
+          <svg class="spark" id="chart-dist" viewBox="0 0 360 105"></svg>
+        </div>
+        <div class="chart-box">
+          <div class="chart-title"><span>Flip Rate &amp; Bad-TD (%)</span><span id="lbl-flip-latest">-</span></div>
+          <svg class="spark" id="chart-flip" viewBox="0 0 360 105"></svg>
+        </div>
+        <div class="chart-box">
+          <div class="chart-title"><span>Mean Return &amp; Exact KL</span><span id="lbl-ret-latest">-</span></div>
+          <svg class="spark" id="chart-ret" viewBox="0 0 360 105"></svg>
+        </div>
+      </div>
+      <div class="log-box" id="train-log">Ready. Pick a curriculum and click Start Training to train only the 10,436 decision-layer parameters while the 1,625,840-parameter visual CNN stays frozen.</div>
+    </div>
+  </section>
+
+  <!-- RIGHT SIDEBAR -->
+  <aside class="stack">
+    <!-- CURRENT MODEL & LINEAGE CARD -->
+    <div class="card">
+      <h2>
+        <span>Current Model &amp; Lineage</span>
+        <span id="mdl-integrity" class="good" style="font-size:10px;">CNN VERIFIED</span>
+      </h2>
+      <div class="kv-list">
+        <div class="kv-row"><span class="k">Base Checkpoint</span><span class="v" id="mdl-base-ckpt">—</span></div>
+        <div class="kv-row"><span class="k">Current Policy</span><span class="v" id="mdl-version">—</span></div>
+        <div class="kv-row"><span class="k">Frozen Visual CNN</span><span class="v" id="mdl-frozen">1,625,840 (99.36%)</span></div>
+        <div class="kv-row"><span class="k">Trainable Decision</span><span class="v" id="mdl-trainable">10,436 (0.64%)</span></div>
+        <div class="kv-row"><span class="k">Trainable Layers</span><span class="v" id="mdl-layers">telemetry_encoder, policy_head, value_head</span></div>
+        <div class="kv-row"><span class="k">Visual SHA-256</span><span class="v" id="mdl-sha">—</span></div>
+        <div class="kv-row"><span class="k">Lifetime Transitions</span><span class="v" id="mdl-trans">—</span></div>
+        <div class="kv-row"><span class="k">Lifetime Opt Steps</span><span class="v" id="mdl-optsteps">—</span></div>
+        <div class="kv-row"><span class="k">Real Visual Bank</span><span class="v" id="mdl-bank">—</span></div>
+        <div class="kv-row"><span class="k">Last Saved .pt</span><span class="v good" id="mdl-saved">—</span></div>
+      </div>
+    </div>
+
+    <!-- TRAINING CONTROLS -->
+    <div class="card">
+      <h2><span>Frozen-CNN PPO Training Controls</span></h2>
+      <div class="slider-row">
+        <label>Curriculum</label>
+        <select id="tr-mode" style="grid-column: span 2;">
+          <option value="real_700_840_curriculum">Real 700-840m Mix (Repaired)</option>
+          <option value="real_hcr1_700_840">Real HCR1 700-840m Trace</option>
+          <option value="real_hcr1_harder">Real HCR1 700-840m Harder</option>
+          <option value="escape_and_bumps">Escape &amp; Bumps Mix</option>
+          <option value="steep_bowl_escape">Steep Bowl Escape (Stuck)</option>
+          <option value="double_bump_traps">Double-Bump Steep Wall (750m)</option>
+          <option value="mixed_curriculum">Mixed Hard Curriculum</option>
+          <option value="hard_hills_500m">Hard Hills 500m+</option>
+          <option value="double_crest_traps">Double Crest Traps</option>
+          <option value="low_fuel_climbs">Low-Fuel Climbs</option>
+          <option value="air_balance_jumps">Air Balance Jumps</option>
+          <option value="countryside_full">Countryside Full</option>
+        </select>
+      </div>
+      <div class="slider-row">
+        <label>PPO Updates</label>
+        <input id="tr-updates" type="range" min="5" max="150" step="5" value="30" />
+        <span class="val" id="tr-updates-v">30</span>
+      </div>
+      <div class="slider-row">
+        <label>Steps / Update</label>
+        <input id="tr-steps" type="range" min="512" max="4096" step="256" value="2048" />
+        <span class="val" id="tr-steps-v">2048</span>
+      </div>
+      <div class="slider-row">
+        <label>Hill Difficulty</label>
+        <input id="tr-diff" type="range" min="0.7" max="1.5" step="0.05" value="1.05" />
+        <span class="val" id="tr-diff-v">1.05</span>
+      </div>
+      <div class="slider-row">
+        <label>Domain Rand</label>
+        <input id="tr-dr" type="range" min="0.0" max="0.25" step="0.01" value="0.12" />
+        <span class="val" id="tr-dr-v">12%</span>
+      </div>
+      <div class="slider-row">
+        <label>Learning Rate</label>
+        <input id="tr-lr" type="range" min="0.5" max="6.0" step="0.25" value="2.0" />
+        <span class="val" id="tr-lr-v">2.0e-4</span>
+      </div>
+      <div class="toolbar" style="margin-top:8px;">
+        <button id="btn-train-start" class="primary" style="flex:1;">Start Training</button>
+        <button id="btn-train-stop" class="danger">Stop</button>
+        <button id="btn-train-save">Save .pt</button>
+      </div>
+    </div>
+
+    <!-- PHYSICS TUNER -->
+    <div class="card">
+      <h2><span>HCR1 Car Upgrades &amp; Physics Tuner</span></h2>
+      <div class="slider-row">
+        <label>Engine (1-13)</label>
+        <input id="ph-engine" type="range" min="1" max="13" step="1" value="7" />
+        <span class="val" id="ph-engine-v">7</span>
+      </div>
+      <div class="slider-row">
+        <label>Suspension (1-14)</label>
+        <input id="ph-susp" type="range" min="1" max="14" step="1" value="9" />
+        <span class="val" id="ph-susp-v">9</span>
+      </div>
+      <div class="slider-row">
+        <label>Tires (1-16)</label>
+        <input id="ph-tires" type="range" min="1" max="16" step="1" value="9" />
+        <span class="val" id="ph-tires-v">9</span>
+      </div>
+      <div class="slider-row">
+        <label>4WD (1-10)</label>
+        <input id="ph-awd" type="range" min="1" max="10" step="1" value="10" />
+        <span class="val" id="ph-awd-v">10</span>
+      </div>
+      <div class="slider-row">
+        <label>Gravity (m/s²)</label>
+        <input id="ph-grav" type="range" min="6.0" max="18.0" step="0.2" value="10.0" />
+        <span class="val" id="ph-grav-v">10.0</span>
+      </div>
+      <div class="slider-row">
+        <label>Air Torque</label>
+        <input id="ph-air" type="range" min="2.0" max="9.0" step="0.2" value="4.9" />
+        <span class="val" id="ph-air-v">4.9</span>
+      </div>
+      <div class="slider-row">
+        <label>Tire Grip</label>
+        <input id="ph-grip" type="range" min="0.4" max="1.6" step="0.04" value="0.72" />
+        <span class="val" id="ph-grip-v">0.72</span>
+      </div>
+      <div class="toolbar">
+        <button id="btn-apply-phys" class="primary" style="flex:1;">Apply Physics</button>
+        <button id="btn-save-phys">Save JSON</button>
+      </div>
+    </div>
+  </aside>
+</main>
+
+<script>
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+
+const SPRITES = {};
+let groundPattern = null;
+for (const name of ["jeep", "wheel", "head", "torso", "fuel", "sky", "ground", "surface"]) {
+  const img = new Image();
+  img.onload = () => {
+    SPRITES[name] = img;
+    if (name === "ground") {
+      try { groundPattern = ctx.createPattern(img, "repeat"); } catch (e) {}
+    }
+  };
+  img.src = `/sprites/${name}.png`;
+}
+
+let controlMode = "ai"; // Default to Watch AI Policy
+let deterministic = false;
+let keys = { left: false, right: false };
+let snap = null;
+let lastPolicy = null;
+let lastReward = null;
+let lastTelemetry = null;
+let stepping = false;
+let autoResetTimer = 0;
+
+async function api(path, body = null) {
+  const opts = body === null
+    ? { method: "GET" }
+    : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
+  const res = await fetch(path, opts);
+  return await res.json();
+}
+
+function getHumanAction() {
+  if (keys.right && !keys.left) return 1;
+  if (keys.left && !keys.right) return 2;
+  return 0;
+}
+
+async function resetSim(randomizeSeed = false) {
+  const mode = document.getElementById("sel-mode").value;
+  const engine = document.getElementById("sel-engine").value;
+  const seedEl = document.getElementById("inp-seed");
+  if (randomizeSeed) seedEl.value = Math.floor(Math.random() * 90000 + 100);
+  const diff = parseFloat(document.getElementById("tr-diff").value);
+  const res = await api("/api/sim/reset", { mode, engine, seed: parseInt(seedEl.value, 10) || 101, difficulty_scale: diff });
+  snap = res.snapshot;
+  lastTelemetry = res.telemetry;
+  lastPolicy = null;
+  lastReward = res.reward_info;
+  autoResetTimer = 0;
+  updateHud();
+  drawScene();
+}
+
+function updateHud() {
+  if (!snap) return;
+  const st = document.getElementById("term-status");
+  if (snap.terminated) {
+    st.textContent = "TERMINATED (" + (snap.termination_cause || "end").toUpperCase() + ")";
+    st.style.color = "var(--red)";
+  } else {
+    st.textContent = controlMode === "ai" ? "AI DRIVING (FROZEN CNN)" : "HUMAN PLAY";
+    st.style.color = "var(--green)";
+  }
+  document.getElementById("st-dist").textContent =
+    `${snap.distance_m.toFixed(1)} m (v${snap.virtual_distance_m.toFixed(0)}m)`;
+  document.getElementById("st-maxdist").textContent =
+    `max ${snap.max_distance_m.toFixed(1)} m · refuels ${snap.refuels_collected || 0}`;
+  const pe = lastReward && lastReward.pitch_vs_terrain_deg != null ? lastReward.pitch_vs_terrain_deg.toFixed(1) + "°" : "-";
+  document.getElementById("st-pitch").textContent = `${snap.body_angle_deg.toFixed(1)}° / err ${pe}`;
+  const ret = lastReward && lastReward.episode_summary ? lastReward.episode_summary.episode_return.toFixed(2) : "0.00";
+  const val = lastPolicy ? ` / V=${lastPolicy.value.toFixed(2)}` : "";
+  document.getElementById("st-ret").textContent = ret + val;
+  document.getElementById("st-phase").textContent =
+    `phase: ${(lastReward && lastReward.air_balance_phase) || "grounded"} · track: ${snap.terrain_mode}`;
+
+  if (lastTelemetry && lastTelemetry.length >= 24) {
+    const su = (lastTelemetry[20] * 45).toFixed(0);
+    const sa = (lastTelemetry[21] * 45).toFixed(0);
+    document.getElementById("st-slopes").textContent = `under ${su}° · ahead ${sa}°`;
+    document.getElementById("tel-spd").textContent = `${(lastTelemetry[7] * 20).toFixed(1)} m/s`;
+    document.getElementById("tel-fuel").textContent = `${Math.round(snap.fuel * 100)}%`;
+    const isAir = lastTelemetry[16] > 0.5;
+    const airEl = document.getElementById("tel-air");
+    airEl.textContent = isAir ? `YES (${(lastTelemetry[19] * 2).toFixed(1)}s)` : "NO";
+    airEl.style.color = isAir ? "var(--amber)" : "var(--green)";
+    document.getElementById("tel-clr").textContent = `${(lastTelemetry[17] * 4).toFixed(2)} r`;
+    document.getElementById("tel-av").textContent = `${(lastTelemetry[2] * 180).toFixed(0)}°/s`;
+    document.getElementById("tel-noprog").textContent = `${(lastTelemetry[10] * 5).toFixed(1)} s`;
+  }
+
+  let probs = [0, 0, 0];
+  if (controlMode === "ai" && lastPolicy) {
+    probs = lastPolicy.probs;
+  } else {
+    probs[getHumanAction()] = 1.0;
+  }
+  for (let i = 0; i < 3; i++) {
+    const pct = Math.round(probs[i] * 100);
+    document.getElementById(`p${i}-txt`).textContent = `${pct}%`;
+    document.getElementById(`p${i}-bar`).style.width = `${pct}%`;
+  }
+}
+
+function drawScene() {
+  const W = canvas.width, H = canvas.height;
+  ctx.clearRect(0, 0, W, H);
+  if (!snap) return;
+
+  if (SPRITES.sky) {
+    ctx.drawImage(SPRITES.sky, 0, 0, W, H);
+  } else {
+    const sky = ctx.createLinearGradient(0, 0, 0, H);
+    sky.addColorStop(0, "#4ea7e8");
+    sky.addColorStop(0.65, "#99d4f7");
+    sky.addColorStop(1, "#d7eefc");
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, W, H);
+  }
+
+  const ppm = 26.0;
+  const camX = snap.x + 6.5;
+  const camY = snap.y + 1.2;
+  const sx = (wx) => W * 0.28 + (wx - camX + 6.5) * ppm;
+  const sy = (wy) => H * 0.58 - (wy - camY) * ppm;
+
+  ctx.fillStyle = "rgba(88, 165, 108, 0.38)";
+  ctx.beginPath();
+  ctx.moveTo(0, H);
+  for (let px = 0; px <= W; px += 24) {
+    const wx = camX * 0.25 + px / 22;
+    const hy = H * 0.58 - Math.sin(wx * 0.14) * 42 - Math.cos(wx * 0.07) * 28;
+    ctx.lineTo(px, hy);
+  }
+  ctx.lineTo(W, H);
+  ctx.closePath();
+  ctx.fill();
+
+  const pts = snap.terrain.points || [];
+  if (pts.length > 1) {
+    ctx.beginPath();
+    ctx.moveTo(sx(pts[0][0]), H + 40);
+    for (const [tx, ty] of pts) ctx.lineTo(sx(tx), sy(ty));
+    ctx.lineTo(sx(pts[pts.length - 1][0]), H + 40);
+    ctx.closePath();
+    if (groundPattern) {
+      ctx.save();
+      ctx.translate(-((camX * ppm) % 1024), (camY * ppm) % 1024);
+      ctx.fillStyle = groundPattern;
+      ctx.fill();
+      ctx.restore();
+    } else {
+      const earth = ctx.createLinearGradient(0, H * 0.35, 0, H);
+      earth.addColorStop(0, "#7c4a26");
+      earth.addColorStop(1, "#4a2a14");
+      ctx.fillStyle = earth;
+      ctx.fill();
+    }
+
+    ctx.beginPath();
+    for (let i = 0; i < pts.length; i++) {
+      const x = sx(pts[i][0]), y = sy(pts[i][1]);
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.strokeStyle = "#2b7a24";
+    ctx.lineWidth = 14;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.stroke();
+    ctx.strokeStyle = "#52c43a";
+    ctx.lineWidth = 7;
+    ctx.stroke();
+
+    const minM = Math.floor((snap.x - 15) / 50) * 50;
+    const maxM = Math.ceil((snap.x + 35) / 50) * 50;
+    ctx.font = "bold 12px ui-monospace, monospace";
+    for (let m = Math.max(0, minM); m <= maxM; m += 50) {
+      let gy = 0;
+      for (const [tx, ty] of pts) { if (tx >= m) { gy = ty; break; } }
+      const mx = sx(m), my = sy(gy);
+      ctx.strokeStyle = "#d6c3a5";
+      ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(mx, my); ctx.lineTo(mx, my - 30); ctx.stroke();
+      ctx.fillStyle = "#fef3c7";
+      ctx.fillRect(mx - 24, my - 48, 48, 19);
+      ctx.strokeStyle = "#92400e"; ctx.lineWidth = 1.5;
+      ctx.strokeRect(mx - 24, my - 48, 48, 19);
+      ctx.fillStyle = "#1e293b";
+      ctx.textAlign = "center";
+      ctx.fillText(`${Math.round(m + (snap.terrain.virtual_distance_offset_m || 0))}m`, mx, my - 34);
+    }
+  }
+
+  for (const can of (snap.terrain.fuel_cans || [])) {
+    if (can.collected) continue;
+    const cx = sx(can.x), cy = sy(can.y);
+    if (SPRITES.fuel) {
+      ctx.drawImage(SPRITES.fuel, cx - 19, cy - 22, 38, 38);
+    } else {
+      ctx.fillStyle = "#dc2626";
+      ctx.fillRect(cx - 13, cy - 16, 26, 30);
+    }
+  }
+
+  const cx = sx(snap.x), cy = sy(snap.y);
+  const rw = [sx(snap.rear_wheel[0]), sy(snap.rear_wheel[1])];
+  const fw = [sx(snap.front_wheel[0]), sy(snap.front_wheel[1])];
+  ctx.strokeStyle = "#64748b";
+  ctx.lineWidth = 5;
+  ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(rw[0], rw[1]); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(fw[0], fw[1]); ctx.stroke();
+
+  const trPos = snap.torso ? [sx(snap.torso[0]), sy(snap.torso[1])] : null;
+  const hdPos = [sx(snap.head[0]), sy(snap.head[1])];
+  const trAng = snap.torso_angle != null ? snap.torso_angle : snap.theta;
+  const hdAng = snap.head_angle != null ? snap.head_angle : snap.theta;
+  if (trPos) {
+    ctx.save();
+    ctx.translate(trPos[0], trPos[1]);
+    ctx.rotate(-trAng);
+    if (SPRITES.torso) ctx.drawImage(SPRITES.torso, -16, -22, 32, 38);
+    else { ctx.fillStyle = "#2563eb"; ctx.fillRect(-10, -14, 20, 28); }
+    ctx.restore();
+  }
+  ctx.save();
+  ctx.translate(hdPos[0], hdPos[1]);
+  ctx.rotate(-hdAng);
+  const hr = snap.head_radius * ppm;
+  if (SPRITES.head) ctx.drawImage(SPRITES.head, -hr * 1.35, -hr * 1.45, hr * 2.7, hr * 2.7);
+  else { ctx.fillStyle = "#fde68a"; ctx.beginPath(); ctx.arc(0, 0, hr, 0, Math.PI * 2); ctx.fill(); }
+  ctx.restore();
+
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(-snap.theta);
+  if (SPRITES.jeep) {
+    const jw = 3.55 * ppm, jh = 1.78 * ppm;
+    ctx.drawImage(SPRITES.jeep, -jw * 0.50, -jh * 0.56, jw, jh);
+  } else {
+    ctx.fillStyle = "#d92626";
+    ctx.beginPath(); ctx.roundRect(-1.52 * ppm, -0.34 * ppm, 3.04 * ppm, 0.72 * ppm, 7); ctx.fill();
+  }
+  ctx.restore();
+
+  const wr = snap.wheel_radius * ppm;
+  const rAng = snap.rear_wheel_angle != null ? snap.rear_wheel_angle : snap.wheel_angle;
+  const fAng = snap.front_wheel_angle != null ? snap.front_wheel_angle : snap.wheel_angle;
+  for (const [wx, wy, ang, grounded] of [[rw[0], rw[1], rAng, snap.rear_grounded], [fw[0], fw[1], fAng, snap.front_grounded]]) {
+    ctx.save();
+    ctx.translate(wx, wy);
+    ctx.rotate(ang);
+    if (SPRITES.wheel) ctx.drawImage(SPRITES.wheel, -wr * 1.08, -wr * 1.08, wr * 2.16, wr * 2.16);
+    else { ctx.fillStyle = "#1e293b"; ctx.beginPath(); ctx.arc(0, 0, wr, 0, Math.PI * 2); ctx.fill(); }
+    if (grounded) {
+      ctx.strokeStyle = "rgba(34, 197, 94, 0.75)";
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(0, 0, wr * 1.06, 0, Math.PI * 2); ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  ctx.fillStyle = "rgba(15, 20, 27, 0.75)";
+  ctx.beginPath(); ctx.roundRect(18, 14, 244, 44, 8); ctx.fill();
+  ctx.fillStyle = "#e2e8f0"; ctx.font = "bold 12px ui-monospace, monospace"; ctx.textAlign = "left";
+  ctx.fillText(`FUEL ${Math.round(snap.fuel * 100)}%   ${snap.distance_m.toFixed(0)}m`, 28, 32);
+  ctx.fillStyle = "#1e293b"; ctx.fillRect(28, 38, 222, 12);
+  ctx.fillStyle = snap.fuel > 0.28 ? "#22c55e" : (snap.fuel > 0.14 ? "#f59e0b" : "#ef4444");
+  ctx.fillRect(28, 38, Math.max(0, 222 * snap.fuel), 12);
+
+  const actNow = (controlMode === "ai" && lastPolicy) ? lastPolicy.action : getHumanAction();
+  ctx.fillStyle = actNow === 2 ? "rgba(239,68,68,0.88)" : "rgba(30,41,59,0.75)";
+  ctx.beginPath(); ctx.roundRect(24, H - 84, 96, 62, 10); ctx.fill();
+  ctx.fillStyle = "#fff"; ctx.textAlign = "center"; ctx.font = "bold 13px sans-serif";
+  ctx.fillText("BRAKE", 72, H - 48);
+
+  ctx.fillStyle = actNow === 1 ? "rgba(34,197,94,0.88)" : "rgba(30,41,59,0.75)";
+  ctx.beginPath(); ctx.roundRect(W - 120, H - 84, 96, 62, 10); ctx.fill();
+  ctx.fillStyle = "#fff";
+  ctx.fillText("GAS", W - 72, H - 48);
+}
+
+async function tickLoop() {
+  if (!stepping && snap) {
+    stepping = true;
+    try {
+      if (snap.terminated) {
+        if (controlMode === "ai") {
+          autoResetTimer += 1;
+          if (autoResetTimer >= 12) await resetSim(true);
+        }
+      } else {
+        const speed = parseInt(document.getElementById("sel-speed").value, 10) || 1;
+        const res = await api("/api/sim/step", {
+          use_policy: controlMode === "ai",
+          deterministic,
+          action: getHumanAction(),
+          steps: speed,
+        });
+        snap = res.snapshot;
+        lastTelemetry = res.telemetry;
+        lastPolicy = res.policy;
+        lastReward = res.reward_info;
+        updateHud();
+        drawScene();
+      }
+    } catch (e) {} finally { stepping = false; }
+  }
+  setTimeout(tickLoop, 90);
+}
+
+function drawSpark(svgId, seriesList, yMinOpt = null, yMaxOpt = null) {
+  const svg = document.getElementById(svgId);
+  const W = 360, H = 105, pad = 10;
+  const allVals = seriesList.flatMap(s => s.data).filter(v => Number.isFinite(v));
+  if (allVals.length === 0) {
+    svg.innerHTML = `<text x="180" y="56" text-anchor="middle" fill="#64748b" font-size="11">No updates yet</text>`;
+    return;
+  }
+  const lo = yMinOpt !== null ? yMinOpt : Math.min(...allVals);
+  const hi = yMaxOpt !== null ? yMaxOpt : Math.max(...allVals, lo + 1e-6);
+  const span = Math.max(1e-6, hi - lo);
+  let out = `<line x1="${pad}" y1="${H-pad}" x2="${W-pad}" y2="${H-pad}" stroke="#1e293b" stroke-width="1"/>`;
+  out += `<line x1="${pad}" y1="${pad}" x2="${W-pad}" y2="${pad}" stroke="#1e293b" stroke-width="1" stroke-dasharray="3 3"/>`;
+  for (const s of seriesList) {
+    const n = s.data.length;
+    if (n === 0) continue;
+    const pts = s.data.map((v, i) => {
+      const x = n === 1 ? W / 2 : pad + (i / (n - 1)) * (W - 2 * pad);
+      const y = H - pad - ((v - lo) / span) * (H - 2 * pad);
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    }).join(" ");
+    out += `<polyline fill="none" stroke="${s.color}" stroke-width="2" points="${pts}" />`;
+  }
+  svg.innerHTML = out;
+}
+
+function fmtSec(s) {
+  if (s == null || !Number.isFinite(s)) return "—";
+  if (s < 60) return `${s.toFixed(1)}s`;
+  const m = Math.floor(s / 60);
+  const r = Math.round(s % 60);
+  return `${m}m ${r}s`;
+}
+
+async function pollStatus() {
+  try {
+    const st = await api("/api/status");
+    const runBadge = document.getElementById("badge-run-state");
+    const ts = document.getElementById("train-state-label");
+    const prog = st.progress || {};
+    if (st.training_active) {
+      runBadge.textContent = `TRAINING ${prog.percent || 0}%`;
+      runBadge.className = "badge live";
+      ts.textContent = `ACTIVE · ${prog.percent || 0}% COMPLETE`;
+      ts.style.color = "var(--green)";
+    } else if ((prog.updates_target || 0) > 0 && prog.updates_done >= prog.updates_target) {
+      runBadge.textContent = "COMPLETED 100%";
+      runBadge.className = "badge train";
+      ts.textContent = "COMPLETED (100%)";
+      ts.style.color = "var(--accent)";
+    } else {
+      runBadge.textContent = "IDLE";
+      runBadge.className = "badge";
+      ts.textContent = "IDLE";
+      ts.style.color = "var(--muted)";
+    }
+
+    if (st.trainer_ready && st.param_counts) {
+      const fp = st.param_counts.frozen_parameters;
+      const tp = st.param_counts.trainable_parameters;
+      const tot = fp + tp;
+      document.getElementById("badge-frozen").textContent = `Frozen CNN: ${fp.toLocaleString()} (${st.visual_backbone_sha256})`;
+      document.getElementById("badge-trainable").textContent = `Trainable: ${tp.toLocaleString()}`;
+      document.getElementById("badge-version").textContent = `Policy: v${st.policy_version}`;
+      const frames = st.visual_bank_info ? st.visual_bank_info.frame_count : 0;
+      document.getElementById("badge-bank").textContent = `Visual Bank: ${frames} real frames`;
+
+      // Model & lineage card
+      document.getElementById("mdl-base-ckpt").textContent = st.checkpoint_name || st.checkpoint_path || "—";
+      document.getElementById("mdl-version").textContent = `v${st.policy_version}`;
+      document.getElementById("mdl-frozen").textContent = `${fp.toLocaleString()} (${(100*fp/tot).toFixed(2)}%)`;
+      document.getElementById("mdl-trainable").textContent = `${tp.toLocaleString()} (${(100*tp/tot).toFixed(2)}%)`;
+      document.getElementById("mdl-layers").textContent = (st.trainable_modules || []).join(", ");
+      document.getElementById("mdl-sha").textContent = st.visual_backbone_sha256 || "—";
+      const lc = st.lineage_counters || {};
+      document.getElementById("mdl-trans").textContent = lc.transitions_processed != null ? lc.transitions_processed.toLocaleString() : "—";
+      document.getElementById("mdl-optsteps").textContent = lc.optimizer_steps != null ? lc.optimizer_steps.toLocaleString() : "—";
+      document.getElementById("mdl-bank").textContent = st.visual_bank_info
+        ? `${frames} frames (norm ${(st.visual_bank_info.feature_mean_norm || 0).toFixed(1)})`
+        : "—";
+      document.getElementById("mdl-saved").textContent = st.last_saved_checkpoint || "Not saved yet";
+      const intEl = document.getElementById("mdl-integrity");
+      intEl.textContent = st.visual_integrity_ok ? "CNN BIT-EXACT OK" : "CNN DRIFT!";
+      intEl.className = st.visual_integrity_ok ? "good" : "bad";
+    } else if (st.trainer_error) {
+      document.getElementById("badge-frozen").textContent = "Error: " + st.trainer_error;
+    }
+
+    // Progress bar & active run tags
+    const pct = prog.percent || 0;
+    document.getElementById("tr-pct").textContent = `${pct.toFixed(1)}%`;
+    document.getElementById("tr-progress-bar").style.width = `${pct}%`;
+    document.getElementById("tr-upd-count").textContent = `${prog.updates_done || 0} / ${prog.updates_target || 0} updates`;
+    document.getElementById("tr-step-count").textContent = `${(prog.steps_done || 0).toLocaleString()} / ${(prog.steps_target || 0).toLocaleString()} steps`;
+    document.getElementById("tr-time-eta").textContent = `Elapsed ${fmtSec(prog.elapsed_seconds)} · ETA ${fmtSec(prog.eta_seconds)}`;
+
+    const ac = st.active_train_config || {};
+    document.getElementById("tag-mode").textContent = ac.mode || "idle";
+    document.getElementById("tag-engine").textContent = ac.engine || st.engine || "box2d";
+    document.getElementById("tag-diff").textContent = ac.difficulty_scale != null ? `${ac.difficulty_scale}x` : "—";
+    document.getElementById("tag-dr").textContent = ac.domain_randomization_strength != null ? `${Math.round(ac.domain_randomization_strength * 100)}%` : "—";
+    document.getElementById("tag-lr").textContent = ac.learning_rate != null ? ac.learning_rate.toExponential(1) : "—";
+
+    const hist = st.history || [];
+    const last = st.latest_update || (hist.length ? hist[hist.length - 1] : null);
+    if (last) {
+      document.getElementById("tag-sps").textContent = `${Math.round(last.steps_per_sec)} step/s (${Math.round(last.steps_per_sec / 10)}x emu)`;
+
+      const klEl = document.getElementById("kpi-kl");
+      klEl.textContent = Number(last.exact_kl).toFixed(4);
+      klEl.className = "v " + (last.exact_kl < 0.015 ? "good" : (last.exact_kl < 0.025 ? "warn" : "bad"));
+      document.getElementById("kpi-epochs").textContent = `epochs: ${last.epochs_completed} · clip: ${(last.clip_fraction * 100).toFixed(1)}%`;
+      document.getElementById("kpi-ent").textContent = Number(last.entropy).toFixed(3);
+      document.getElementById("kpi-gnorm").textContent = `grad_norm: ${Number(last.grad_norm).toFixed(2)}`;
+      document.getElementById("kpi-vloss").textContent = Number(last.value_loss).toFixed(3);
+      document.getElementById("kpi-ev").textContent = `EV: ${Number(last.explained_variance).toFixed(3)}`;
+      const af = last.action_fracs || [0, 0, 0];
+      document.getElementById("kpi-act-gas").textContent = `Gas ${Math.round(af[1] * 100)}%`;
+      document.getElementById("kpi-act-all").textContent = `C ${Math.round(af[0]*100)}% · G ${Math.round(af[1]*100)}% · B ${Math.round(af[2]*100)}%`;
+
+      drawSpark("chart-dist", [
+        { data: hist.map(r => r.median_distance_m), color: "#38bdf8" },
+        { data: hist.map(r => r.max_distance_m), color: "#22c55e" },
+      ], 0);
+      drawSpark("chart-flip", [
+        { data: hist.map(r => r.flip_rate * 100), color: "#ef4444" },
+        { data: hist.map(r => r.bad_landing_ratio * 100), color: "#f59e0b" },
+      ], 0, 100);
+      drawSpark("chart-ret", [
+        { data: hist.map(r => r.mean_return), color: "#a855f7" },
+      ]);
+      document.getElementById("lbl-dist-latest").textContent = `med ${last.median_distance_m.toFixed(0)}m / max ${last.max_distance_m.toFixed(0)}m`;
+      document.getElementById("lbl-flip-latest").textContent = `flip ${(last.flip_rate * 100).toFixed(0)}% / td ${(last.bad_landing_ratio * 100).toFixed(0)}%`;
+      document.getElementById("lbl-ret-latest").textContent = `ret ${last.mean_return.toFixed(1)} · kl ${last.exact_kl.toFixed(4)}`;
+
+      document.getElementById("train-log").textContent = hist.slice(-12).map(r =>
+        `[upd ${String(r.update_index).padStart(3,"0")} v${r.policy_version}] ` +
+        `med=${r.median_distance_m.toFixed(1)}m max=${r.max_distance_m.toFixed(1)}m ` +
+        `ret=${r.mean_return.toFixed(1)} flip=${(r.flip_rate*100).toFixed(0)}% ` +
+        `kl=${r.exact_kl.toFixed(4)} ent=${r.entropy.toFixed(3)} ev=${r.explained_variance.toFixed(2)} ` +
+        `(${Math.round(r.steps_per_sec)} step/s)`
+      ).join("\n");
+    }
+  } catch (e) {}
+  setTimeout(pollStatus, 1000);
+}
+
+window.addEventListener("keydown", (e) => {
+  if (e.code === "ArrowRight" || e.code === "KeyD") keys.right = true;
+  if (e.code === "ArrowLeft" || e.code === "KeyA") keys.left = true;
+  if (e.code === "KeyR") resetSim(false);
+});
+window.addEventListener("keyup", (e) => {
+  if (e.code === "ArrowRight" || e.code === "KeyD") keys.right = false;
+  if (e.code === "ArrowLeft" || e.code === "KeyA") keys.left = false;
+});
+
+document.getElementById("btn-human").onclick = () => {
+  controlMode = "human";
+  document.getElementById("btn-human").classList.add("active");
+  document.getElementById("btn-ai").classList.remove("active");
+};
+document.getElementById("btn-ai").onclick = () => {
+  controlMode = "ai";
+  document.getElementById("btn-ai").classList.add("active");
+  document.getElementById("btn-human").classList.remove("active");
+};
+document.getElementById("btn-det").onclick = () => {
+  deterministic = !deterministic;
+  document.getElementById("btn-det").textContent = deterministic ? "Deterministic" : "Stochastic";
+};
+document.getElementById("btn-reset").onclick = () => resetSim(true);
+document.getElementById("sel-mode").onchange = () => resetSim(true);
+document.getElementById("sel-engine").onchange = () => resetSim(false);
+
+const bindSlider = (id, vid, fmt = (v) => v) => {
+  const el = document.getElementById(id), vel = document.getElementById(vid);
+  el.oninput = () => { vel.textContent = fmt(el.value); };
+};
+bindSlider("tr-updates", "tr-updates-v");
+bindSlider("tr-steps", "tr-steps-v");
+bindSlider("tr-diff", "tr-diff-v");
+bindSlider("tr-dr", "tr-dr-v", v => `${Math.round(parseFloat(v) * 100)}%`);
+bindSlider("tr-lr", "tr-lr-v", v => `${v}e-4`);
+bindSlider("ph-engine", "ph-engine-v");
+bindSlider("ph-susp", "ph-susp-v");
+bindSlider("ph-tires", "ph-tires-v");
+bindSlider("ph-awd", "ph-awd-v");
+bindSlider("ph-grav", "ph-grav-v");
+bindSlider("ph-air", "ph-air-v");
+bindSlider("ph-grip", "ph-grip-v");
+
+async function pushPhysics(save = false) {
+  const air = parseFloat(document.getElementById("ph-air").value);
+  await api("/api/physics/update", {
+    engine_level: parseInt(document.getElementById("ph-engine").value, 10),
+    suspension_level: parseInt(document.getElementById("ph-susp").value, 10),
+    tires_level: parseInt(document.getElementById("ph-tires").value, 10),
+    awd_level: parseInt(document.getElementById("ph-awd").value, 10),
+    gravity_mps2: parseFloat(document.getElementById("ph-grav").value),
+    air_accel_pitch_torque: air,
+    air_brake_pitch_torque: air * 1.06,
+    base_tire_grip: parseFloat(document.getElementById("ph-grip").value),
+    save,
+  });
+}
+document.getElementById("btn-apply-phys").onclick = () => pushPhysics(false);
+document.getElementById("btn-save-phys").onclick = () => pushPhysics(true);
+
+document.getElementById("btn-train-start").onclick = async () => {
+  await api("/api/train/start", {
+    engine: document.getElementById("sel-engine").value,
+    mode: document.getElementById("tr-mode").value,
+    updates: parseInt(document.getElementById("tr-updates").value, 10),
+    steps_per_update: parseInt(document.getElementById("tr-steps").value, 10),
+    difficulty_scale: parseFloat(document.getElementById("tr-diff").value),
+    domain_randomization: parseFloat(document.getElementById("tr-dr").value) > 0,
+    domain_randomization_strength: parseFloat(document.getElementById("tr-dr").value),
+    learning_rate: parseFloat(document.getElementById("tr-lr").value) * 1e-4,
+    output_dir: "artifacts/hcr-sim-live-studio",
+  });
+};
+document.getElementById("btn-train-stop").onclick = () => api("/api/train/stop", {});
+document.getElementById("btn-train-save").onclick = () => api("/api/train/save", { output_dir: "artifacts/hcr-sim-live-studio" });
+
+resetSim(false);
+pollStatus();
+tickLoop();
+</script>
+</body>
+</html>

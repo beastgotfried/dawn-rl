@@ -1,0 +1,782 @@
+"""Frozen-CNN + Frozen-Policy-Head residual PPO trainer on the synthetic HCR1 simulator.
+
+Repairs all P0/P1 sim-to-real hazards:
+- Freezes BOTH the visual CNN (`encoder`, `embedding`, `fuel_encoder`,
+  `rpm_encoder`, `mlp`) AND `policy_head` (`1,626,227` params bit-for-bit
+  untouched), training ONLY `telemetry_encoder` + `value_head` (`10,049` params).
+- Anchors visual features to `visual_bank_mean` + tiny per-step jitter (never
+  an episode-constant random frame).
+- Applies real-HCR1 anchor KL regularization (`KL(pi_base || pi_theta)` on real
+  `events.jsonl` telemetry), L2 weight anchoring, and a residual output norm cap
+  so `telemetry_encoder` never drowns out real CNN lookahead.
+- Preserves all 54 Adam second-moment (`exp_avg_sq`) tensors when saving
+  live-compatible checkpoints so `dawn_rl.live_cli train --resume` never suffers
+  step-0 Adam shock on the 1.62M visual CNN weights.
+"""
+from __future__ import annotations
+
+import argparse
+from dataclasses import asdict, dataclass
+import hashlib
+import json
+from pathlib import Path
+import random
+import statistics
+import time
+from typing import Any, Callable
+
+import numpy as np
+from PIL import Image
+import torch
+from torch import Tensor
+
+from ..hud_observations import HudCalibration, HudObservationBuilder
+from ..hud_policy import (
+    DECISION_MODULES,
+    HudImpalaActorCritic,
+    SYNTHETIC_DECISION_MODULES,
+    VISUAL_BACKBONE_MODULES,
+)
+from ..ppo import PPOTrainer
+from ..telemetry import DrivingTelemetryTracker, TELEMETRY_V8_DIM
+from .env import SyntheticHcrEnv
+from .physics import HcrPhysicsConfig, load_physics_config
+from .terrain import CURRICULUM_MODES
+
+
+DEFAULT_CHECKPOINT_PATH = (
+    Path(__file__).resolve().parents[3]
+    / "artifacts" / "hcr-10hz-037-v8-upgraded" / "checkpoint-policy-409.pt"
+)
+DEFAULT_REAL_FRAMES_DIR = (
+    Path(__file__).resolve().parents[3]
+    / "artifacts" / "hcr-10hz-030" / "trajectory-evidence"
+)
+DEFAULT_REAL_EVENTS_PATH = (
+    Path(__file__).resolve().parents[3]
+    / "artifacts" / "hcr-10hz-037-v8-upgraded" / "events.jsonl"
+)
+
+
+@dataclass
+class SyntheticTrainConfig:
+    checkpoint_path: str = str(DEFAULT_CHECKPOINT_PATH)
+    output_dir: str = "artifacts/hcr-sim-repaired-001"
+    engine: str = "box2d"
+    mode: str = "real_700_840_curriculum"
+    updates: int = 180
+    steps_per_update: int = 2048
+    max_episode_seconds: float = 90.0
+    difficulty_scale: float = 1.0
+    domain_randomization: bool = True
+    domain_randomization_strength: float = 0.12
+    action_delay: bool = True
+    telemetry_noise: bool = True
+    freeze_policy_head: bool = True
+    learning_rate: float = 1.0e-4
+    gamma: float = 0.992
+    gae_lambda: float = 0.95
+    clip_coef: float = 0.2
+    entropy_coef: float = 0.015
+    value_coef: float = 0.5
+    max_grad_norm: float = 0.5
+    epochs: int = 4
+    minibatch_size: int = 256
+    target_kl: float = 0.015
+    beta_anchor_kl: float = 0.02
+    beta_tel_l2: float = 2.0e-4
+    max_telemetry_norm: float = 8.0
+    visual_prior_scale: float = 0.35
+    visual_feature_noise_std: float = 0.05
+    real_frames_dir: str = str(DEFAULT_REAL_FRAMES_DIR)
+    real_events_path: str = str(DEFAULT_REAL_EVENTS_PATH)
+    max_real_bank_frames: int = 120
+    max_real_anchor_rows: int = 2048
+    device: str = "cpu"
+    seed: int = 42
+
+
+def _modules_sha256(model: HudImpalaActorCritic, modules: tuple[str, ...]) -> str:
+    h = hashlib.sha256()
+    state = model.state_dict()
+    for name in sorted(state.keys()):
+        if any(name.startswith(f"{mod}.") for mod in modules):
+            h.update(name.encode("utf-8"))
+            h.update(state[name].detach().cpu().contiguous().numpy().tobytes())
+    return h.hexdigest()
+
+
+def _visual_backbone_sha256(model: HudImpalaActorCritic) -> str:
+    return _modules_sha256(model, VISUAL_BACKBONE_MODULES)
+
+
+def build_real_visual_feature_bank(
+    model: HudImpalaActorCritic,
+    *,
+    frames_dir: str | Path | None = None,
+    max_frames: int = 120,
+    device: str = "cpu",
+) -> tuple[Tensor, dict[str, Any]]:
+    """Extract 128-dim visual features from real HCR1 4-frame sequences via frozen CNN."""
+    hidden_dim = model.config.hidden_dim
+    root = Path(frames_dir) if frames_dir is not None else DEFAULT_REAL_FRAMES_DIR
+    pngs: list[Path] = []
+    if root.exists():
+        pngs = sorted(root.rglob("frame-*.png"))
+    if not pngs:
+        return torch.zeros((1, hidden_dim), dtype=torch.float32), {
+            "source": "zero_anchor_fallback",
+            "frame_count": 0,
+        }
+
+    # Build chronological 4-frame stacks within each collection folder when available
+    groups: dict[Path, list[Path]] = {}
+    for p in pngs:
+        groups.setdefault(p.parent, []).append(p)
+
+    cal = HudCalibration(
+        screen_width=1200,
+        screen_height=540,
+        fuel_roi=(170, 6, 314, 39),
+        rpm_roi=(460, 400, 615, 538),
+    )
+    builder = HudObservationBuilder(cal)
+    feats: list[Tensor] = []
+    used = 0
+    model.eval()
+    with torch.inference_mode():
+        for folder in sorted(groups.keys()):
+            files = groups[folder]
+            step = max(1, len(files) // max(1, max_frames // max(1, len(groups))))
+            for idx in range(0, len(files), step):
+                if used >= max_frames:
+                    break
+                # Stack up to 4 chronological frames ending at idx
+                win = files[max(0, idx - 3) : idx + 1]
+                try:
+                    obs = None
+                    for k, fp in enumerate(win):
+                        img = Image.open(fp).convert("RGB")
+                        if img.size != (1200, 540):
+                            img = img.resize((1200, 540), Image.Resampling.BILINEAR)
+                        if k == 0:
+                            obs = builder.reset(img, timestamp_seconds=float(k) * 0.033, sequence_id=k + 1)
+                        else:
+                            obs = builder.append(img, timestamp_seconds=float(k) * 0.033, sequence_id=k + 1)
+                    if obs is None:
+                        continue
+                    batch = {k: torch.from_numpy(v).unsqueeze(0).to(device) for k, v in obs.items()}
+                    vfeat = model.encode_visual(batch).detach().cpu()
+                    if bool(torch.isfinite(vfeat).all()):
+                        feats.append(vfeat)
+                        used += 1
+                except Exception:
+                    continue
+            if used >= max_frames:
+                break
+
+    if not feats:
+        return torch.zeros((1, hidden_dim), dtype=torch.float32), {
+            "source": "zero_anchor_fallback",
+            "frame_count": 0,
+        }
+    bank = torch.cat(feats, dim=0).contiguous()
+    return bank, {
+        "source": str(root),
+        "frame_count": used,
+        "feature_mean_norm": float(bank.norm(dim=-1).mean().item()),
+        "feature_std": float(bank.std().item()),
+    }
+
+
+def load_real_telemetry_anchor_buffer(
+    events_path: str | Path | None,
+    *,
+    max_rows: int = 2048,
+) -> Tensor | None:
+    """Reconstruct real causal 24-dim telemetry vectors from live HCR1 events.jsonl."""
+    if events_path is None:
+        return None
+    p = Path(events_path)
+    if not p.exists():
+        return None
+    tracker = DrivingTelemetryTracker(dim=TELEMETRY_V8_DIM)
+    rows: list[np.ndarray] = []
+    with p.open() as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                ev = json.loads(line)
+            except Exception:
+                continue
+            if ev.get("event") != "transition":
+                continue
+            if ev.get("episode_transition_index") == 0:
+                tracker.reset({
+                    "distance_m": ev.get("distance_m", 0.0),
+                    "outcome_observation_captured_at": ev.get("outcome_observation_captured_at", 0.0),
+                    "reward_deferred": False,
+                })
+            act = ev.get("action")
+            if act in (0, 1, 2):
+                vec = tracker.update(int(act), ev)
+                rows.append(vec)
+    if not rows:
+        return None
+    if len(rows) > max_rows:
+        stride = max(1, len(rows) // max_rows)
+        rows = rows[::stride][:max_rows]
+    return torch.from_numpy(np.stack(rows, axis=0).astype(np.float32))
+
+
+def _compute_gae(
+    rewards: Tensor, values: Tensor, next_values: Tensor,
+    terminated: Tensor, truncated: Tensor,
+    gamma: float, gae_lambda: float,
+) -> tuple[Tensor, Tensor]:
+    size = rewards.numel()
+    advantages = torch.zeros(size, dtype=torch.float32)
+    last_gae = 0.0
+    for idx in range(size - 1, -1, -1):
+        not_terminal = 0.0 if bool(terminated[idx].item()) else 1.0
+        not_boundary = 0.0 if bool(terminated[idx].item() or truncated[idx].item()) else 1.0
+        delta = rewards[idx].item() + gamma * next_values[idx].item() * not_terminal - values[idx].item()
+        last_gae = delta + gamma * gae_lambda * not_boundary * last_gae
+        advantages[idx] = last_gae
+    returns = advantages + values
+    return advantages, returns
+
+
+class FrozenVisualSyntheticTrainer:
+    """Repaired frozen-CNN + frozen-policy-head residual PPO trainer."""
+
+    def __init__(
+        self,
+        config: SyntheticTrainConfig,
+        *,
+        physics_config: HcrPhysicsConfig | None = None,
+    ) -> None:
+        self.config = config
+        self.device = config.device
+        self.rng = random.Random(config.seed)
+        torch.manual_seed(config.seed)
+
+        self.base_trainer = PPOTrainer.load_checkpoint(
+            config.checkpoint_path,
+            device=self.device,
+        )
+        self.model: HudImpalaActorCritic = self.base_trainer.model
+        if self.model.config.telemetry_dim <= 0:
+            raise ValueError("checkpoint must have telemetry_dim > 0 for frozen-CNN decision training")
+
+        # P0-2: Snapshot ALL base Adam moments BEFORE any synthetic update
+        self._base_adam_state: dict[str, dict[str, Tensor]] = {
+            name: {k: v.detach().cpu().clone() for k, v in self.base_trainer.optimizer.state[param].items()}
+            for name, param in self.model.named_parameters()
+            if param in self.base_trainer.optimizer.state
+        }
+
+        self._trainable_modules = (
+            SYNTHETIC_DECISION_MODULES if config.freeze_policy_head else DECISION_MODULES
+        )
+        self._frozen_modules = (
+            VISUAL_BACKBONE_MODULES + (("policy_head",) if config.freeze_policy_head else ())
+        )
+        self.param_counts = self.model.set_visual_backbone_frozen(
+            True, freeze_policy_head=config.freeze_policy_head,
+        )
+        self.initial_visual_sha256 = _visual_backbone_sha256(self.model)
+        self.initial_frozen_sha256 = _modules_sha256(self.model, self._frozen_modules)
+
+        # Snapshot initial telemetry_encoder params for L2 anchor regularization
+        self._base_tel_params: dict[str, Tensor] = {
+            name: param.detach().clone().to(self.device)
+            for name, param in self.model.named_parameters()
+            if name.startswith("telemetry_encoder.")
+        }
+
+        self.decision_optimizer = torch.optim.Adam(
+            self.model.decision_parameters(freeze_policy_head=config.freeze_policy_head),
+            lr=config.learning_rate,
+            eps=1e-5,
+        )
+        self.visual_bank, self.visual_bank_info = build_real_visual_feature_bank(
+            self.model,
+            frames_dir=config.real_frames_dir,
+            max_frames=config.max_real_bank_frames,
+            device=self.device,
+        )
+        # Calibrate synthetic visual prior norm so frozen policy_head starts near real HCR1
+        # action prior (~75% gas / 15% coast / 10% brake) instead of 99% gas saturation.
+        self.visual_bank_mean = self.visual_bank.mean(dim=0, keepdim=True) * float(config.visual_prior_scale)
+
+        # Real HCR1 telemetry anchor buffer for KL(pi_base || pi_theta) regularization
+        self.real_anchor_tel = load_real_telemetry_anchor_buffer(
+            config.real_events_path, max_rows=config.max_real_anchor_rows,
+        )
+        self.real_anchor_ref_log_probs: Tensor | None = None
+        if self.real_anchor_tel is not None and self.real_anchor_tel.shape[0] > 0:
+            self.model.eval()
+            with torch.inference_mode():
+                vmean = self.visual_bank_mean.to(self.device).expand(self.real_anchor_tel.shape[0], -1)
+                ref_logits, _ = self.model.forward_from_visual_features(
+                    vmean, self.real_anchor_tel.to(self.device),
+                    max_telemetry_norm=config.max_telemetry_norm,
+                )
+                self.real_anchor_ref_log_probs = torch.log_softmax(ref_logits, dim=-1).detach().cpu()
+
+        self.env = SyntheticHcrEnv(
+            physics_config=physics_config if physics_config is not None else load_physics_config(),
+            engine=config.engine,
+            mode=config.mode,
+            max_episode_seconds=config.max_episode_seconds,
+            difficulty_scale=config.difficulty_scale,
+            domain_randomization=config.domain_randomization,
+            domain_randomization_strength=config.domain_randomization_strength,
+            action_delay=config.action_delay,
+            telemetry_noise=config.telemetry_noise,
+            seed=config.seed,
+        )
+        self.history: list[dict[str, Any]] = []
+        self.shuffle_gen = torch.Generator(device="cpu")
+        self.shuffle_gen.manual_seed(config.seed)
+
+    def _sample_step_visual_anchor(self) -> Tensor:
+        """P0-1 fix: use visual_bank_mean + tiny per-step jitter (never episode-constant random bias)."""
+        base = self.visual_bank_mean
+        if self.config.visual_feature_noise_std > 0.0:
+            return base + torch.randn_like(base) * self.config.visual_feature_noise_std
+        return base.clone()
+
+    def predict_action(
+        self,
+        telemetry: np.ndarray,
+        *,
+        visual_anchor: Tensor | None = None,
+        deterministic: bool = False,
+    ) -> dict[str, Any]:
+        """Fast single-step policy inference using frozen visual features + telemetry."""
+        self.model.eval()
+        vfeat = (visual_anchor if visual_anchor is not None else self.visual_bank_mean).to(self.device)
+        tel_t = torch.from_numpy(np.asarray(telemetry, dtype=np.float32)).unsqueeze(0).to(self.device)
+        with torch.inference_mode():
+            logits, value = self.model.forward_from_visual_features(
+                vfeat, tel_t, max_telemetry_norm=self.config.max_telemetry_norm,
+            )
+            probs = torch.softmax(logits, dim=-1)
+            dist = torch.distributions.Categorical(logits=logits)
+            action = torch.argmax(logits, dim=-1) if deterministic else dist.sample()
+            log_prob = dist.log_prob(action)
+        return {
+            "action": int(action.item()),
+            "probs": [float(x) for x in probs[0].detach().cpu().tolist()],
+            "value": float(value[0].item()),
+            "log_prob": float(log_prob[0].item()),
+        }
+
+    def collect_rollout(self, target_steps: int) -> tuple[dict[str, Tensor], list[dict[str, Any]]]:
+        """Collect synthetic episodes until target_steps transitions."""
+        self.model.eval()
+        vfeats: list[Tensor] = []
+        tels: list[np.ndarray] = []
+        actions: list[int] = []
+        rewards: list[float] = []
+        values: list[float] = []
+        next_values: list[float] = []
+        log_probs: list[float] = []
+        terminateds: list[bool] = []
+        truncateds: list[bool] = []
+        episodes: list[dict[str, Any]] = []
+
+        tel, _ = self.env.reset()
+        while len(actions) < target_steps:
+            step_vfeat = self._sample_step_visual_anchor()
+            pred = self.predict_action(tel, visual_anchor=step_vfeat, deterministic=False)
+            next_tel, rew, term, trunc, info = self.env.step(pred["action"])
+
+            if term:
+                next_val = 0.0
+            else:
+                next_pred = self.predict_action(next_tel, visual_anchor=self.visual_bank_mean, deterministic=True)
+                next_val = next_pred["value"]
+
+            vfeats.append(step_vfeat.squeeze(0).detach().cpu())
+            tels.append(tel)
+            actions.append(pred["action"])
+            rewards.append(rew)
+            values.append(pred["value"])
+            next_values.append(next_val)
+            log_probs.append(pred["log_prob"])
+            terminateds.append(term)
+            truncateds.append(trunc)
+
+            if term or trunc:
+                episodes.append(dict(info["episode_summary"]))
+                tel, _ = self.env.reset()
+            else:
+                tel = next_tel
+
+        if not terminateds[-1] and not truncateds[-1]:
+            truncateds[-1] = True
+
+        batch = {
+            "visual_features": torch.stack(vfeats, dim=0),
+            "telemetry": torch.from_numpy(np.stack(tels, axis=0).astype(np.float32)),
+            "actions": torch.tensor(actions, dtype=torch.long),
+            "rewards": torch.tensor(rewards, dtype=torch.float32),
+            "values": torch.tensor(values, dtype=torch.float32),
+            "next_values": torch.tensor(next_values, dtype=torch.float32),
+            "old_log_probs": torch.tensor(log_probs, dtype=torch.float32),
+            "terminated": torch.tensor(terminateds, dtype=torch.bool),
+            "truncated": torch.tensor(truncateds, dtype=torch.bool),
+        }
+        return batch, episodes
+
+    def ppo_update_decision_only(self, batch: dict[str, Tensor]) -> dict[str, Any]:
+        """Run one anchored PPO update strictly over trainable decision parameters."""
+        cfg = self.config
+        size = batch["actions"].numel()
+        advantages, returns = _compute_gae(
+            batch["rewards"], batch["values"], batch["next_values"],
+            batch["terminated"], batch["truncated"],
+            cfg.gamma, cfg.gae_lambda,
+        )
+        if size > 1:
+            advantages = (advantages - advantages.mean()) / advantages.std(unbiased=False).clamp_min(1e-8)
+
+        vf_all = batch["visual_features"].to(self.device)
+        tel_all = batch["telemetry"].to(self.device)
+        act_all = batch["actions"].to(self.device)
+        old_lp_all = batch["old_log_probs"].to(self.device)
+        ret_all = returns.to(self.device)
+        adv_all = advantages.to(self.device)
+
+        self.model.eval()
+        with torch.inference_mode():
+            ref_logits, _ = self.model.forward_from_visual_features(
+                vf_all, tel_all, max_telemetry_norm=cfg.max_telemetry_norm,
+            )
+            ref_log_probs = torch.log_softmax(ref_logits, dim=-1)
+
+        self.model.set_visual_backbone_frozen(True, freeze_policy_head=cfg.freeze_policy_head)
+        for mod_name in self._trainable_modules:
+            mod = getattr(self.model, mod_name, None)
+            if mod is not None:
+                mod.train()
+
+        metrics_rows: list[dict[str, float]] = []
+        epochs_completed = 0
+        early_stop_kl: float | None = None
+        dec_params = self.model.decision_parameters(freeze_policy_head=cfg.freeze_policy_head)
+
+        anchor_tel_dev = self.real_anchor_tel.to(self.device) if self.real_anchor_tel is not None else None
+        anchor_ref_dev = self.real_anchor_ref_log_probs.to(self.device) if self.real_anchor_ref_log_probs is not None else None
+        vmean_dev = self.visual_bank_mean.to(self.device)
+
+        for _epoch in range(cfg.epochs):
+            order = torch.randperm(size, generator=self.shuffle_gen)
+            for start in range(0, size, cfg.minibatch_size):
+                idx = order[start : start + cfg.minibatch_size].to(self.device)
+                logits, vals = self.model.forward_from_visual_features(
+                    vf_all[idx], tel_all[idx], max_telemetry_norm=cfg.max_telemetry_norm,
+                )
+                dist = torch.distributions.Categorical(logits=logits)
+                new_lp = dist.log_prob(act_all[idx])
+                entropy = dist.entropy().mean()
+
+                log_ratio = new_lp - old_lp_all[idx]
+                ratio = log_ratio.exp()
+                unclipped = -adv_all[idx] * ratio
+                clipped = -adv_all[idx] * ratio.clamp(1.0 - cfg.clip_coef, 1.0 + cfg.clip_coef)
+                policy_loss = torch.maximum(unclipped, clipped).mean()
+                value_loss = 0.5 * (vals - ret_all[idx]).square().mean()
+
+                # P0-1 anchor KL regularization on real HCR1 telemetry states
+                anchor_kl_val = torch.tensor(0.0, device=self.device)
+                if cfg.beta_anchor_kl > 0.0 and anchor_tel_dev is not None and anchor_ref_dev is not None:
+                    a_n = anchor_tel_dev.shape[0]
+                    a_bs = min(cfg.minibatch_size, a_n)
+                    a_idx = torch.randint(0, a_n, (a_bs,), generator=self.shuffle_gen).to(self.device)
+                    a_logits, _ = self.model.forward_from_visual_features(
+                        vmean_dev.expand(a_bs, -1), anchor_tel_dev[a_idx],
+                        max_telemetry_norm=cfg.max_telemetry_norm,
+                    )
+                    a_cur_lp = torch.log_softmax(a_logits, dim=-1)
+                    a_ref_lp = anchor_ref_dev[a_idx]
+                    anchor_kl_val = (a_ref_lp.exp() * (a_ref_lp - a_cur_lp)).sum(dim=-1).clamp_min(0.0).mean()
+
+                # P0-1 L2 anchor on telemetry_encoder weights toward base checkpoint
+                tel_l2_val = torch.tensor(0.0, device=self.device)
+                if cfg.beta_tel_l2 > 0.0:
+                    for name, param in self.model.named_parameters():
+                        if name in self._base_tel_params:
+                            tel_l2_val = tel_l2_val + (param - self._base_tel_params[name]).square().sum()
+
+                loss = (
+                    policy_loss
+                    + cfg.value_coef * value_loss
+                    - cfg.entropy_coef * entropy
+                    + cfg.beta_anchor_kl * anchor_kl_val
+                    + cfg.beta_tel_l2 * tel_l2_val
+                )
+
+                self.decision_optimizer.zero_grad(set_to_none=True)
+                loss.backward()
+                grad_norm = float(torch.nn.utils.clip_grad_norm_(dec_params, cfg.max_grad_norm).item())
+                self.decision_optimizer.step()
+
+                metrics_rows.append({
+                    "loss": float(loss.detach().item()),
+                    "policy_loss": float(policy_loss.detach().item()),
+                    "value_loss": float(value_loss.detach().item()),
+                    "entropy": float(entropy.detach().item()),
+                    "anchor_kl": float(anchor_kl_val.detach().item()),
+                    "clip_fraction": float(((ratio - 1.0).abs() > cfg.clip_coef).float().mean().item()),
+                    "grad_norm": grad_norm,
+                })
+            epochs_completed += 1
+
+            self.model.eval()
+            with torch.inference_mode():
+                cur_logits, _ = self.model.forward_from_visual_features(
+                    vf_all, tel_all, max_telemetry_norm=cfg.max_telemetry_norm,
+                )
+                cur_log_probs = torch.log_softmax(cur_logits, dim=-1)
+                exact_kl = float(
+                    (ref_log_probs.exp() * (ref_log_probs - cur_log_probs))
+                    .sum(dim=-1).clamp_min(0.0).mean().item()
+                )
+            for mod_name in self._trainable_modules:
+                mod = getattr(self.model, mod_name, None)
+                if mod is not None:
+                    mod.train()
+            if cfg.target_kl > 0.0 and exact_kl > cfg.target_kl:
+                early_stop_kl = exact_kl
+                break
+
+        self.model.eval()
+        with torch.inference_mode():
+            cur_logits, _ = self.model.forward_from_visual_features(
+                vf_all, tel_all, max_telemetry_norm=cfg.max_telemetry_norm,
+            )
+            cur_log_probs = torch.log_softmax(cur_logits, dim=-1)
+            final_exact_kl = float(
+                (ref_log_probs.exp() * (ref_log_probs - cur_log_probs))
+                .sum(dim=-1).clamp_min(0.0).mean().item()
+            )
+            # Full-buffer anchor KL vs base checkpoint (v409)
+            full_anchor_kl = 0.0
+            if anchor_tel_dev is not None and anchor_ref_dev is not None:
+                a_logits, _ = self.model.forward_from_visual_features(
+                    vmean_dev.expand(anchor_tel_dev.shape[0], -1), anchor_tel_dev,
+                    max_telemetry_norm=cfg.max_telemetry_norm,
+                )
+                a_cur_lp = torch.log_softmax(a_logits, dim=-1)
+                full_anchor_kl = float(
+                    (anchor_ref_dev.exp() * (anchor_ref_dev - a_cur_lp))
+                    .sum(dim=-1).clamp_min(0.0).mean().item()
+                )
+
+        # Verify ALL frozen parameters (visual CNN + policy_head if frozen) are 100% bit-exact
+        after_frozen_sha = _modules_sha256(self.model, self._frozen_modules)
+        if after_frozen_sha != self.initial_frozen_sha256:
+            raise RuntimeError("frozen backbone/policy_head changed during synthetic update!")
+
+        tel_out_w_norm = float(self.model.telemetry_encoder[-1].weight.detach().norm().item())
+
+        self.base_trainer.policy_version += 1
+        self.base_trainer.rollouts_processed += 1
+        self.base_trainer.transitions_processed += size
+        self.base_trainer.optimizer_steps += len(metrics_rows)
+
+        ret_var = float(returns.var(unbiased=False).item())
+        ev = 1.0 - float((returns - batch["values"]).var(unbiased=False).item()) / ret_var if ret_var > 1e-9 else 0.0
+
+        def avg(key: str) -> float:
+            return sum(r[key] for r in metrics_rows) / max(1, len(metrics_rows))
+
+        return {
+            "policy_version": self.base_trainer.policy_version,
+            "steps": size,
+            "epochs_completed": epochs_completed,
+            "exact_kl": final_exact_kl,
+            "anchor_kl_vs_base": full_anchor_kl,
+            "telemetry_out_weight_norm": tel_out_w_norm,
+            "early_stop_kl": early_stop_kl,
+            "loss": avg("loss"),
+            "policy_loss": avg("policy_loss"),
+            "value_loss": avg("value_loss"),
+            "entropy": avg("entropy"),
+            "clip_fraction": avg("clip_fraction"),
+            "grad_norm": avg("grad_norm"),
+            "explained_variance": ev,
+            "visual_cnn_frozen_verified": True,
+            "policy_head_frozen_verified": bool(cfg.freeze_policy_head),
+        }
+
+    def run_one_update(self) -> dict[str, Any]:
+        t0 = time.perf_counter()
+        batch, episodes = self.collect_rollout(self.config.steps_per_update)
+        ppo_stats = self.ppo_update_decision_only(batch)
+        elapsed = time.perf_counter() - t0
+
+        dists = [e["max_distance_m"] for e in episodes] if episodes else [0.0]
+        rets = [e["episode_return"] for e in episodes] if episodes else [0.0]
+        flips = sum(1 for e in episodes if e["termination_cause"] == "flip")
+        fuel_outs = sum(1 for e in episodes if e["termination_cause"] == "fuel_out")
+        td_ev = sum(e["air_touchdown_events"] for e in episodes)
+        td_pen = sum(e["air_touchdown_penalties"] for e in episodes)
+        ac = [sum(e["action_counts"][i] for e in episodes) for i in range(3)]
+        ac_tot = max(1, sum(ac))
+
+        summary = {
+            "update_index": len(self.history) + 1,
+            "elapsed_s": round(elapsed, 3),
+            "steps_per_sec": round(ppo_stats["steps"] / max(1e-4, elapsed), 1),
+            "episodes": len(episodes),
+            "median_distance_m": round(statistics.median(dists), 2),
+            "mean_distance_m": round(statistics.mean(dists), 2),
+            "max_distance_m": round(max(dists), 2),
+            "mean_return": round(statistics.mean(rets), 2),
+            "flip_count": flips,
+            "fuel_out_count": fuel_outs,
+            "flip_rate": round(flips / max(1, len(episodes)), 3),
+            "touchdowns": td_ev,
+            "touchdown_penalties": td_pen,
+            "bad_landing_ratio": round(td_pen / max(1, td_ev), 3),
+            "action_fracs": [round(c / ac_tot, 3) for c in ac],
+            **{k: (round(v, 5) if isinstance(v, float) else v) for k, v in ppo_stats.items()},
+        }
+        self.history.append(summary)
+        return summary
+
+    def save_live_compatible_checkpoint(self, path: str | Path) -> Path:
+        """Save a live_cli-compatible checkpoint preserving all 54 Adam second moments (P0-2 fix)."""
+        if _modules_sha256(self.model, self._frozen_modules) != self.initial_frozen_sha256:
+            raise RuntimeError("frozen backbone/policy_head integrity check failed before save")
+
+        self.model.set_visual_backbone_frozen(False, freeze_policy_head=False)
+        rebuilt = torch.optim.Adam(
+            self.model.parameters(),
+            lr=self.base_trainer.config.learning_rate,
+            eps=1e-5,
+        )
+        if self._base_adam_state:
+            dec_state = self.decision_optimizer.state
+            for name, param in self.model.named_parameters():
+                is_trained = any(name.startswith(f"{m}.") for m in self._trainable_modules)
+                if is_trained and param in dec_state and "exp_avg_sq" in dec_state[param]:
+                    src = dec_state[param]
+                    rebuilt.state[param] = {
+                        "step": src["step"].detach().clone(),
+                        "exp_avg": torch.zeros_like(param),
+                        "exp_avg_sq": src["exp_avg_sq"].detach().clone().to(param.device),
+                    }
+                elif name in self._base_adam_state:
+                    src = self._base_adam_state[name]
+                    rebuilt.state[param] = {
+                        "step": src["step"].detach().clone(),
+                        "exp_avg": torch.zeros_like(param),
+                        "exp_avg_sq": src["exp_avg_sq"].detach().clone().to(param.device),
+                    }
+        self.base_trainer.optimizer = rebuilt
+        saved = self.base_trainer.save_checkpoint(path)
+        self.model.set_visual_backbone_frozen(True, freeze_policy_head=self.config.freeze_policy_head)
+        return saved
+
+    def train(
+        self,
+        *,
+        on_update: Callable[[dict[str, Any]], None] | None = None,
+        should_stop: Callable[[], bool] | None = None,
+    ) -> dict[str, Any]:
+        out_dir = Path(self.config.output_dir)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        for _ in range(self.config.updates):
+            if should_stop is not None and should_stop():
+                break
+            row = self.run_one_update()
+            if on_update is not None:
+                on_update(row)
+        ckpt_name = f"checkpoint-policy-{self.base_trainer.policy_version}.pt"
+        ckpt_path = self.save_live_compatible_checkpoint(out_dir / ckpt_name)
+        report = {
+            "config": asdict(self.config),
+            "param_counts": self.param_counts,
+            "visual_bank_info": self.visual_bank_info,
+            "visual_backbone_sha256": self.initial_visual_sha256,
+            "frozen_modules": list(self._frozen_modules),
+            "trainable_modules": list(self._trainable_modules),
+            "final_checkpoint": str(ckpt_path),
+            "updates_completed": len(self.history),
+            "history": self.history,
+        }
+        (out_dir / "synthetic_train_report.json").write_text(json.dumps(report, indent=2))
+        return report
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Repaired frozen-CNN + frozen-policy-head synthetic RL trainer")
+    parser.add_argument("--checkpoint", default=str(DEFAULT_CHECKPOINT_PATH))
+    parser.add_argument("--output-dir", default="artifacts/hcr-sim-repaired-001")
+    parser.add_argument("--engine", default="box2d", choices=("box2d", "spring"))
+    parser.add_argument("--mode", default="real_700_840_curriculum", choices=CURRICULUM_MODES)
+    parser.add_argument("--updates", type=int, default=180)
+    parser.add_argument("--steps-per-update", type=int, default=2048)
+    parser.add_argument("--difficulty", type=float, default=1.0)
+    parser.add_argument("--lr", type=float, default=1.0e-4)
+    parser.add_argument("--beta-anchor-kl", type=float, default=0.08)
+    parser.add_argument("--beta-tel-l2", type=float, default=1.0e-3)
+    parser.add_argument("--max-tel-norm", type=float, default=3.0)
+    parser.add_argument("--visual-prior-scale", type=float, default=0.35)
+    parser.add_argument("--unfreeze-policy-head", action="store_true")
+    parser.add_argument("--seed", type=int, default=42)
+    args = parser.parse_args(argv)
+
+    cfg = SyntheticTrainConfig(
+        checkpoint_path=args.checkpoint,
+        output_dir=args.output_dir,
+        engine=args.engine,
+        mode=args.mode,
+        updates=args.updates,
+        steps_per_update=args.steps_per_update,
+        difficulty_scale=args.difficulty,
+        learning_rate=args.lr,
+        beta_anchor_kl=args.beta_anchor_kl,
+        beta_tel_l2=args.beta_tel_l2,
+        max_telemetry_norm=args.max_tel_norm,
+        visual_prior_scale=args.visual_prior_scale,
+        freeze_policy_head=not args.unfreeze_policy_head,
+        seed=args.seed,
+    )
+    trainer = FrozenVisualSyntheticTrainer(cfg)
+    print(
+        f"Loaded {cfg.checkpoint_path} | frozen={trainer.param_counts['frozen_parameters']:,} "
+        f"trainable={trainer.param_counts['trainable_parameters']:,} "
+        f"(freeze_policy_head={cfg.freeze_policy_head}) "
+        f"visual_bank={trainer.visual_bank_info['frame_count']} frames "
+        f"real_anchor_rows={0 if trainer.real_anchor_tel is None else trainer.real_anchor_tel.shape[0]}",
+        flush=True,
+    )
+
+    def log_row(row: dict[str, Any]) -> None:
+        if row["update_index"] == 1 or row["update_index"] % 10 == 0 or row["update_index"] == cfg.updates:
+            print(
+                f"[upd {row['update_index']:03d} v{row['policy_version']}] "
+                f"med={row['median_distance_m']:6.1f}m max={row['max_distance_m']:6.1f}m "
+                f"ret={row['mean_return']:6.2f} flip={row['flip_rate']*100:4.0f}% "
+                f"bad_td={row['bad_landing_ratio']*100:4.1f}% ({row['touchdown_penalties']}/{row['touchdowns']}) "
+                f"kl={row['exact_kl']:.4f} akl={row['anchor_kl_vs_base']:.4f} "
+                f"twn={row['telemetry_out_weight_norm']:.2f} ({row['steps_per_sec']:.0f} step/s)",
+                flush=True,
+            )
+
+    report = trainer.train(on_update=log_row)
+    print(f"Saved live-compatible checkpoint: {report['final_checkpoint']}", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

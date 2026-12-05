@@ -21,6 +21,9 @@ from .policy import ACTION_NAMES, ImpalaActorCritic, PolicyConfig, _positive_int
 
 HUD_MODEL_TYPE = "hud_impala_actor_critic"
 HUD_CHECKPOINT_VERSION = 1
+VISUAL_BACKBONE_MODULES: tuple[str, ...] = ("encoder", "embedding", "fuel_encoder", "rpm_encoder", "mlp")
+DECISION_MODULES: tuple[str, ...] = ("telemetry_encoder", "policy_head", "value_head")
+SYNTHETIC_DECISION_MODULES: tuple[str, ...] = ("telemetry_encoder", "value_head")
 
 
 @dataclass(frozen=True)
@@ -169,6 +172,74 @@ class HudImpalaActorCritic(ImpalaActorCritic):
             features = features + self.telemetry_encoder(telemetry)
         return self.policy_head(features), self.value_head(features).squeeze(-1)
 
+    def set_visual_backbone_frozen(
+        self, frozen: bool = True, *, freeze_policy_head: bool = False,
+    ) -> dict[str, int]:
+        """Freeze visual CNN (and optionally policy_head) while keeping decision layers trainable."""
+        frozen_mods = VISUAL_BACKBONE_MODULES + (("policy_head",) if freeze_policy_head else ())
+        trainable_mods = SYNTHETIC_DECISION_MODULES if freeze_policy_head else DECISION_MODULES
+        for module_name in frozen_mods:
+            module = getattr(self, module_name)
+            for parameter in module.parameters():
+                parameter.requires_grad = not frozen
+            if frozen:
+                module.eval()
+        for module_name in trainable_mods:
+            module = getattr(self, module_name, None)
+            if module is not None:
+                for parameter in module.parameters():
+                    parameter.requires_grad = True
+        frozen_count = sum(p.numel() for p in self.parameters() if not p.requires_grad)
+        trainable_count = sum(p.numel() for p in self.parameters() if p.requires_grad)
+        return {"frozen_parameters": frozen_count, "trainable_parameters": trainable_count}
+
+    def decision_parameters(self, *, freeze_policy_head: bool = False) -> list[nn.Parameter]:
+        """Return trainable parameters for decision-only or telemetry-residual-only updates."""
+        modules = SYNTHETIC_DECISION_MODULES if freeze_policy_head else DECISION_MODULES
+        params: list[nn.Parameter] = []
+        for module_name in modules:
+            module = getattr(self, module_name, None)
+            if module is not None:
+                params.extend(module.parameters())
+        return params
+
+    def encode_visual(self, observations: Mapping[str, Tensor]) -> Tensor:
+        """Compute the 128-dim fused visual feature vector from screen, fuel, and rpm."""
+        screen = observations["screen"].to(dtype=torch.float32).div(255.0)
+        fuel = observations["fuel"].to(dtype=torch.float32).div(255.0)
+        rpm = observations["rpm"].to(dtype=torch.float32).div(255.0)
+        visual_features = self.embedding(self.encoder(screen))
+        fused = torch.cat((visual_features, self.fuel_encoder(fuel), self.rpm_encoder(rpm)), dim=-1)
+        return self.mlp(fused)
+
+    def forward_from_visual_features(
+        self,
+        visual_features: Tensor,
+        telemetry: Tensor | None = None,
+        *,
+        max_telemetry_norm: float | None = None,
+    ) -> tuple[Tensor, Tensor]:
+        """Run decision layers directly on precomputed visual features plus telemetry."""
+        if not isinstance(visual_features, Tensor) or visual_features.ndim != 2:
+            raise ValueError("visual_features must be a 2D float tensor [B, hidden_dim]")
+        if visual_features.shape[1] != self.config.hidden_dim:
+            raise ValueError(f"visual_features width must match hidden_dim={self.config.hidden_dim}")
+        features = visual_features
+        if self.telemetry_encoder is not None:
+            if telemetry is None:
+                raise ValueError("telemetry tensor is required when telemetry_dim > 0")
+            if telemetry.ndim != 2 or telemetry.shape != (visual_features.shape[0], self.config.telemetry_dim):
+                raise ValueError(f"telemetry must have shape [{visual_features.shape[0]}, {self.config.telemetry_dim}]")
+            if not bool(torch.isfinite(telemetry).all()):
+                raise ValueError("telemetry must contain finite float32 values")
+            tel_out = self.telemetry_encoder(telemetry)
+            if max_telemetry_norm is not None and max_telemetry_norm > 0.0:
+                norms = tel_out.norm(dim=-1, keepdim=True).clamp_min(1e-6)
+                scale = (max_telemetry_norm / norms).clamp_max(1.0)
+                tel_out = tel_out * scale
+            features = features + tel_out
+        return self.policy_head(features), self.value_head(features).squeeze(-1)
+
     def get_action_and_value(
         self,
         observations: Mapping[str, Tensor],
@@ -256,4 +327,10 @@ class HudImpalaActorCritic(ImpalaActorCritic):
         return model
 
 
-__all__ = ["HudPolicyConfig", "HudImpalaActorCritic"]
+__all__ = [
+    "DECISION_MODULES",
+    "HudImpalaActorCritic",
+    "HudPolicyConfig",
+    "SYNTHETIC_DECISION_MODULES",
+    "VISUAL_BACKBONE_MODULES",
+]

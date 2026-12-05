@@ -1,0 +1,105 @@
+{
+  "schema_version": 1,
+  "calibration_source": "hcr1_apk_v1.73.3_plus_live_v8_telemetry",
+  "apk_provenance": {
+    "package": "com.fingersoft.hillclimb",
+    "version_name": "1.73.3",
+    "countryside_json": {
+      "gravity": [0.0, -10.0],
+      "friction": 0.6,
+      "tractionCategory": "gravel"
+    },
+    "garage_physics_json": {
+      "stepsPerSecond": 60.0,
+      "chassis_jeep_mass": 6.208354,
+      "chassis_jeep_inertia": 6.287368,
+      "inertia_to_mass_ratio": 1.0127,
+      "rear_tire_slot_x": -1.375,
+      "front_tire_slot_x": 1.275,
+      "tire_slot_y": -0.528
+    },
+    "modifier_props_json": {
+      "driverHead_x": -0.3377,
+      "driverHead_y": 0.8989,
+      "driverHead_radius": 0.33
+    },
+    "projectcar_model_json": {
+      "wheel_springFrequency_hz": 3.0,
+      "wheel_springDampingRatio": 0.22
+    },
+    "live_v8_telemetry_035_036_037": {
+      "fuel_tank_seconds": 39.6,
+      "fuel_burn_per_second": 0.0252,
+      "fuel_can_spacing_m": 90.0,
+      "speed_median_1s_mps": 8.0,
+      "speed_p99_1s_mps": 16.0,
+      "speed_max_1s_mps": 17.01,
+      "slope_ge500m_p95_deg": 38.9,
+      "slope_ge500m_max_deg": 69.5
+    }
+  },
+  "vehicle": {
+    "name": "hill_climber",
+    "upgrades": {
+      "engine": 7,
+      "engine_max": 13,
+      "suspension": 9,
+      "suspension_max": 14,
+      "tires": 9,
+      "tires_max": 16,
+      "awd": 10,
+      "awd_max": 10
+    },
+    "chassis_mass_kg": 1.0,
+    "chassis_inertia": 1.013,
+    "wheelbase_m": 2.65,
+    "rear_wheel_x_m": -1.375,
+    "front_wheel_x_m": 1.275,
+    "wheel_mount_y_m": -0.42,
+    "wheel_radius_m": 0.45,
+    "suspension_rest_m": 0.56,
+    "suspension_min_m": 0.22,
+    "suspension_max_m": 0.84,
+    "head_local_x_m": -0.338,
+    "head_local_y_m": 0.899,
+    "head_radius_m": 0.33,
+    "chassis_half_width_m": 1.52,
+    "chassis_half_height_m": 0.42
+  },
+  "physics": {
+    "gravity_mps2": 10.0,
+    "physics_hz": 60.0,
+    "control_hz": 10.0,
+    "base_engine_accel_mps2": 7.6,
+    "engine_level_accel_gain": 0.82,
+    "base_max_wheel_speed_mps": 11.5,
+    "engine_level_speed_gain": 0.85,
+    "reverse_accel_mps2": 8.5,
+    "reverse_max_speed_mps": 7.5,
+    "base_suspension_k": 36.0,
+    "suspension_level_k_gain": 2.1,
+    "base_suspension_damping": 5.4,
+    "suspension_level_damping_gain": 0.48,
+    "base_tire_grip": 0.80,
+    "tires_level_grip_gain": 0.045,
+    "ground_drive_pitch_torque": 1.65,
+    "air_accel_pitch_torque": 4.9,
+    "air_brake_pitch_torque": 5.2,
+    "angular_damping": 0.92,
+    "linear_drag": 0.026,
+    "rolling_resistance": 0.28,
+    "fuel_burn_per_second": 0.0252,
+    "fuel_can_radius_m": 1.30
+  },
+  "domain_randomization": {
+    "enabled": true,
+    "strength": 0.12
+  },
+  "curriculum_weights": {
+    "hard_hills_500m": 0.32,
+    "air_balance_jumps": 0.24,
+    "double_crest_traps": 0.20,
+    "low_fuel_climbs": 0.14,
+    "countryside_full": 0.10
+  }
+}

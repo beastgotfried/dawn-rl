@@ -1,0 +1,360 @@
+"""Gym-style synthetic HCR1 environment with exact v8 telemetry and reward shaping."""
+from __future__ import annotations
+
+import json
+import math
+from pathlib import Path
+import random
+from typing import Any
+
+import numpy as np
+
+from ..telemetry import DrivingTelemetryTracker, TELEMETRY_V8_DIM
+from ..visual_reward import AirBalanceTracker, ToppleRiskTracker, VisualRewardConfig
+from .box2d_physics import Box2DHcrVehicleSim
+from .physics import HcrPhysicsConfig, HcrVehicleSim, load_physics_config
+from .terrain import CURRICULUM_MODES, TerrainSegment, generate_terrain
+
+
+DEFAULT_V8_CONFIG_PATH = (
+    Path(__file__).resolve().parents[3] / "configs" / "hcr-live-10hz-visual-v8-balance.json"
+)
+
+
+def load_v8_reward_settings(path: str | Path | None = None) -> tuple[dict[str, float], VisualRewardConfig]:
+    """Load exact v8 reward and visual_reward settings from the live config."""
+    target = Path(path) if path is not None else DEFAULT_V8_CONFIG_PATH
+    if not target.exists():
+        return (
+            {"distance_scale": 0.1, "terminal_penalty": -20.0},
+            VisualRewardConfig(
+                refuel_bonus=1.0,
+                stall_cost_per_second=0.05,
+                stall_grace_seconds=3.0,
+                stall_episode_cap=2.0,
+                near_vertical_degrees=80.0,
+                topple_cost_per_second=1.0,
+                topple_tilt_degrees=55.0,
+                topple_sustain_seconds=0.15,
+                topple_min_rotation_degrees=12.0,
+                topple_incident_cap=2.5,
+                topple_episode_cap=5.0,
+                topple_detector_version=3,
+                topple_eligibility_version=2,
+                air_balance_cost_per_second=0.45,
+                air_balance_deadband_deg=25.0,
+                air_balance_scale_deg=55.0,
+                air_balance_episode_cap=14.0,
+                landing_impact_cost_scale=0.8,
+                landing_deadband_deg=28.0,
+                landing_scale_deg=45.0,
+                landing_min_air_seconds=0.3,
+            ),
+        )
+    raw = json.loads(target.read_text())
+    reward_cfg = dict(raw.get("reward", {}))
+    vr_raw = dict(raw.get("visual_reward", {}))
+    vr_cfg = VisualRewardConfig(**{
+        k: v for k, v in vr_raw.items() if k in VisualRewardConfig.__dataclass_fields__
+    })
+    return reward_cfg, vr_cfg
+
+
+class SyntheticHcrEnv:
+    """10 Hz synthetic HCR1 environment emitting exact 24-dim v8 telemetry and v8 rewards."""
+
+    def __init__(
+        self,
+        *,
+        physics_config: HcrPhysicsConfig | None = None,
+        reward_config_path: str | Path | None = None,
+        engine: str = "box2d",
+        mode: str = "real_700_840_curriculum",
+        max_episode_seconds: float = 90.0,
+        difficulty_scale: float = 1.0,
+        domain_randomization: bool = True,
+        domain_randomization_strength: float = 0.12,
+        action_delay: bool = True,
+        telemetry_noise: bool = True,
+        seed: int = 42,
+    ) -> None:
+        if mode not in CURRICULUM_MODES:
+            raise ValueError(f"mode must be one of {CURRICULUM_MODES}")
+        if engine not in ("box2d", "spring"):
+            raise ValueError("engine must be 'box2d' or 'spring'")
+        self.engine = engine
+        self.base_physics = physics_config if physics_config is not None else load_physics_config()
+        self.reward_cfg, self.vr_cfg = load_v8_reward_settings(reward_config_path)
+        self.distance_scale = float(self.reward_cfg.get("distance_scale", 0.1))
+        self.terminal_penalty = float(self.reward_cfg.get("terminal_penalty", -20.0))
+        self.mode = mode
+        self.max_episode_seconds = float(max_episode_seconds)
+        self.difficulty_scale = float(difficulty_scale)
+        self.domain_randomization = bool(domain_randomization)
+        self.domain_randomization_strength = float(domain_randomization_strength)
+        self.action_delay = bool(action_delay)
+        self.telemetry_noise = bool(telemetry_noise)
+        self._rng = random.Random(seed)
+
+        self.telemetry_tracker = DrivingTelemetryTracker(dim=TELEMETRY_V8_DIM)
+        self.topple_tracker = ToppleRiskTracker(self.vr_cfg)
+        self.air_tracker = AirBalanceTracker(self.vr_cfg)
+
+        self.terrain: TerrainSegment | None = None
+        self.sim: Box2DHcrVehicleSim | HcrVehicleSim | None = None
+        self._prev_distance_m = 0.0
+        self._step_count = 0
+        self._stall_seconds = 0.0
+        self._stall_paid = 0.0
+        self._prev_action = 0
+        self._delay_substeps = 0
+        self._pending_refuel_ticks: list[int] = []
+        self._episode_metrics: dict[str, Any] = {}
+        self.last_telemetry: np.ndarray = np.zeros(TELEMETRY_V8_DIM, dtype=np.float32)
+        self.last_info: dict[str, Any] = {}
+
+    def reset(
+        self,
+        *,
+        mode: str | None = None,
+        seed: int | None = None,
+        physics_override: HcrPhysicsConfig | None = None,
+        difficulty_scale: float | None = None,
+    ) -> tuple[np.ndarray, dict[str, Any]]:
+        use_mode = mode if mode is not None else self.mode
+        use_seed = seed if seed is not None else self._rng.randint(1, 2**31 - 1)
+        use_diff = self.difficulty_scale if difficulty_scale is None else float(difficulty_scale)
+
+        if physics_override is not None:
+            active_physics = physics_override
+        elif self.domain_randomization:
+            active_physics = self.base_physics.randomized(self._rng, self.domain_randomization_strength)
+        else:
+            active_physics = HcrPhysicsConfig(**self.base_physics.to_dict())
+
+        self.terrain = generate_terrain(
+            mode=use_mode,
+            seed=use_seed,
+            length_m=1800.0,
+            difficulty_scale=use_diff,
+        )
+        if self.engine == "box2d":
+            self.sim = Box2DHcrVehicleSim(self.terrain, active_physics)
+            if self.terrain.mode in ("real_hcr1_700_840", "real_hcr1_harder"):
+                entry_spd = self._rng.uniform(5.0, 11.5)
+                self.sim.reset(initial_speed_mps=entry_spd)
+            elif self.terrain.mode == "real_hcr1_757m_hills":
+                # 30% low-speed trough recovery starts + 70% normal approach speeds
+                entry_spd = (
+                    self._rng.uniform(0.5, 3.5)
+                    if self._rng.random() < 0.30
+                    else self._rng.uniform(4.5, 11.5)
+                )
+                self.sim.reset(initial_speed_mps=entry_spd)
+        else:
+            self.sim = HcrVehicleSim(self.terrain, active_physics)
+        self._prev_distance_m = 0.0
+        self._step_count = 0
+        self._stall_seconds = 0.0
+        self._stall_paid = 0.0
+        self._prev_action = 0
+        # Real HCR1 observation-to-physics latency is ~33-83ms (2-5 substeps at 60Hz)
+        self._delay_substeps = self._rng.choice((2, 3, 4, 5)) if self.action_delay else 0
+        self._pending_refuel_ticks = []
+
+        self.topple_tracker.reset()
+        self.air_tracker.reset()
+
+        meas = self.sim.measurement_dict(refuel_detected=False)
+        air_info = self.air_tracker.observe(
+            meas["body_angle_deg"], meas["ground"], meas["outcome_observation_captured_at"],
+            contiguous=True, eligible=True,
+        )
+        init_info = {
+            **meas,
+            **air_info,
+            "reward_deferred": False,
+        }
+        # Match LiveRaceEnv.reset (P2-2): tick-0 reset provides distance/time before visual shaper
+        self.last_telemetry = self.telemetry_tracker.reset({
+            "distance_m": 0.0,
+            "outcome_observation_captured_at": 0.0,
+            "reward_deferred": False,
+        })
+        self._episode_metrics = {
+            "mode": self.terrain.mode,
+            "seed": use_seed,
+            "steps": 0,
+            "episode_return": 0.0,
+            "reward_progress": 0.0,
+            "reward_terminal": 0.0,
+            "reward_refuel": 0.0,
+            "reward_stall": 0.0,
+            "reward_topple_risk": 0.0,
+            "reward_air_balance": 0.0,
+            "air_touchdown_events": 0,
+            "air_touchdown_penalties": 0,
+            "refuels": 0,
+            "action_counts": [0, 0, 0],
+            "max_distance_m": 0.0,
+            "termination_cause": None,
+        }
+        self.last_info = {**init_info, "snapshot": self.sim.render_snapshot()}
+        return self.last_telemetry.copy(), self.last_info
+
+    def step(self, action: int) -> tuple[np.ndarray, float, bool, bool, dict[str, Any]]:
+        if self.sim is None or self.terrain is None:
+            raise RuntimeError("call reset() before step()")
+        action_int = int(action)
+        if action_int not in (0, 1, 2):
+            raise ValueError("action must be 0 (coast), 1 (accelerate), or 2 (brake_reverse)")
+
+        cfg = self.sim.config
+        substeps = max(1, round(cfg.physics_hz / cfg.control_hz))
+        dt_sub = 1.0 / cfg.physics_hz
+        control_dt = substeps * dt_sub
+
+        # Apply realistic live control delay (first delay_substeps execute prev_action)
+        delay_k = min(substeps, self._delay_substeps)
+        refuel_raw = False
+        meas: dict[str, Any] = {}
+        for sub_i in range(substeps):
+            eff_act = self._prev_action if sub_i < delay_k else action_int
+            meas = self.sim.step_physics(eff_act, dt_sub)
+            if meas["refuel_detected"]:
+                refuel_raw = True
+            if meas["terminated"]:
+                break
+        self._prev_action = action_int
+
+        self._step_count += 1
+        dist_m = float(meas["distance_m"])
+        delta_m = dist_m - self._prev_distance_m
+        self._prev_distance_m = dist_m
+
+        # 1) Distance progress reward (exact live v8 scale: 0.1 per meter)
+        r_progress = self.distance_scale * delta_m
+
+        # 2) Refuel bonus (+1.0 per fuel can, with 2-tick confirmation lag matching RefuelTracker)
+        if refuel_raw:
+            self._pending_refuel_ticks.append(2 if self.action_delay else 0)
+        refuel_confirmed = False
+        remaining_pending = []
+        for ticks_left in self._pending_refuel_ticks:
+            if ticks_left <= 0:
+                refuel_confirmed = True
+            else:
+                remaining_pending.append(ticks_left - 1)
+        self._pending_refuel_ticks = remaining_pending
+        r_refuel = self.vr_cfg.refuel_bonus if refuel_confirmed else 0.0
+
+        # 3) Stall cost (exact live VisualRewardShaper rule: near vertical >=80 deg for >3s, capped at 2.0)
+        r_stall = 0.0
+        if abs(meas["body_angle_deg"]) >= self.vr_cfg.near_vertical_degrees and delta_m < 0.05:
+            self._stall_seconds += control_dt
+            if self._stall_seconds > self.vr_cfg.stall_grace_seconds:
+                remaining_cap = max(0.0, self.vr_cfg.stall_episode_cap - self._stall_paid)
+                cost = min(remaining_cap, self.vr_cfg.stall_cost_per_second * control_dt)
+                self._stall_paid += cost
+                r_stall = -cost
+        else:
+            self._stall_seconds = 0.0
+
+        # 4) Exact v8 ToppleRiskTracker (detector v3, eligibility v2)
+        t_info = self.topple_tracker.observe(
+            meas["body_angle_deg"],
+            meas["outcome_observation_captured_at"],
+            contiguous=True,
+            eligible=not meas["terminated"],
+        )
+        r_topple = float(t_info.get("reward_topple_risk", 0.0))
+
+        # 5) Exact v8 AirBalanceTracker (mid-air pitch vs terrain + touchdown impact)
+        a_info = self.air_tracker.observe(
+            meas["body_angle_deg"],
+            meas["ground"],
+            meas["outcome_observation_captured_at"],
+            contiguous=True,
+            eligible=not meas["terminated"],
+        )
+        r_air = float(a_info.get("reward_air_balance", 0.0))
+        # P0-3 fix: match live_training.py:1347-1350 (phase == "touchdown" and penalty > 0.0)
+        td_happened = a_info.get("air_balance_phase") == "touchdown"
+        td_penalized = float(a_info.get("air_balance_touchdown_penalty") or 0.0) > 1e-9
+
+        # 6) Terminal penalty (-20.0 on flip or fuel-out)
+        terminated = bool(meas["terminated"])
+        truncated = (not terminated) and (
+            self.sim.state.time_s >= self.max_episode_seconds
+            or dist_m >= (self.terrain.x_max - 25.0)
+        )
+        r_terminal = self.terminal_penalty if terminated else 0.0
+
+        total_reward = r_progress + r_refuel + r_stall + r_topple + r_air + r_terminal
+
+        merged_info = {
+            **meas,
+            **t_info,
+            **a_info,
+            "refuel_detected": refuel_confirmed,
+            "reward_deferred": False,
+            "reward_progress": r_progress,
+            "reward_terminal": r_terminal,
+            "reward_refuel": r_refuel,
+            "reward_stall": r_stall,
+            "reward_topple_risk": r_topple,
+            "reward_air_balance": r_air,
+            "reward": total_reward,
+            "truncated": truncated,
+        }
+
+        # P1-5 fix: apply realistic live sensor quantization & dropout to telemetry vector
+        tel_info = dict(merged_info)
+        if self.telemetry_noise:
+            tel_info["distance_m"] = float(math.floor(dist_m))
+            if self._rng.random() < 0.012:
+                tel_info["distance_m"] = None
+            if self._rng.random() < 0.013:
+                tel_info["fuel_fraction"] = None
+            pose_drop_p = 0.12 if abs(meas["body_angle_deg"]) > 65.0 else 0.05
+            if self._rng.random() < pose_drop_p:
+                tel_info["body_angle_deg"] = None
+            min_c_val = tel_info.get("min_wheel_clearance_radii")
+            if self._rng.random() < 0.07 or (min_c_val is not None and min_c_val > 5.0):
+                tel_info["ground_valid"] = False
+            else:
+                if min_c_val is not None and min_c_val < 0.5:
+                    tel_info["min_wheel_clearance_radii"] = float(min_c_val + self._rng.gauss(0.20, 0.09))
+                if tel_info.get("terrain_slope_under_deg") is not None:
+                    tel_info["terrain_slope_under_deg"] = float(tel_info["terrain_slope_under_deg"] + self._rng.gauss(0.0, 2.8))
+                if tel_info.get("terrain_slope_ahead_deg") is not None:
+                    tel_info["terrain_slope_ahead_deg"] = float(tel_info["terrain_slope_ahead_deg"] + self._rng.gauss(0.0, 3.2))
+
+        self.last_telemetry = self.telemetry_tracker.update(action_int, tel_info)
+
+        em = self._episode_metrics
+        em["steps"] += 1
+        em["episode_return"] += total_reward
+        em["reward_progress"] += r_progress
+        em["reward_terminal"] += r_terminal
+        em["reward_refuel"] += r_refuel
+        em["reward_stall"] += r_stall
+        em["reward_topple_risk"] += r_topple
+        em["reward_air_balance"] += r_air
+        if td_happened:
+            em["air_touchdown_events"] += 1
+        if td_penalized:
+            em["air_touchdown_penalties"] += 1
+        if refuel_confirmed:
+            em["refuels"] += 1
+        em["action_counts"][action_int] += 1
+        if dist_m > em["max_distance_m"]:
+            em["max_distance_m"] = dist_m
+        if terminated:
+            em["termination_cause"] = meas["termination_cause"]
+        elif truncated:
+            em["termination_cause"] = "truncated"
+
+        merged_info["episode_summary"] = dict(em)
+        self.last_info = merged_info
+        return self.last_telemetry.copy(), float(total_reward), terminated, truncated, merged_info

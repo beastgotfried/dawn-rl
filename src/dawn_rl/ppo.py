@@ -301,6 +301,26 @@ class PPOTrainer:
         early_stop_minibatch = None
         epoch_exact_kls: list[float] = []
         try:
+            # Pre-stage rollout tensors onto self.device once when bounded by
+            # 512 MiB so multi-epoch minibatches and KL diagnostics avoid
+            # repeating 10+ full CPU->MPS copies per update.
+            obs_bytes = sum(t.element_size() * t.nelement() for t in owned.observations.values())
+            prestage_obs = self.device != "cpu" and obs_bytes <= 512 * 1024 * 1024
+            dev_observations = (
+                {name: tensor.to(self.device) for name, tensor in owned.observations.items()}
+                if prestage_obs else owned.observations
+            )
+            dev_actions = owned.actions.to(self.device)
+            dev_old_log_probs = owned.old_log_probs.to(self.device)
+            dev_returns = returns.to(self.device)
+            dev_advantages = advantages.to(self.device)
+            params = tuple(self.model.parameters())
+
+            def _slice_obs(idx):
+                if prestage_obs:
+                    return {name: tensor[idx] for name, tensor in dev_observations.items()}
+                return {name: tensor[idx].to(self.device) for name, tensor in dev_observations.items()}
+
             # Retain only the three-action distributions, not another model or
             # image batch. This reference is the frozen pre-update policy;
             # sampled-action KL remains the historical stopping safeguard.
@@ -310,41 +330,44 @@ class PPOTrainer:
             with torch.inference_mode():
                 for start in range(0, owned.size, self.config.minibatch_size):
                     end = min(start + self.config.minibatch_size, owned.size)
-                    images = {name: tensor[start:end].to(self.device)
-                              for name, tensor in owned.observations.items()}
+                    images = _slice_obs(slice(start, end))
                     logits, _ = self.model(images)
                     logs = torch.log_softmax(logits, dim=-1)
                     if not bool(torch.isfinite(logs).all()):
                         raise FloatingPointError("nonfinite pre-update categorical distribution")
-                    selected_logs = logs.gather(1, owned.actions[start:end].to(self.device).unsqueeze(1)).squeeze(1)
+                    selected_logs = logs.gather(1, dev_actions[start:end].unsqueeze(1)).squeeze(1)
                     initial_sample_log_mismatch = max(
                         initial_sample_log_mismatch,
-                        float((selected_logs-owned.old_log_probs[start:end].to(self.device)).abs().max().item()))
-                    initial_log_distributions.append(logs.detach().cpu().clone())
+                        float((selected_logs - dev_old_log_probs[start:end]).abs().max().item()))
+                    initial_log_distributions.append(logs.detach().clone())
             initial_log_distributions = torch.cat(initial_log_distributions)
+            initial_probs = initial_log_distributions.exp()
             self.model.train()
             for epoch in range(self.config.epochs):
                 epochs_started += 1
                 order = torch.randperm(owned.size, generator=self.shuffle_generator)
+                order_dev = order.to(self.device) if self.device != "cpu" else order
                 for start in range(0, owned.size, self.config.minibatch_size):
                     indices = order[start:start + self.config.minibatch_size]
-                    images = {name: tensor[indices].to(self.device) for name, tensor in owned.observations.items()}
-                    actions = owned.actions[indices].to(self.device)
-                    old_log_probs = owned.old_log_probs[indices].to(self.device)
-                    targets = returns[indices].to(self.device)
-                    minibatch_advantages = advantages[indices].to(self.device)
+                    dev_idx = order_dev[start:start + self.config.minibatch_size]
+                    images = _slice_obs(dev_idx if prestage_obs else indices)
+                    actions = dev_actions[dev_idx]
+                    old_log_probs = dev_old_log_probs[dev_idx]
+                    targets = dev_returns[dev_idx]
+                    minibatch_advantages = dev_advantages[dev_idx]
                     logits, values = self.model(images)
                     _, log_probs, entropy, values = self.model.get_action_and_value_from_output(
                         logits, values, action=actions)
                     log_ratio = log_probs - old_log_probs
                     ratio = log_ratio.exp()
                     approx_kl = ((ratio - 1) - log_ratio).mean()
-                    if not bool(torch.isfinite(ratio).all() and torch.isfinite(approx_kl)):
+                    if not bool((torch.isfinite(ratio).all() & torch.isfinite(approx_kl)).item()):
                         raise FloatingPointError("nonfinite PPO importance ratio or KL")
                     if self.config.target_kl is not None:
                         if self.config.kl_stop_mode == "minibatch":
-                            if float(approx_kl.detach().item()) > self.config.target_kl:
-                                early_stop_kl = float(approx_kl.detach().item())
+                            approx_kl_val = float(approx_kl.detach().item())
+                            if approx_kl_val > self.config.target_kl:
+                                early_stop_kl = approx_kl_val
                                 early_stop_minibatch = {
                                     "epoch": epoch, "minibatch": start // self.config.minibatch_size,
                                     "row_indices": indices.tolist(), "samples": len(indices),
@@ -357,8 +380,9 @@ class PPOTrainer:
                             # on full-batch exact KL at epoch boundaries so every
                             # row receives full-epoch coverage.
                             current_logs = torch.log_softmax(logits.detach(), dim=-1)
-                            ref_logs = initial_log_distributions[indices].to(self.device)
-                            mb_exact_kl = float((ref_logs.exp() * (ref_logs - current_logs)).sum(dim=-1).clamp_min(0).mean().item())
+                            ref_logs = initial_log_distributions[dev_idx]
+                            ref_p = initial_probs[dev_idx]
+                            mb_exact_kl = float((ref_p * (ref_logs - current_logs)).sum(dim=-1).clamp_min(0).mean().item())
                             if not math.isfinite(mb_exact_kl):
                                 raise FloatingPointError("nonfinite minibatch exact categorical KL")
                             if mb_exact_kl > 3.0 * self.config.target_kl:
@@ -376,23 +400,32 @@ class PPOTrainer:
                     value_loss = 0.5 * (values - targets).square().mean()
                     entropy_mean = entropy.mean()
                     loss = policy_loss + self.config.value_coef * value_loss - self.config.entropy_coef * entropy_mean
-                    if not bool(torch.isfinite(loss)):
+                    if not bool(torch.isfinite(loss).item()):
                         raise FloatingPointError("nonfinite PPO loss")
                     self.optimizer.zero_grad(set_to_none=True)
                     loss.backward()
                     grad_norm = torch.nn.utils.clip_grad_norm_(
-                        self.model.parameters(), self.config.max_grad_norm, error_if_nonfinite=True,
+                        params, self.config.max_grad_norm, error_if_nonfinite=True,
                     )
                     self.optimizer.step()
-                    if any(not bool(torch.isfinite(parameter).all()) for parameter in self.model.parameters()):
-                        raise FloatingPointError("optimizer produced nonfinite policy weights")
+                    # Single fused parameter finiteness check replaces 54
+                    # separate MPS->CPU pipeline flushes per minibatch.
+                    with torch.no_grad():
+                        if not bool(torch.stack([parameter.isfinite().all() for parameter in params]).all().item()):
+                            raise FloatingPointError("optimizer produced nonfinite policy weights")
+                        clip_frac = ((ratio - 1).abs() > self.config.clip_coef).float().mean()
+                        scalars = torch.stack((
+                            loss.detach(), policy_loss.detach(), value_loss.detach(),
+                            entropy_mean.detach(), approx_kl.detach(), clip_frac.detach(),
+                            grad_norm.detach().to(dtype=loss.dtype, device=loss.device),
+                        )).cpu().tolist()
                     row_exposures[indices] += 1
                     metrics.append({
-                        "samples": len(indices), "loss": float(loss.detach().item()),
-                        "policy_loss": float(policy_loss.detach().item()), "value_loss": float(value_loss.detach().item()),
-                        "entropy": float(entropy_mean.detach().item()), "approx_kl": float(approx_kl.detach().item()),
-                        "clip_fraction": float(((ratio - 1).abs() > self.config.clip_coef).float().mean().detach().item()),
-                        "grad_norm_before_clip": float(grad_norm.detach().item()),
+                        "samples": len(indices), "loss": float(scalars[0]),
+                        "policy_loss": float(scalars[1]), "value_loss": float(scalars[2]),
+                        "entropy": float(scalars[3]), "approx_kl": float(scalars[4]),
+                        "clip_fraction": float(scalars[5]),
+                        "grad_norm_before_clip": float(scalars[6]),
                     })
                 if early_stop_kl is not None:
                     break
@@ -403,13 +436,13 @@ class PPOTrainer:
                     with torch.inference_mode():
                         for start in range(0, owned.size, self.config.minibatch_size):
                             end = min(start + self.config.minibatch_size, owned.size)
-                            images = {name: tensor[start:end].to(self.device)
-                                      for name, tensor in owned.observations.items()}
+                            images = _slice_obs(slice(start, end))
                             logits, _ = self.model(images)
                             current_logs = torch.log_softmax(logits, dim=-1)
-                            ref_logs = initial_log_distributions[start:end].to(self.device)
-                            kl_vals = (ref_logs.exp() * (ref_logs - current_logs)).sum(dim=-1).clamp_min(0)
-                            if not bool(torch.isfinite(kl_vals).all()):
+                            ref_logs = initial_log_distributions[start:end]
+                            ref_p = initial_probs[start:end]
+                            kl_vals = (ref_p * (ref_logs - current_logs)).sum(dim=-1).clamp_min(0)
+                            if not bool(torch.isfinite(kl_vals).all().item()):
                                 raise FloatingPointError("nonfinite epoch exact categorical KL")
                             epoch_kl_sum += float(kl_vals.sum().item())
                     self.model.train()
@@ -438,29 +471,36 @@ class PPOTrainer:
             with torch.inference_mode():
                 for start in range(0, owned.size, self.config.minibatch_size):
                     end = min(start + self.config.minibatch_size, owned.size)
-                    images = {name: tensor[start:end].to(self.device)
-                              for name, tensor in owned.observations.items()}
+                    images = _slice_obs(slice(start, end))
                     logits, values = self.model(images)
                     _, log_probs, _, _ = self.model.get_action_and_value_from_output(
-                        logits, values, action=owned.actions[start:end].to(self.device))
+                        logits, values, action=dev_actions[start:end])
                     current_logs = torch.log_softmax(logits, dim=-1)
-                    reference_logs = initial_log_distributions[start:end].to(self.device)
-                    categorical_kl = (reference_logs.exp()*(reference_logs-current_logs)).sum(dim=-1)
-                    if not bool(torch.isfinite(categorical_kl).all()):
+                    reference_logs = initial_log_distributions[start:end]
+                    reference_p = initial_probs[start:end]
+                    categorical_kl = (reference_p * (reference_logs - current_logs)).sum(dim=-1)
+                    if not bool(torch.isfinite(categorical_kl).all().item()):
                         raise FloatingPointError("nonfinite final exact categorical PPO KL")
                     # Roundoff can produce tiny negative values for identical
                     # distributions. Exact mathematical KL is nonnegative.
                     categorical_kl = categorical_kl.clamp_min(0)
-                    final_exact_kl_sum += float(categorical_kl.sum().item())
-                    final_exact_kl_max = max(final_exact_kl_max, float(categorical_kl.max().item()))
-                    log_ratio = log_probs - owned.old_log_probs[start:end].to(self.device)
+                    log_ratio = log_probs - dev_old_log_probs[start:end]
                     ratio = log_ratio.exp()
                     kl = (ratio - 1) - log_ratio
-                    if not bool(torch.isfinite(kl).all()):
+                    if not bool(torch.isfinite(kl).all().item()):
                         raise FloatingPointError("nonfinite final full-batch PPO KL")
-                    final_kl_sum += float(kl.sum().item())
-                    final_clipped += int(((ratio - 1).abs() > self.config.clip_coef).sum().item())
-                    final_max_abs_log_ratio = max(final_max_abs_log_ratio, float(log_ratio.abs().max().item()))
+                    diag_vals = torch.stack((
+                        categorical_kl.sum(),
+                        categorical_kl.max(),
+                        kl.sum(),
+                        ((ratio - 1).abs() > self.config.clip_coef).sum().to(dtype=kl.dtype),
+                        log_ratio.abs().max(),
+                    )).cpu().tolist()
+                    final_exact_kl_sum += float(diag_vals[0])
+                    final_exact_kl_max = max(final_exact_kl_max, float(diag_vals[1]))
+                    final_kl_sum += float(diag_vals[2])
+                    final_clipped += int(round(diag_vals[3]))
+                    final_max_abs_log_ratio = max(final_max_abs_log_ratio, float(diag_vals[4]))
             diagnostic_seconds = time.monotonic() - diagnostic_started
         except BaseException:
             self.model.load_state_dict(initial_model, strict=True)

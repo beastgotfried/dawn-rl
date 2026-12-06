@@ -9,7 +9,7 @@ from typing import Any
 
 import numpy as np
 
-from ..telemetry import DrivingTelemetryTracker, TELEMETRY_V8_DIM
+from ..telemetry import DrivingTelemetryTracker, TELEMETRY_V8_DIM, TELEMETRY_V9_DIM
 from ..visual_reward import AirBalanceTracker, ToppleRiskTracker, VisualRewardConfig
 from .box2d_physics import Box2DHcrVehicleSim
 from .physics import HcrPhysicsConfig, HcrVehicleSim, load_physics_config
@@ -68,6 +68,7 @@ class SyntheticHcrEnv:
         *,
         physics_config: HcrPhysicsConfig | None = None,
         reward_config_path: str | Path | None = None,
+        telemetry_dim: int = TELEMETRY_V8_DIM,
         engine: str = "box2d",
         mode: str = "real_700_840_curriculum",
         max_episode_seconds: float = 90.0,
@@ -76,6 +77,11 @@ class SyntheticHcrEnv:
         domain_randomization_strength: float = 0.12,
         action_delay: bool = True,
         telemetry_noise: bool = True,
+        monotone_odometer: bool = False,
+        grounded_low_speed_brake_cost_per_second: float = 0.0,
+        low_progress_stall_cost_per_second: float = 0.0,
+        low_progress_stall_grace_seconds: float = 2.5,
+        low_progress_stall_episode_cap: float = 3.0,
         seed: int = 42,
     ) -> None:
         if mode not in CURRICULUM_MODES:
@@ -83,6 +89,7 @@ class SyntheticHcrEnv:
         if engine not in ("box2d", "spring"):
             raise ValueError("engine must be 'box2d' or 'spring'")
         self.engine = engine
+        self.telemetry_dim = int(telemetry_dim)
         self.base_physics = physics_config if physics_config is not None else load_physics_config()
         self.reward_cfg, self.vr_cfg = load_v8_reward_settings(reward_config_path)
         self.distance_scale = float(self.reward_cfg.get("distance_scale", 0.1))
@@ -94,23 +101,31 @@ class SyntheticHcrEnv:
         self.domain_randomization_strength = float(domain_randomization_strength)
         self.action_delay = bool(action_delay)
         self.telemetry_noise = bool(telemetry_noise)
+        self.monotone_odometer = bool(monotone_odometer)
+        self.grounded_low_speed_brake_cost_per_second = max(0.0, float(grounded_low_speed_brake_cost_per_second))
+        self.low_progress_stall_cost_per_second = max(0.0, float(low_progress_stall_cost_per_second))
+        self.low_progress_stall_grace_seconds = max(0.5, float(low_progress_stall_grace_seconds))
+        self.low_progress_stall_episode_cap = max(0.0, float(low_progress_stall_episode_cap))
         self._rng = random.Random(seed)
 
-        self.telemetry_tracker = DrivingTelemetryTracker(dim=TELEMETRY_V8_DIM)
+        self.telemetry_tracker = DrivingTelemetryTracker(dim=self.telemetry_dim)
         self.topple_tracker = ToppleRiskTracker(self.vr_cfg)
         self.air_tracker = AirBalanceTracker(self.vr_cfg)
 
         self.terrain: TerrainSegment | None = None
         self.sim: Box2DHcrVehicleSim | HcrVehicleSim | None = None
         self._prev_distance_m = 0.0
+        self._max_hud_distance_m = 0.0
         self._step_count = 0
         self._stall_seconds = 0.0
         self._stall_paid = 0.0
+        self._no_progress_seconds = 0.0
+        self._low_progress_paid = 0.0
         self._prev_action = 0
         self._delay_substeps = 0
         self._pending_refuel_ticks: list[int] = []
         self._episode_metrics: dict[str, Any] = {}
-        self.last_telemetry: np.ndarray = np.zeros(TELEMETRY_V8_DIM, dtype=np.float32)
+        self.last_telemetry: np.ndarray = np.zeros(self.telemetry_dim, dtype=np.float32)
         self.last_info: dict[str, Any] = {}
 
     def reset(
@@ -124,6 +139,8 @@ class SyntheticHcrEnv:
         use_mode = mode if mode is not None else self.mode
         use_seed = seed if seed is not None else self._rng.randint(1, 2**31 - 1)
         use_diff = self.difficulty_scale if difficulty_scale is None else float(difficulty_scale)
+        if difficulty_scale is None and self.domain_randomization:
+            use_diff = use_diff * self._rng.uniform(0.75, 1.35)
 
         if physics_override is not None:
             active_physics = physics_override
@@ -135,7 +152,7 @@ class SyntheticHcrEnv:
         self.terrain = generate_terrain(
             mode=use_mode,
             seed=use_seed,
-            length_m=1800.0,
+            length_m=3000.0,
             difficulty_scale=use_diff,
         )
         if self.engine == "box2d":
@@ -154,9 +171,12 @@ class SyntheticHcrEnv:
         else:
             self.sim = HcrVehicleSim(self.terrain, active_physics)
         self._prev_distance_m = 0.0
+        self._max_hud_distance_m = 0.0
         self._step_count = 0
         self._stall_seconds = 0.0
         self._stall_paid = 0.0
+        self._no_progress_seconds = 0.0
+        self._low_progress_paid = 0.0
         self._prev_action = 0
         # Real HCR1 observation-to-physics latency is ~33-83ms (2-5 substeps at 60Hz)
         self._delay_substeps = self._rng.choice((2, 3, 4, 5)) if self.action_delay else 0
@@ -192,6 +212,10 @@ class SyntheticHcrEnv:
             "reward_stall": 0.0,
             "reward_topple_risk": 0.0,
             "reward_air_balance": 0.0,
+            "wheel_lift_throttle_penalty_sum": 0.0,
+            "wheel_lift_throttle_steps": 0,
+            "low_speed_brake_steps": 0,
+            "stagnation_steps": 0,
             "air_touchdown_events": 0,
             "air_touchdown_penalties": 0,
             "refuels": 0,
@@ -228,7 +252,13 @@ class SyntheticHcrEnv:
         self._prev_action = action_int
 
         self._step_count += 1
-        dist_m = float(meas["distance_m"])
+        raw_dist_m = float(meas["distance_m"])
+        if raw_dist_m > self._max_hud_distance_m:
+            self._max_hud_distance_m = raw_dist_m
+            self._no_progress_seconds = 0.0
+        else:
+            self._no_progress_seconds += control_dt
+        dist_m = self._max_hud_distance_m if self.monotone_odometer else raw_dist_m
         delta_m = dist_m - self._prev_distance_m
         self._prev_distance_m = dist_m
 
@@ -269,18 +299,58 @@ class SyntheticHcrEnv:
         )
         r_topple = float(t_info.get("reward_topple_risk", 0.0))
 
-        # 5) Exact v8 AirBalanceTracker (mid-air pitch vs terrain + touchdown impact)
+        # 5) Exact v8/v9 AirBalanceTracker (mid-air pitch vs terrain + touchdown + wheel-lift throttle gate)
         a_info = self.air_tracker.observe(
             meas["body_angle_deg"],
             meas["ground"],
             meas["outcome_observation_captured_at"],
             contiguous=True,
             eligible=not meas["terminated"],
+            action=action_int,
         )
         r_air = float(a_info.get("reward_air_balance", 0.0))
         # P0-3 fix: match live_training.py:1347-1350 (phase == "touchdown" and penalty > 0.0)
         td_happened = a_info.get("air_balance_phase") == "touchdown"
         td_penalized = float(a_info.get("air_balance_touchdown_penalty") or 0.0) > 1e-9
+
+        # 5b) Optional anti-stagnation and grounded low-speed brake shaping
+        # Keeps airborne, wheel-lift, and steep-tilt braking 100% unpenalized while
+        # preventing the simulator from teaching reverse/brake loops on planted hills.
+        r_low_speed_brake = 0.0
+        low_speed_brake_hit = False
+        g_info = meas.get("ground") or {}
+        if (
+            self.grounded_low_speed_brake_cost_per_second > 0.0
+            and action_int == 2
+            and not meas["terminated"]
+            and not bool(g_info.get("airborne"))
+        ):
+            spd_mps = float(meas.get("speed_mps", 0.0))
+            body_abs = abs(float(meas["body_angle_deg"]))
+            fc_r = float(g_info.get("front_clearance_radii", 0.0))
+            sl_u = float(g_info.get("terrain_slope_under_deg", 0.0))
+            pvt_d = a_info.get("pitch_vs_terrain_deg")
+            planted_slow = spd_mps < 2.2 and body_abs < 45.0 and fc_r < 0.85 and (pvt_d is None or float(pvt_d) < 15.0)
+            uphill_slow_brake = (
+                spd_mps < 2.6 and sl_u > 12.0 and body_abs < 50.0 and (pvt_d is None or float(pvt_d) < 20.0)
+            )
+            if planted_slow or uphill_slow_brake:
+                r_low_speed_brake = -self.grounded_low_speed_brake_cost_per_second * control_dt
+                low_speed_brake_hit = True
+
+        r_low_progress = 0.0
+        stagnation_hit = False
+        if (
+            self.low_progress_stall_cost_per_second > 0.0
+            and not meas["terminated"]
+            and self._no_progress_seconds > self.low_progress_stall_grace_seconds
+        ):
+            rem_lp = max(0.0, self.low_progress_stall_episode_cap - self._low_progress_paid)
+            lp_cost = min(rem_lp, self.low_progress_stall_cost_per_second * control_dt)
+            if lp_cost > 0.0:
+                self._low_progress_paid += lp_cost
+                r_low_progress = -lp_cost
+            stagnation_hit = True
 
         # 6) Terminal penalty (-20.0 on flip or fuel-out)
         terminated = bool(meas["terminated"])
@@ -290,12 +360,17 @@ class SyntheticHcrEnv:
         )
         r_terminal = self.terminal_penalty if terminated else 0.0
 
-        total_reward = r_progress + r_refuel + r_stall + r_topple + r_air + r_terminal
+        total_reward = (
+            r_progress + r_refuel + r_stall + r_topple + r_air
+            + r_low_speed_brake + r_low_progress + r_terminal
+        )
 
         merged_info = {
             **meas,
             **t_info,
             **a_info,
+            "distance_m": dist_m,
+            "raw_distance_m": raw_dist_m,
             "refuel_detected": refuel_confirmed,
             "reward_deferred": False,
             "reward_progress": r_progress,
@@ -304,6 +379,8 @@ class SyntheticHcrEnv:
             "reward_stall": r_stall,
             "reward_topple_risk": r_topple,
             "reward_air_balance": r_air,
+            "reward_low_speed_brake": r_low_speed_brake,
+            "reward_low_progress_stall": r_low_progress,
             "reward": total_reward,
             "truncated": truncated,
         }
@@ -316,15 +393,20 @@ class SyntheticHcrEnv:
                 tel_info["distance_m"] = None
             if self._rng.random() < 0.013:
                 tel_info["fuel_fraction"] = None
-            pose_drop_p = 0.12 if abs(meas["body_angle_deg"]) > 65.0 else 0.05
+            pose_drop_p = (0.025 if abs(meas["body_angle_deg"]) > 65.0 else 0.012) if self.telemetry_dim == TELEMETRY_V9_DIM else (0.12 if abs(meas["body_angle_deg"]) > 65.0 else 0.05)
             if self._rng.random() < pose_drop_p:
                 tel_info["body_angle_deg"] = None
             min_c_val = tel_info.get("min_wheel_clearance_radii")
-            if self._rng.random() < 0.07 or (min_c_val is not None and min_c_val > 5.0):
+            ground_drop_p = 0.015 if self.telemetry_dim == TELEMETRY_V9_DIM else 0.07
+            if self._rng.random() < ground_drop_p or (min_c_val is not None and min_c_val > 5.0):
                 tel_info["ground_valid"] = False
             else:
                 if min_c_val is not None and min_c_val < 0.5:
                     tel_info["min_wheel_clearance_radii"] = float(min_c_val + self._rng.gauss(0.20, 0.09))
+                for ckey in ("front_clearance_radii", "rear_clearance_radii"):
+                    cval = tel_info.get(ckey)
+                    if cval is not None and cval < 0.5:
+                        tel_info[ckey] = float(cval + self._rng.gauss(0.15, 0.08))
                 if tel_info.get("terrain_slope_under_deg") is not None:
                     tel_info["terrain_slope_under_deg"] = float(tel_info["terrain_slope_under_deg"] + self._rng.gauss(0.0, 2.8))
                 if tel_info.get("terrain_slope_ahead_deg") is not None:
@@ -341,6 +423,14 @@ class SyntheticHcrEnv:
         em["reward_stall"] += r_stall
         em["reward_topple_risk"] += r_topple
         em["reward_air_balance"] += r_air
+        wl_pen = float(a_info.get("wheel_lift_throttle_penalty") or 0.0)
+        if wl_pen > 0.0:
+            em["wheel_lift_throttle_penalty_sum"] += wl_pen
+            em["wheel_lift_throttle_steps"] += 1
+        if low_speed_brake_hit:
+            em["low_speed_brake_steps"] += 1
+        if stagnation_hit:
+            em["stagnation_steps"] += 1
         if td_happened:
             em["air_touchdown_events"] += 1
         if td_penalized:

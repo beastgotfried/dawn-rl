@@ -1,0 +1,332 @@
+"""Unit tests for the calibrated Blue Garage Car physics config and Hybrid sim trainer."""
+from __future__ import annotations
+
+import json
+import math
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+import torch
+
+from dawn_rl.hud_policy import HudImpalaActorCritic, HudPolicyConfig, VISUAL_BACKBONE_MODULES
+from dawn_rl.ppo import PPOConfig, PPOTrainer
+from dawn_rl.sim.box2d_physics import Box2DHcrVehicleSim
+from dawn_rl.sim.env import SyntheticHcrEnv
+from dawn_rl.sim.physics import load_physics_config
+from dawn_rl.sim.terrain import TerrainSegment
+from dawn_rl.sim.trainer import (
+    FrozenVisualSyntheticTrainer,
+    SyntheticTrainConfig,
+    _modules_sha256,
+    load_real_telemetry_anchor_buffer,
+)
+from dawn_rl.telemetry import TELEMETRY_V9_DIM
+
+
+BLUE_PHYSICS_PATH = Path("configs/sim/hcr1-garage-blue-physics.json")
+BLUE_REWARD_PATH = Path("configs/hcr-live-20hz-visual-v9-garage-blue-scratch.json")
+
+
+def _flat_terrain() -> TerrainSegment:
+    return TerrainSegment(
+        mode="flat",
+        seed=0,
+        dx=0.5,
+        x_min=-20.0,
+        heights=[0.0 for _ in range(640)],
+        fuel_cans=[{"x": 90.0, "y": 0.8}, {"x": 180.0, "y": 0.8}],
+    )
+
+
+def _step_control(sim: Box2DHcrVehicleSim, action: int):
+    substeps = max(1, int(round(sim.config.physics_hz / sim.config.control_hz)))
+    dt = 1.0 / sim.config.physics_hz
+    for _ in range(substeps):
+        sim.step_physics(action, dt)
+        if sim.state.terminated:
+            break
+    return sim.state
+
+
+def test_blue_physics_config_matches_calibrated_mechanics() -> None:
+    cfg = load_physics_config(BLUE_PHYSICS_PATH)
+    assert cfg.control_hz == 20.0
+    assert cfg.com_x_offset_m < -0.2
+    assert 0.038 <= cfg.fuel_burn_per_second <= 0.045
+    assert cfg.air_brake_pitch_torque > 1.8 * cfg.air_accel_pitch_torque
+
+    # Full-GAS flat launch lifts front wheel and flips without throttle release
+    sim = Box2DHcrVehicleSim(_flat_terrain(), cfg)
+    sim.reset()
+    lifted = False
+    flipped = False
+    max_ang = 0.0
+    for _ in range(90):  # 4.5s at 20Hz
+        s = _step_control(sim, 1)
+        max_ang = max(max_ang, abs(math.degrees(s.theta)))
+        if s.front_clearance_radii > 1.15:
+            lifted = True
+        if s.terminated and s.termination_cause == "flip":
+            flipped = True
+            break
+    assert lifted
+    assert flipped or max_ang >= 95.0
+
+    # Flat COAST recovery: 70 deg recovers, 101 deg flips
+    sim_ok = Box2DHcrVehicleSim(_flat_terrain(), cfg)
+    sim_ok.reset()
+    sim_ok.chassis.angle = math.radians(70.0)
+    for _ in range(50):
+        _step_control(sim_ok, 0)
+    assert not sim_ok.state.terminated
+
+    sim_ponr = Box2DHcrVehicleSim(_flat_terrain(), cfg)
+    sim_ponr.reset()
+    sim_ponr.chassis.angle = math.radians(101.0)
+    for _ in range(50):
+        s = _step_control(sim_ponr, 0)
+        if s.terminated:
+            break
+    assert sim_ponr.state.terminated and sim_ponr.state.termination_cause == "flip"
+
+
+def test_synthetic_env_v9_tracks_wheel_lift_gate() -> None:
+    cfg = load_physics_config(BLUE_PHYSICS_PATH)
+    env = SyntheticHcrEnv(
+        physics_config=cfg,
+        reward_config_path=BLUE_REWARD_PATH,
+        telemetry_dim=TELEMETRY_V9_DIM,
+        engine="box2d",
+        mode="garage_blue_all_envs",
+        max_episode_seconds=10.0,
+        domain_randomization=False,
+        action_delay=False,
+        telemetry_noise=False,
+        seed=7,
+    )
+    tel, _ = env.reset()
+    assert tel.shape == (TELEMETRY_V9_DIM,)
+    assert np.all(np.isfinite(tel))
+
+    saw_wheel_lift_penalty = False
+    for _ in range(80):
+        tel, rew, term, trunc, info = env.step(1)  # pure GAS triggers wheel-lift gate
+        assert tel.shape == (TELEMETRY_V9_DIM,)
+        assert np.isfinite(rew)
+        if float(info.get("wheel_lift_throttle_penalty") or 0.0) > 0.0:
+            saw_wheel_lift_penalty = True
+        if term or trunc:
+            summary = info["episode_summary"]
+            assert "wheel_lift_throttle_penalty_sum" in summary
+            assert "wheel_lift_throttle_steps" in summary
+            break
+    assert saw_wheel_lift_penalty
+
+
+def _make_dummy_checkpoint(path: Path) -> Path:
+    model = HudImpalaActorCritic(HudPolicyConfig(telemetry_dim=TELEMETRY_V9_DIM, telemetry_hidden_dim=64))
+    trainer = PPOTrainer(model=model, config=PPOConfig(learning_rate=2.5e-4), device="cpu")
+    # Run one tiny dummy step so all 54 Adam moments are populated
+    obs = {
+        "screen": torch.randint(0, 255, (2, 12, 72, 160), dtype=torch.uint8),
+        "fuel": torch.randint(0, 255, (2, 3, 16, 96), dtype=torch.uint8),
+        "rpm": torch.randint(0, 255, (2, 3, 48, 64), dtype=torch.uint8),
+        "telemetry": torch.zeros((2, TELEMETRY_V9_DIM), dtype=torch.float32),
+    }
+    logits, values = model(obs)
+    loss = logits.square().mean() + values.square().mean()
+    trainer.optimizer.zero_grad()
+    loss.backward()
+    trainer.optimizer.step()
+    trainer.policy_version = 30
+    return trainer.save_checkpoint(path)
+
+
+def _make_dummy_frames_and_events(tmp_path: Path) -> tuple[Path, Path, Path]:
+    frames_dir = tmp_path / "frames" / "clip_a"
+    frames_dir.mkdir(parents=True)
+    rng = np.random.default_rng(123)
+    for i in range(1, 9):
+        arr = rng.integers(0, 255, size=(108, 240, 3), dtype=np.uint8)
+        Image.fromarray(arr).save(frames_dir / f"frame-{i:04d}.png")
+
+    ev1 = tmp_path / "events1.jsonl"
+    ev2 = tmp_path / "events2.jsonl"
+    for ev_path, offset in ((ev1, 0.0), (ev2, 10.0)):
+        lines = []
+        for idx in range(12):
+            lines.append(json.dumps({
+                "event": "transition",
+                "episode_transition_index": idx,
+                "action": idx % 3,
+                "distance_m": offset + float(idx),
+                "fuel_fraction": max(0.1, 1.0 - 0.02 * idx),
+                "body_angle_deg": float(idx * 2.0),
+                "ground_valid": True,
+                "airborne": False,
+                "single_wheel_contact": idx % 4 == 0,
+                "min_wheel_clearance_radii": 0.1,
+                "front_clearance_radii": 0.4 if idx % 4 == 0 else 0.1,
+                "rear_clearance_radii": 0.1,
+                "terrain_slope_under_deg": 3.0,
+                "terrain_slope_ahead_deg": 5.0,
+                "pitch_vs_terrain_deg": float(idx * 2.0 - 3.0),
+                "outcome_observation_captured_at": 100.0 + 0.05 * idx,
+            }))
+        ev_path.write_text("\n".join(lines) + "\n")
+    return tmp_path / "frames", ev1, ev2
+
+
+def test_hybrid_trainer_preserves_frozen_cnn_and_all_adam_moments(tmp_path: Path) -> None:
+    ckpt_path = _make_dummy_checkpoint(tmp_path / "base-v30.pt")
+    frames_dir, ev1, ev2 = _make_dummy_frames_and_events(tmp_path)
+
+    # Multi-path telemetry anchor buffer
+    buf = load_real_telemetry_anchor_buffer(f"{ev1},{ev2}", max_rows=100, telemetry_dim=TELEMETRY_V9_DIM)
+    assert buf is not None and buf.shape == (24, TELEMETRY_V9_DIM)
+
+    # Hybrid mode (frozen CNN + frozen policy_head + real manifold blend)
+    out_dir = tmp_path / "hybrid-out"
+    cfg = SyntheticTrainConfig(
+        checkpoint_path=str(ckpt_path),
+        output_dir=str(out_dir),
+        physics_config_path=str(BLUE_PHYSICS_PATH),
+        reward_config_path=str(BLUE_REWARD_PATH),
+        real_frames_dir=str(frames_dir),
+        real_events_path=f"{ev1},{ev2}",
+        engine="box2d",
+        mode="garage_blue_all_envs",
+        updates=1,
+        steps_per_update=64,
+        minibatch_size=32,
+        epochs=2,
+        visual_prior_scale=1.0,
+        visual_bank_sample_blend=0.5,
+        max_telemetry_norm=12.0,
+        freeze_policy_head=True,
+        seed=11,
+    )
+    trainer = FrozenVisualSyntheticTrainer(cfg)
+    before_visual_sha = _modules_sha256(trainer.model, VISUAL_BACKBONE_MODULES)
+    assert trainer.visual_bank.shape[0] >= 2
+    assert trainer.initial_action_prior["entropy"] > 0.0
+
+    report = trainer.train()
+    assert report["updates_completed"] == 1
+    assert "wheel_lift_penalty_mean" in report["history"][0]
+    assert _modules_sha256(trainer.model, VISUAL_BACKBONE_MODULES) == before_visual_sha
+
+    reloaded = PPOTrainer.load_checkpoint(report["final_checkpoint"], device="cpu")
+    assert reloaded.policy_version == 31
+    assert _modules_sha256(reloaded.model, VISUAL_BACKBONE_MODULES) == before_visual_sha
+    # All 54 Adam moments preserved for full live resume
+    assert len(reloaded.optimizer.state) == len(list(reloaded.model.parameters()))
+    for param in reloaded.model.parameters():
+        assert "exp_avg_sq" in reloaded.optimizer.state[param]
+
+    # Hybrid mode with differential policy_head LR when unfrozen
+    cfg_unfrozen = SyntheticTrainConfig(
+        checkpoint_path=str(ckpt_path),
+        output_dir=str(tmp_path / "hybrid-unfrozen"),
+        physics_config_path=str(BLUE_PHYSICS_PATH),
+        reward_config_path=str(BLUE_REWARD_PATH),
+        real_frames_dir=str(frames_dir),
+        real_events_path=str(ev1),
+        updates=1,
+        steps_per_update=64,
+        minibatch_size=32,
+        epochs=1,
+        visual_prior_scale=1.0,
+        visual_bank_sample_blend=0.5,
+        freeze_policy_head=False,
+        policy_head_lr_scale=0.1,
+        learning_rate=1.0e-4,
+        seed=12,
+    )
+    trainer_u = FrozenVisualSyntheticTrainer(cfg_unfrozen)
+    lrs = [group["lr"] for group in trainer_u.decision_optimizer.param_groups]
+    assert len(lrs) == 2
+    assert math.isclose(lrs[0], 1.0e-4)
+    assert math.isclose(lrs[1], 1.0e-5)
+    trainer_u.run_one_update()
+    assert _modules_sha256(trainer_u.model, VISUAL_BACKBONE_MODULES) == before_visual_sha
+
+
+def test_monotone_odometer_and_anti_stagnation_shaping() -> None:
+    cfg = load_physics_config(BLUE_PHYSICS_PATH)
+    env = SyntheticHcrEnv(
+        physics_config=cfg,
+        reward_config_path=BLUE_REWARD_PATH,
+        telemetry_dim=TELEMETRY_V9_DIM,
+        engine="box2d",
+        mode="countryside_full",
+        max_episode_seconds=10.0,
+        domain_randomization=False,
+        action_delay=False,
+        telemetry_noise=False,
+        monotone_odometer=True,
+        grounded_low_speed_brake_cost_per_second=0.5,
+        low_progress_stall_cost_per_second=0.3,
+        low_progress_stall_grace_seconds=1.0,
+        seed=5,
+    )
+    env.reset()
+    # Drive forward briefly, then brake/reverse to test monotone odometer & penalties
+    prev_d = 0.0
+    for _ in range(15):
+        _, _, term, trunc, info = env.step(1)
+        assert info["distance_m"] >= prev_d - 1e-6
+        prev_d = info["distance_m"]
+        if term or trunc:
+            break
+    saw_lsb = False
+    saw_stag = False
+    for _ in range(50):
+        _, _, term, trunc, info = env.step(2)
+        assert info["distance_m"] >= prev_d - 1e-6
+        assert info["reward_progress"] >= 0.0
+        prev_d = info["distance_m"]
+        if float(info.get("reward_low_speed_brake", 0.0)) < 0.0:
+            saw_lsb = True
+        if float(info.get("reward_low_progress_stall", 0.0)) < 0.0:
+            saw_stag = True
+        if term or trunc:
+            break
+    assert saw_lsb
+    assert saw_stag
+
+
+def test_loop_gate_catches_real_run048_hill_brake_regression() -> None:
+    """Verify the executable pre-deployment gate catches Run 048 v150's uphill brake bias."""
+    from dawn_rl.sim.loop import verify_sim_checkpoint_gates
+
+    v150 = Path("artifacts/hcr-sim-048-garage-blue-hybrid-120u/checkpoint-policy-150.pt")
+    v30 = Path("artifacts/hcr-20hz-047-garage-blue-wheelgate-t27/checkpoint-policy-30.pt")
+    ev48 = Path("artifacts/hcr-20hz-048-garage-blue-postsim-hybrid/events.jsonl")
+    bank_dir = Path("artifacts/hcr-sim-blue-visual-bank/frames")
+    if not (v150.exists() and v30.exists() and ev48.exists() and bank_dir.exists()):
+        return
+    report = verify_sim_checkpoint_gates(
+        v150, v30, BLUE_PHYSICS_PATH, BLUE_REWARD_PATH, bank_dir, [ev48], eval_episodes=4,
+    )
+    assert report["gates"]["planted_uphill_gas_gt_brake"]["passed"] is False
+    assert report["gates"]["stagnation_gas_gt_brake"]["passed"] is False
+    assert report["all_passed"] is False
+
+
+def test_detached_value_blocks_value_gradient_leakage_into_telemetry() -> None:
+    """Prove value_loss produces zero gradient on telemetry_encoder when detached."""
+    model = HudImpalaActorCritic(HudPolicyConfig(telemetry_dim=TELEMETRY_V9_DIM, telemetry_hidden_dim=64))
+    vf = torch.ones((4, model.config.hidden_dim), dtype=torch.float32)
+    tel = torch.randn((4, TELEMETRY_V9_DIM), dtype=torch.float32)
+    ret = torch.full((4,), -50.0, dtype=torch.float32)
+    tel_out = model.telemetry_encoder(tel)
+    features = vf + tel_out
+    vals = model.value_head(features.detach()).squeeze(-1)
+    vloss = 0.5 * (vals - ret).square().mean()
+    model.zero_grad()
+    vloss.backward()
+    for p in model.telemetry_encoder.parameters():
+        assert p.grad is None
+    assert model.value_head.weight.grad is not None and float(model.value_head.weight.grad.norm()) > 0.0

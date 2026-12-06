@@ -1,0 +1,187 @@
+{
+  "schema_version": 1,
+  "calibration_source": "hcr1_apk_v1.73.3_plus_live_garage_blue_runs_044_047",
+  "system_id_provenance": {
+    "vehicle": "tuned_garage_hill_climber_light_blue",
+    "runs_analyzed": [
+      "hcr-20hz-044-garage-blue-fast",
+      "hcr-20hz-045-garage-blue-scratch-120u",
+      "hcr-20hz-046-garage-blue-posefix-b4096",
+      "hcr-20hz-047-garage-blue-wheelgate-t27"
+    ],
+    "transitions_analyzed": 80984,
+    "measured_live_targets": {
+      "control_hz": 20.0,
+      "fuel_burn_per_second_median": 0.0419,
+      "fuel_burn_per_second_mean": 0.0408,
+      "fuel_tank_seconds": 24.1,
+      "fuel_can_spacing_m": 90.0,
+      "speed_flat_0p5s_p50_p90_max_mps": [
+        10.0,
+        14.0,
+        16.0
+      ],
+      "speed_uphill_0p5s_p50_p90_max_mps": [
+        8.0,
+        12.0,
+        16.0
+      ],
+      "flat_pitch_rate_coast_gas_brake_deg_s": [
+        -2.3,
+        11.6,
+        -28.6
+      ],
+      "airborne_ang_accel_gas_brake_deg_s2": [
+        81.5,
+        -184.7
+      ],
+      "flat_point_of_no_return_deg": 95.0
+    },
+    "verified_box2d_match": {
+      "full_gas_flat_wheel_lift_s": 0.65,
+      "full_gas_flat_flip_s": 1.6,
+      "flat_coast_recovery_70_90_95_101_deg": [
+        "recover",
+        "recover",
+        "flip",
+        "flip"
+      ],
+      "flat_pitch_rate_coast_gas_brake_deg_s": [
+        -0.2,
+        14.7,
+        -39.8
+      ],
+      "airborne_ang_accel_gas_brake_deg_s2": [
+        85.3,
+        -179.2
+      ]
+    }
+  },
+  "vehicle": {
+    "name": "garage_hill_climber_blue",
+    "upgrades": {
+      "engine": 13,
+      "engine_max": 13,
+      "suspension": 12,
+      "suspension_max": 14,
+      "tires": 14,
+      "tires_max": 16,
+      "awd": 10,
+      "awd_max": 10
+    },
+    "chassis_mass_kg": 1.0,
+    "chassis_inertia": 0.92,
+    "wheelbase_m": 2.65,
+    "rear_wheel_x_m": -1.375,
+    "front_wheel_x_m": 1.275,
+    "wheel_mount_y_m": -0.42,
+    "wheel_radius_m": 0.45,
+    "suspension_rest_m": 0.56,
+    "suspension_min_m": 0.22,
+    "suspension_max_m": 0.84,
+    "head_local_x_m": -0.338,
+    "head_local_y_m": 0.899,
+    "head_radius_m": 0.33,
+    "chassis_half_width_m": 1.52,
+    "chassis_half_height_m": 0.42,
+    "com_x_offset_m": -0.38
+  },
+  "physics": {
+    "gravity_mps2": 10.0,
+    "physics_hz": 60.0,
+    "control_hz": 20.0,
+    "base_engine_accel_mps2": 8.5,
+    "engine_level_accel_gain": 0.85,
+    "base_max_wheel_speed_mps": 9.886,
+    "engine_level_speed_gain": 0.45,
+    "motor_torque_scale": 0.458,
+    "reverse_accel_mps2": 9.5,
+    "reverse_max_speed_mps": 8.0,
+    "base_suspension_k": 36.0,
+    "suspension_level_k_gain": 2.1,
+    "base_suspension_damping": 4.8,
+    "suspension_level_damping_gain": 0.42,
+    "base_tire_grip": 0.92,
+    "tires_level_grip_gain": 0.05,
+    "ground_drive_pitch_torque": 3.0,
+    "ground_drive_pitch_scale": 1.779,
+    "ground_brake_pitch_scale": 0.303,
+    "air_accel_pitch_torque": 4.688,
+    "air_brake_pitch_torque": 8.976,
+    "angular_damping": 0.72,
+    "linear_drag": 0.032,
+    "rolling_resistance": 0.821,
+    "fuel_burn_per_second": 0.0421,
+    "empty_fuel_grace_seconds": 2.4,
+    "fuel_can_radius_m": 1.3
+  },
+  "domain_randomization": {
+    "enabled": true,
+    "strength": 0.1
+  },
+  "curriculum_weights": {
+    "countryside_full": 0.24,
+    "hard_hills_500m": 0.16,
+    "steep_crest_and_trough": 0.16,
+    "air_balance_jumps": 0.14,
+    "double_crest_traps": 0.12,
+    "low_fuel_climbs": 0.08,
+    "real_hcr1_757m_hills": 0.06,
+    "real_hcr1_700_840": 0.04
+  },
+  "sim_shaping": {
+    "monotone_odometer": true,
+    "grounded_low_speed_brake_cost_per_second": 0.85,
+    "low_progress_stall_cost_per_second": 0.5
+  },
+  "scipy_calibration": {
+    "method": "Powell",
+    "before_loss": 43.8654,
+    "after_loss": 31.6668,
+    "nfev": 225,
+    "targets": {
+      "air_gas_ang_accel_deg_s2": 169.88,
+      "air_brake_ang_accel_deg_s2": -144.45,
+      "flat_pitch_gas_deg_s": 13.45,
+      "flat_pitch_brake_deg_s": -29.27,
+      "flat_v_max_mps": 16.03,
+      "fuel_burn_per_second": 0.0421
+    },
+    "before_probe": {
+      "full_gas_lift_s": 1.3,
+      "full_gas_flip_s": null,
+      "full_gas_max_ang_deg": 126.7,
+      "coast_70_recovers": true,
+      "coast_101_flips": true,
+      "air_gas_ang_accel_deg_s2": 125.2,
+      "air_brake_ang_accel_deg_s2": -186.3,
+      "flat_v_p50_mps": 15.02,
+      "flat_v_max_mps": 16.32,
+      "uphill_v_p50_mps": 14.08,
+      "flat_pitch_coast_deg_s": 0.14,
+      "flat_pitch_gas_deg_s": 14.93,
+      "flat_pitch_brake_deg_s": -37.5,
+      "uphill_18deg_full_gas_flipped": false,
+      "uphill_18deg_dist_4s_m": 49.4,
+      "fuel_tank_s": 23.82
+    },
+    "after_probe": {
+      "full_gas_lift_s": 1.35,
+      "full_gas_flip_s": 3.25,
+      "full_gas_max_ang_deg": 128.3,
+      "coast_70_recovers": true,
+      "coast_101_flips": true,
+      "air_gas_ang_accel_deg_s2": 165.1,
+      "air_brake_ang_accel_deg_s2": -145.6,
+      "flat_v_p50_mps": 14.42,
+      "flat_v_max_mps": 15.6,
+      "uphill_v_p50_mps": 13.62,
+      "flat_pitch_coast_deg_s": -0.84,
+      "flat_pitch_gas_deg_s": 12.77,
+      "flat_pitch_brake_deg_s": -29.35,
+      "uphill_18deg_full_gas_flipped": false,
+      "uphill_18deg_dist_4s_m": 45.7,
+      "fuel_tank_s": 23.75
+    }
+  }
+}

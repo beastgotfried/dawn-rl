@@ -41,6 +41,7 @@ class HcrPhysicsConfig:
     head_radius_m: float = 0.30
     chassis_half_width_m: float = 1.32
     chassis_half_height_m: float = 0.40
+    com_x_offset_m: float = 0.14
 
     # Physics constants
     gravity_mps2: float = 15.8
@@ -50,6 +51,7 @@ class HcrPhysicsConfig:
     engine_level_accel_gain: float = 1.05
     base_max_wheel_speed_mps: float = 14.5
     engine_level_speed_gain: float = 1.15
+    motor_torque_scale: float = 1.0
     reverse_accel_mps2: float = 12.5
     reverse_max_speed_mps: float = 10.0
     base_suspension_k: float = 52.0
@@ -59,12 +61,15 @@ class HcrPhysicsConfig:
     base_tire_grip: float = 1.05
     tires_level_grip_gain: float = 0.055
     ground_drive_pitch_torque: float = 2.35
+    ground_drive_pitch_scale: float = 0.0
+    ground_brake_pitch_scale: float = 0.0
     air_accel_pitch_torque: float = 6.4
     air_brake_pitch_torque: float = 6.8
     angular_damping: float = 1.15
     linear_drag: float = 0.032
     rolling_resistance: float = 0.38
     fuel_burn_per_second: float = 0.03676
+    empty_fuel_grace_seconds: float = 2.2
     fuel_can_radius_m: float = 1.25
 
     @property
@@ -110,6 +115,7 @@ class HcrPhysicsConfig:
             "gravity_mps2",
             "base_engine_accel_mps2",
             "base_max_wheel_speed_mps",
+            "motor_torque_scale",
             "base_suspension_k",
             "base_suspension_damping",
             "base_tire_grip",
@@ -151,6 +157,7 @@ def load_physics_config(path: str | Path | None = None) -> HcrPhysicsConfig:
         head_radius_m=float(veh.get("head_radius_m", 0.30)),
         chassis_half_width_m=float(veh.get("chassis_half_width_m", 1.32)),
         chassis_half_height_m=float(veh.get("chassis_half_height_m", 0.40)),
+        com_x_offset_m=float(veh.get("com_x_offset_m", 0.14)),
         gravity_mps2=float(phy.get("gravity_mps2", 15.8)),
         physics_hz=float(phy.get("physics_hz", 60.0)),
         control_hz=float(phy.get("control_hz", 10.0)),
@@ -158,6 +165,7 @@ def load_physics_config(path: str | Path | None = None) -> HcrPhysicsConfig:
         engine_level_accel_gain=float(phy.get("engine_level_accel_gain", 1.05)),
         base_max_wheel_speed_mps=float(phy.get("base_max_wheel_speed_mps", 14.5)),
         engine_level_speed_gain=float(phy.get("engine_level_speed_gain", 1.15)),
+        motor_torque_scale=float(phy.get("motor_torque_scale", 1.0)),
         reverse_accel_mps2=float(phy.get("reverse_accel_mps2", 12.5)),
         reverse_max_speed_mps=float(phy.get("reverse_max_speed_mps", 10.0)),
         base_suspension_k=float(phy.get("base_suspension_k", 52.0)),
@@ -167,12 +175,15 @@ def load_physics_config(path: str | Path | None = None) -> HcrPhysicsConfig:
         base_tire_grip=float(phy.get("base_tire_grip", 1.05)),
         tires_level_grip_gain=float(phy.get("tires_level_grip_gain", 0.055)),
         ground_drive_pitch_torque=float(phy.get("ground_drive_pitch_torque", 2.35)),
+        ground_drive_pitch_scale=float(phy.get("ground_drive_pitch_scale", 0.0)),
+        ground_brake_pitch_scale=float(phy.get("ground_brake_pitch_scale", 0.0)),
         air_accel_pitch_torque=float(phy.get("air_accel_pitch_torque", 6.4)),
         air_brake_pitch_torque=float(phy.get("air_brake_pitch_torque", 6.8)),
         angular_damping=float(phy.get("angular_damping", 1.15)),
         linear_drag=float(phy.get("linear_drag", 0.032)),
         rolling_resistance=float(phy.get("rolling_resistance", 0.38)),
         fuel_burn_per_second=float(phy.get("fuel_burn_per_second", 0.03676)),
+        empty_fuel_grace_seconds=float(phy.get("empty_fuel_grace_seconds", 2.2)),
         fuel_can_radius_m=float(phy.get("fuel_can_radius_m", 1.25)),
     )
 

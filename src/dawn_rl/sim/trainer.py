@@ -28,7 +28,7 @@ from typing import Any, Callable
 import numpy as np
 from PIL import Image
 import torch
-from torch import Tensor
+from torch import Tensor, nn
 
 from ..hud_observations import HudCalibration, HudObservationBuilder
 from ..hud_policy import (
@@ -62,6 +62,8 @@ DEFAULT_REAL_EVENTS_PATH = (
 class SyntheticTrainConfig:
     checkpoint_path: str = str(DEFAULT_CHECKPOINT_PATH)
     output_dir: str = "artifacts/hcr-sim-repaired-001"
+    physics_config_path: str | None = None
+    reward_config_path: str | None = None
     engine: str = "box2d"
     mode: str = "real_700_840_curriculum"
     updates: int = 180
@@ -72,7 +74,12 @@ class SyntheticTrainConfig:
     domain_randomization_strength: float = 0.12
     action_delay: bool = True
     telemetry_noise: bool = True
+    monotone_odometer: bool = False
+    grounded_low_speed_brake_cost_per_second: float = 0.0
+    low_progress_stall_cost_per_second: float = 0.0
+    detach_value_from_telemetry: bool = True
     freeze_policy_head: bool = True
+    policy_head_lr_scale: float = 0.1
     learning_rate: float = 1.0e-4
     gamma: float = 0.992
     gae_lambda: float = 0.95
@@ -87,6 +94,7 @@ class SyntheticTrainConfig:
     beta_tel_l2: float = 2.0e-4
     max_telemetry_norm: float = 8.0
     visual_prior_scale: float = 0.35
+    visual_bank_sample_blend: float = 0.0
     visual_feature_noise_std: float = 0.05
     real_frames_dir: str = str(DEFAULT_REAL_FRAMES_DIR)
     real_events_path: str = str(DEFAULT_REAL_EVENTS_PATH)
@@ -190,39 +198,48 @@ def build_real_visual_feature_bank(
 
 
 def load_real_telemetry_anchor_buffer(
-    events_path: str | Path | None,
+    events_path: str | Path | list[str | Path] | tuple[str | Path, ...] | None,
     *,
     max_rows: int = 2048,
+    telemetry_dim: int = TELEMETRY_V8_DIM,
 ) -> Tensor | None:
-    """Reconstruct real causal 24-dim telemetry vectors from live HCR1 events.jsonl."""
+    """Reconstruct real causal telemetry vectors from one or more live HCR1 events.jsonl files."""
     if events_path is None:
         return None
-    p = Path(events_path)
-    if not p.exists():
+    if isinstance(events_path, (list, tuple)):
+        candidates = [Path(item) for item in events_path if str(item).strip()]
+    else:
+        raw = str(events_path).strip()
+        if not raw:
+            return None
+        candidates = [Path(part.strip()) for part in raw.split(",") if part.strip()]
+    paths = [p for p in candidates if p.exists()]
+    if not paths:
         return None
-    tracker = DrivingTelemetryTracker(dim=TELEMETRY_V8_DIM)
+    tracker = DrivingTelemetryTracker(dim=telemetry_dim)
     rows: list[np.ndarray] = []
-    with p.open() as f:
-        for line in f:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                ev = json.loads(line)
-            except Exception:
-                continue
-            if ev.get("event") != "transition":
-                continue
-            if ev.get("episode_transition_index") == 0:
-                tracker.reset({
-                    "distance_m": ev.get("distance_m", 0.0),
-                    "outcome_observation_captured_at": ev.get("outcome_observation_captured_at", 0.0),
-                    "reward_deferred": False,
-                })
-            act = ev.get("action")
-            if act in (0, 1, 2):
-                vec = tracker.update(int(act), ev)
-                rows.append(vec)
+    for p in paths:
+        with p.open() as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    ev = json.loads(line)
+                except Exception:
+                    continue
+                if ev.get("event") != "transition":
+                    continue
+                if ev.get("episode_transition_index") == 0:
+                    tracker.reset({
+                        "distance_m": ev.get("distance_m", 0.0),
+                        "outcome_observation_captured_at": ev.get("outcome_observation_captured_at", 0.0),
+                        "reward_deferred": False,
+                    })
+                act = ev.get("action")
+                if act in (0, 1, 2):
+                    vec = tracker.update(int(act), ev)
+                    rows.append(vec)
     if not rows:
         return None
     if len(rows) > max_rows:
@@ -297,38 +314,86 @@ class FrozenVisualSyntheticTrainer:
             if name.startswith("telemetry_encoder.")
         }
 
-        self.decision_optimizer = torch.optim.Adam(
-            self.model.decision_parameters(freeze_policy_head=config.freeze_policy_head),
-            lr=config.learning_rate,
-            eps=1e-5,
-        )
+        if config.freeze_policy_head:
+            opt_groups: list[dict[str, Any]] = [{
+                "params": self.model.decision_parameters(freeze_policy_head=True),
+                "lr": config.learning_rate,
+            }]
+        else:
+            core_params = self.model.decision_parameters(freeze_policy_head=True)
+            head_params = list(self.model.policy_head.parameters())
+            opt_groups = [
+                {"params": core_params, "lr": config.learning_rate},
+                {"params": head_params, "lr": config.learning_rate * float(config.policy_head_lr_scale)},
+            ]
+        self.decision_optimizer = torch.optim.Adam(opt_groups, eps=1e-5)
+        self.sim_critic: nn.Sequential | None = None
+        self.sim_critic_optimizer: torch.optim.Adam | None = None
+        if config.detach_value_from_telemetry:
+            tel_dim = self.model.config.telemetry_dim
+            self.sim_critic = nn.Sequential(
+                nn.Linear(tel_dim, 64),
+                nn.Tanh(),
+                nn.Linear(64, 64),
+                nn.Tanh(),
+                nn.Linear(64, 1),
+            ).to(self.device)
+            self.sim_critic_optimizer = torch.optim.Adam(self.sim_critic.parameters(), lr=5.0e-4, eps=1e-5)
         self.visual_bank, self.visual_bank_info = build_real_visual_feature_bank(
             self.model,
             frames_dir=config.real_frames_dir,
             max_frames=config.max_real_bank_frames,
             device=self.device,
         )
-        # Calibrate synthetic visual prior norm so frozen policy_head starts near real HCR1
-        # action prior (~75% gas / 15% coast / 10% brake) instead of 99% gas saturation.
-        self.visual_bank_mean = self.visual_bank.mean(dim=0, keepdim=True) * float(config.visual_prior_scale)
+        self.visual_bank_scaled = self.visual_bank * float(config.visual_prior_scale)
+        self.visual_bank_mean = self.visual_bank_scaled.mean(dim=0, keepdim=True)
 
         # Real HCR1 telemetry anchor buffer for KL(pi_base || pi_theta) regularization
         self.real_anchor_tel = load_real_telemetry_anchor_buffer(
-            config.real_events_path, max_rows=config.max_real_anchor_rows,
+            config.real_events_path,
+            max_rows=config.max_real_anchor_rows,
+            telemetry_dim=self.model.config.telemetry_dim,
         )
+        self.real_anchor_visual: Tensor | None = None
         self.real_anchor_ref_log_probs: Tensor | None = None
+        self.initial_action_prior: dict[str, Any] = {}
         if self.real_anchor_tel is not None and self.real_anchor_tel.shape[0] > 0:
+            n_anchor = self.real_anchor_tel.shape[0]
+            if config.visual_bank_sample_blend > 0.0 and self.visual_bank_scaled.shape[0] > 1:
+                bank_n = self.visual_bank_scaled.shape[0]
+                blend = min(1.0, max(0.0, float(config.visual_bank_sample_blend)))
+                idx = torch.arange(n_anchor, dtype=torch.long) % bank_n
+                self.real_anchor_visual = (
+                    (1.0 - blend) * self.visual_bank_mean + blend * self.visual_bank_scaled[idx]
+                ).clamp_min(0.0).contiguous()
+            else:
+                self.real_anchor_visual = self.visual_bank_mean.expand(n_anchor, -1).contiguous()
             self.model.eval()
             with torch.inference_mode():
-                vmean = self.visual_bank_mean.to(self.device).expand(self.real_anchor_tel.shape[0], -1)
                 ref_logits, _ = self.model.forward_from_visual_features(
-                    vmean, self.real_anchor_tel.to(self.device),
+                    self.real_anchor_visual.to(self.device),
+                    self.real_anchor_tel.to(self.device),
                     max_telemetry_norm=config.max_telemetry_norm,
                 )
-                self.real_anchor_ref_log_probs = torch.log_softmax(ref_logits, dim=-1).detach().cpu()
+                ref_lp = torch.log_softmax(ref_logits, dim=-1)
+                self.real_anchor_ref_log_probs = ref_lp.detach().cpu()
+                ref_probs = torch.softmax(ref_logits, dim=-1).mean(dim=0).detach().cpu().tolist()
+                ref_ent = float(torch.distributions.Categorical(logits=ref_logits).entropy().mean().item())
+                self.initial_action_prior = {
+                    "coast": round(float(ref_probs[0]), 4),
+                    "accelerate": round(float(ref_probs[1]), 4),
+                    "brake_reverse": round(float(ref_probs[2]), 4),
+                    "entropy": round(ref_ent, 4),
+                }
 
+        resolved_physics = (
+            physics_config if physics_config is not None
+            else load_physics_config(config.physics_config_path)
+        )
         self.env = SyntheticHcrEnv(
-            physics_config=physics_config if physics_config is not None else load_physics_config(),
+            physics_config=resolved_physics,
+            reward_config_path=config.reward_config_path,
+            telemetry_dim=self.model.config.telemetry_dim,
             engine=config.engine,
             mode=config.mode,
             max_episode_seconds=config.max_episode_seconds,
@@ -337,6 +402,9 @@ class FrozenVisualSyntheticTrainer:
             domain_randomization_strength=config.domain_randomization_strength,
             action_delay=config.action_delay,
             telemetry_noise=config.telemetry_noise,
+            monotone_odometer=config.monotone_odometer,
+            grounded_low_speed_brake_cost_per_second=config.grounded_low_speed_brake_cost_per_second,
+            low_progress_stall_cost_per_second=config.low_progress_stall_cost_per_second,
             seed=config.seed,
         )
         self.history: list[dict[str, Any]] = []
@@ -344,7 +412,14 @@ class FrozenVisualSyntheticTrainer:
         self.shuffle_gen.manual_seed(config.seed)
 
     def _sample_step_visual_anchor(self) -> Tensor:
-        """P0-1 fix: use visual_bank_mean + tiny per-step jitter (never episode-constant random bias)."""
+        """Sample a per-step real-manifold visual anchor (never episode-constant random bias)."""
+        blend = min(1.0, max(0.0, float(self.config.visual_bank_sample_blend)))
+        if blend > 0.0 and self.visual_bank_scaled.shape[0] > 1:
+            idx = self.rng.randrange(self.visual_bank_scaled.shape[0])
+            base = (1.0 - blend) * self.visual_bank_mean + blend * self.visual_bank_scaled[idx : idx + 1]
+            if self.config.visual_feature_noise_std > 0.0:
+                base = base + torch.randn_like(base) * self.config.visual_feature_noise_std
+            return base.clamp_min(0.0)
         base = self.visual_bank_mean
         if self.config.visual_feature_noise_std > 0.0:
             return base + torch.randn_like(base) * self.config.visual_feature_noise_std
@@ -365,6 +440,8 @@ class FrozenVisualSyntheticTrainer:
             logits, value = self.model.forward_from_visual_features(
                 vfeat, tel_t, max_telemetry_norm=self.config.max_telemetry_norm,
             )
+            if self.sim_critic is not None:
+                value = self.sim_critic(tel_t).squeeze(-1)
             probs = torch.softmax(logits, dim=-1)
             dist = torch.distributions.Categorical(logits=logits)
             action = torch.argmax(logits, dim=-1) if deterministic else dist.sample()
@@ -472,16 +549,27 @@ class FrozenVisualSyntheticTrainer:
         dec_params = self.model.decision_parameters(freeze_policy_head=cfg.freeze_policy_head)
 
         anchor_tel_dev = self.real_anchor_tel.to(self.device) if self.real_anchor_tel is not None else None
+        anchor_vis_dev = self.real_anchor_visual.to(self.device) if self.real_anchor_visual is not None else None
         anchor_ref_dev = self.real_anchor_ref_log_probs.to(self.device) if self.real_anchor_ref_log_probs is not None else None
-        vmean_dev = self.visual_bank_mean.to(self.device)
 
         for _epoch in range(cfg.epochs):
             order = torch.randperm(size, generator=self.shuffle_gen)
             for start in range(0, size, cfg.minibatch_size):
                 idx = order[start : start + cfg.minibatch_size].to(self.device)
-                logits, vals = self.model.forward_from_visual_features(
-                    vf_all[idx], tel_all[idx], max_telemetry_norm=cfg.max_telemetry_norm,
-                )
+                if cfg.detach_value_from_telemetry and self.model.telemetry_encoder is not None:
+                    tel_out = self.model.telemetry_encoder(tel_all[idx])
+                    if cfg.max_telemetry_norm is not None and cfg.max_telemetry_norm > 0.0:
+                        norms = tel_out.norm(dim=-1, keepdim=True).clamp_min(1e-6)
+                        tel_out = tel_out * (cfg.max_telemetry_norm / norms).clamp_max(1.0)
+                    features = vf_all[idx] + tel_out
+                    logits = self.model.policy_head(features)
+                    # Stop value_loss gradients from leaking into telemetry_encoder (prevents
+                    # -value_head.weight from pushing frozen policy_head toward BRAKE on low-V states).
+                    vals = self.model.value_head(features.detach()).squeeze(-1)
+                else:
+                    logits, vals = self.model.forward_from_visual_features(
+                        vf_all[idx], tel_all[idx], max_telemetry_norm=cfg.max_telemetry_norm,
+                    )
                 dist = torch.distributions.Categorical(logits=logits)
                 new_lp = dist.log_prob(act_all[idx])
                 entropy = dist.entropy().mean()
@@ -493,14 +581,30 @@ class FrozenVisualSyntheticTrainer:
                 policy_loss = torch.maximum(unclipped, clipped).mean()
                 value_loss = 0.5 * (vals - ret_all[idx]).square().mean()
 
+                if self.sim_critic is not None and self.sim_critic_optimizer is not None:
+                    sim_vals = self.sim_critic(tel_all[idx]).squeeze(-1)
+                    sim_vloss = 0.5 * (sim_vals - ret_all[idx]).square().mean()
+                    self.sim_critic_optimizer.zero_grad(set_to_none=True)
+                    sim_vloss.backward()
+                    torch.nn.utils.clip_grad_norm_(self.sim_critic.parameters(), cfg.max_grad_norm)
+                    self.sim_critic_optimizer.step()
+                    reported_vloss = float(sim_vloss.detach().item())
+                else:
+                    reported_vloss = float(value_loss.detach().item())
+
                 # P0-1 anchor KL regularization on real HCR1 telemetry states
                 anchor_kl_val = torch.tensor(0.0, device=self.device)
-                if cfg.beta_anchor_kl > 0.0 and anchor_tel_dev is not None and anchor_ref_dev is not None:
+                if (
+                    cfg.beta_anchor_kl > 0.0
+                    and anchor_tel_dev is not None
+                    and anchor_vis_dev is not None
+                    and anchor_ref_dev is not None
+                ):
                     a_n = anchor_tel_dev.shape[0]
                     a_bs = min(cfg.minibatch_size, a_n)
                     a_idx = torch.randint(0, a_n, (a_bs,), generator=self.shuffle_gen).to(self.device)
                     a_logits, _ = self.model.forward_from_visual_features(
-                        vmean_dev.expand(a_bs, -1), anchor_tel_dev[a_idx],
+                        anchor_vis_dev[a_idx], anchor_tel_dev[a_idx],
                         max_telemetry_norm=cfg.max_telemetry_norm,
                     )
                     a_cur_lp = torch.log_softmax(a_logits, dim=-1)
@@ -530,7 +634,7 @@ class FrozenVisualSyntheticTrainer:
                 metrics_rows.append({
                     "loss": float(loss.detach().item()),
                     "policy_loss": float(policy_loss.detach().item()),
-                    "value_loss": float(value_loss.detach().item()),
+                    "value_loss": reported_vloss,
                     "entropy": float(entropy.detach().item()),
                     "anchor_kl": float(anchor_kl_val.detach().item()),
                     "clip_fraction": float(((ratio - 1.0).abs() > cfg.clip_coef).float().mean().item()),
@@ -566,11 +670,11 @@ class FrozenVisualSyntheticTrainer:
                 (ref_log_probs.exp() * (ref_log_probs - cur_log_probs))
                 .sum(dim=-1).clamp_min(0.0).mean().item()
             )
-            # Full-buffer anchor KL vs base checkpoint (v409)
+            # Full-buffer anchor KL vs base checkpoint
             full_anchor_kl = 0.0
-            if anchor_tel_dev is not None and anchor_ref_dev is not None:
+            if anchor_tel_dev is not None and anchor_vis_dev is not None and anchor_ref_dev is not None:
                 a_logits, _ = self.model.forward_from_visual_features(
-                    vmean_dev.expand(anchor_tel_dev.shape[0], -1), anchor_tel_dev,
+                    anchor_vis_dev, anchor_tel_dev,
                     max_telemetry_norm=cfg.max_telemetry_norm,
                 )
                 a_cur_lp = torch.log_softmax(a_logits, dim=-1)
@@ -628,6 +732,11 @@ class FrozenVisualSyntheticTrainer:
         fuel_outs = sum(1 for e in episodes if e["termination_cause"] == "fuel_out")
         td_ev = sum(e["air_touchdown_events"] for e in episodes)
         td_pen = sum(e["air_touchdown_penalties"] for e in episodes)
+        wl_pen_sum = sum(float(e.get("wheel_lift_throttle_penalty_sum", 0.0)) for e in episodes)
+        wl_steps = sum(int(e.get("wheel_lift_throttle_steps", 0)) for e in episodes)
+        lsb_steps = sum(int(e.get("low_speed_brake_steps", 0)) for e in episodes)
+        stag_steps = sum(int(e.get("stagnation_steps", 0)) for e in episodes)
+        ep_steps = max(1, sum(int(e.get("steps", 0)) for e in episodes))
         ac = [sum(e["action_counts"][i] for e in episodes) for i in range(3)]
         ac_tot = max(1, sum(ac))
 
@@ -646,6 +755,10 @@ class FrozenVisualSyntheticTrainer:
             "touchdowns": td_ev,
             "touchdown_penalties": td_pen,
             "bad_landing_ratio": round(td_pen / max(1, td_ev), 3),
+            "wheel_lift_penalty_mean": round(wl_pen_sum / ep_steps, 6),
+            "wheel_lift_nonzero_frac": round(wl_steps / ep_steps, 4),
+            "low_speed_brake_frac": round(lsb_steps / ep_steps, 4),
+            "stagnation_frac": round(stag_steps / ep_steps, 4),
             "action_fracs": [round(c / ac_tot, 3) for c in ac],
             **{k: (round(v, 5) if isinstance(v, float) else v) for k, v in ppo_stats.items()},
         }
@@ -706,6 +819,7 @@ class FrozenVisualSyntheticTrainer:
             "config": asdict(self.config),
             "param_counts": self.param_counts,
             "visual_bank_info": self.visual_bank_info,
+            "initial_action_prior": self.initial_action_prior,
             "visual_backbone_sha256": self.initial_visual_sha256,
             "frozen_modules": list(self._frozen_modules),
             "trainable_modules": list(self._trainable_modules),
@@ -721,16 +835,28 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Repaired frozen-CNN + frozen-policy-head synthetic RL trainer")
     parser.add_argument("--checkpoint", default=str(DEFAULT_CHECKPOINT_PATH))
     parser.add_argument("--output-dir", default="artifacts/hcr-sim-repaired-001")
+    parser.add_argument("--physics-config", default=None)
+    parser.add_argument("--reward-config", default=None)
+    parser.add_argument("--real-frames-dir", default=str(DEFAULT_REAL_FRAMES_DIR))
+    parser.add_argument("--real-events-path", default=str(DEFAULT_REAL_EVENTS_PATH))
     parser.add_argument("--engine", default="box2d", choices=("box2d", "spring"))
     parser.add_argument("--mode", default="real_700_840_curriculum", choices=CURRICULUM_MODES)
     parser.add_argument("--updates", type=int, default=180)
     parser.add_argument("--steps-per-update", type=int, default=2048)
     parser.add_argument("--difficulty", type=float, default=1.0)
     parser.add_argument("--lr", type=float, default=1.0e-4)
+    parser.add_argument("--gamma", type=float, default=0.992)
+    parser.add_argument("--entropy-coef", type=float, default=0.015)
     parser.add_argument("--beta-anchor-kl", type=float, default=0.08)
     parser.add_argument("--beta-tel-l2", type=float, default=1.0e-3)
     parser.add_argument("--max-tel-norm", type=float, default=3.0)
     parser.add_argument("--visual-prior-scale", type=float, default=0.35)
+    parser.add_argument("--visual-bank-sample-blend", type=float, default=0.0)
+    parser.add_argument("--max-real-bank-frames", type=int, default=120)
+    parser.add_argument("--policy-head-lr-scale", type=float, default=0.1)
+    parser.add_argument("--monotone-odometer", action="store_true")
+    parser.add_argument("--grounded-low-speed-brake-cost", type=float, default=0.0)
+    parser.add_argument("--low-progress-stall-cost", type=float, default=0.0)
     parser.add_argument("--unfreeze-policy-head", action="store_true")
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args(argv)
@@ -738,16 +864,28 @@ def main(argv: list[str] | None = None) -> int:
     cfg = SyntheticTrainConfig(
         checkpoint_path=args.checkpoint,
         output_dir=args.output_dir,
+        physics_config_path=args.physics_config,
+        reward_config_path=args.reward_config,
+        real_frames_dir=args.real_frames_dir,
+        real_events_path=args.real_events_path,
         engine=args.engine,
         mode=args.mode,
         updates=args.updates,
         steps_per_update=args.steps_per_update,
         difficulty_scale=args.difficulty,
         learning_rate=args.lr,
+        gamma=args.gamma,
+        entropy_coef=args.entropy_coef,
         beta_anchor_kl=args.beta_anchor_kl,
         beta_tel_l2=args.beta_tel_l2,
         max_telemetry_norm=args.max_tel_norm,
         visual_prior_scale=args.visual_prior_scale,
+        visual_bank_sample_blend=args.visual_bank_sample_blend,
+        max_real_bank_frames=args.max_real_bank_frames,
+        policy_head_lr_scale=args.policy_head_lr_scale,
+        monotone_odometer=args.monotone_odometer,
+        grounded_low_speed_brake_cost_per_second=args.grounded_low_speed_brake_cost,
+        low_progress_stall_cost_per_second=args.low_progress_stall_cost,
         freeze_policy_head=not args.unfreeze_policy_head,
         seed=args.seed,
     )
@@ -755,19 +893,22 @@ def main(argv: list[str] | None = None) -> int:
     print(
         f"Loaded {cfg.checkpoint_path} | frozen={trainer.param_counts['frozen_parameters']:,} "
         f"trainable={trainer.param_counts['trainable_parameters']:,} "
-        f"(freeze_policy_head={cfg.freeze_policy_head}) "
+        f"(freeze_policy_head={cfg.freeze_policy_head}, ph_lr_scale={cfg.policy_head_lr_scale}) "
         f"visual_bank={trainer.visual_bank_info['frame_count']} frames "
-        f"real_anchor_rows={0 if trainer.real_anchor_tel is None else trainer.real_anchor_tel.shape[0]}",
+        f"(scale={cfg.visual_prior_scale}, blend={cfg.visual_bank_sample_blend}) "
+        f"real_anchor_rows={0 if trainer.real_anchor_tel is None else trainer.real_anchor_tel.shape[0]} "
+        f"init_prior={trainer.initial_action_prior}",
         flush=True,
     )
 
     def log_row(row: dict[str, Any]) -> None:
-        if row["update_index"] == 1 or row["update_index"] % 10 == 0 or row["update_index"] == cfg.updates:
+        if row["update_index"] == 1 or row["update_index"] % 20 == 0 or row["update_index"] == cfg.updates:
             print(
                 f"[upd {row['update_index']:03d} v{row['policy_version']}] "
                 f"med={row['median_distance_m']:6.1f}m max={row['max_distance_m']:6.1f}m "
                 f"ret={row['mean_return']:6.2f} flip={row['flip_rate']*100:4.0f}% "
-                f"bad_td={row['bad_landing_ratio']*100:4.1f}% ({row['touchdown_penalties']}/{row['touchdowns']}) "
+                f"wl={row['wheel_lift_nonzero_frac']*100:4.1f}% "
+                f"lsb={row['low_speed_brake_frac']*100:4.1f}% stag={row['stagnation_frac']*100:4.1f}% "
                 f"kl={row['exact_kl']:.4f} akl={row['anchor_kl_vs_base']:.4f} "
                 f"twn={row['telemetry_out_weight_norm']:.2f} ({row['steps_per_sec']:.0f} step/s)",
                 flush=True,

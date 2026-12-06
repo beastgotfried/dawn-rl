@@ -161,10 +161,11 @@ class Box2DHcrVehicleSim:
                 maskBits=CAT_GROUND,
             )
         )
-        # Low front-biased ballast keeps center-of-mass planted like real HCR1 Jeep
+        # Ballast sets center-of-mass longitudinal bias (default +0.14 forward for
+        # classic Red Jeep; rearward for tuned Garage Hill Climber).
         self.chassis.CreateFixture(
             b2FixtureDef(
-                shape=b2PolygonShape(box=(1.15, 0.14, (0.14, -0.30), 0.0)),
+                shape=b2PolygonShape(box=(1.15, 0.14, (cfg.com_x_offset_m, -0.30), 0.0)),
                 density=3.2 * inertia_scale,
                 friction=0.4,
                 restitution=0.01,
@@ -340,7 +341,10 @@ class Box2DHcrVehicleSim:
         # the chassis, so grounded driving needs no extra artificial pitch torque.
         max_wheel_omega = cfg.max_wheel_speed_mps / max(0.2, cfg.wheel_radius_m)
         rev_wheel_omega = cfg.reverse_max_speed_mps / max(0.2, cfg.wheel_radius_m)
-        total_motor_torque = 32.0 + 3.6 * (cfg.engine_level - 1) * (cfg.base_engine_accel_mps2 / 7.6)
+        total_motor_torque = (
+            (32.0 + 3.6 * (cfg.engine_level - 1) * (cfg.base_engine_accel_mps2 / 7.6))
+            * cfg.motor_torque_scale
+        )
         front_share = cfg.awd_front_fraction
         rear_share = 1.0 - front_share
 
@@ -351,11 +355,27 @@ class Box2DHcrVehicleSim:
             self.front_joint.motorSpeed = -max_wheel_omega
             self.rear_joint.maxMotorTorque = total_motor_torque * (0.45 + 0.85 * rear_share)
             self.front_joint.maxMotorTorque = total_motor_torque * (0.45 + 0.85 * front_share)
-            # Mid-air nose-up pitch authority (matches HCR1 / alexzh3 air control)
+            # Mid-air & optional grounded wheelie pitch torque (zero for classic Red Jeep default)
             if grounded_count == 0:
                 self.chassis.ApplyTorque(0.58 * cfg.air_accel_pitch_torque * self.chassis.inertia, True)
             elif grounded_count == 1:
-                self.chassis.ApplyTorque(0.10 * cfg.air_accel_pitch_torque * self.chassis.inertia, True)
+                pitch_t = (
+                    0.10 * cfg.air_accel_pitch_torque
+                    + 1.35 * cfg.ground_drive_pitch_scale * cfg.ground_drive_pitch_torque
+                )
+                self.chassis.ApplyTorque(pitch_t * self.chassis.inertia, True)
+            elif cfg.ground_drive_pitch_scale > 0.0:
+                slope_deg = math.degrees(self.terrain.slope_rad(float(self.chassis.position.x)))
+                rel_pitch_deg = _wrap_deg(math.degrees(float(self.chassis.angle)) - slope_deg)
+                uphill_scale = (
+                    max(0.35, 1.0 - 0.03 * (slope_deg - 6.0))
+                    if (slope_deg > 6.0 and rel_pitch_deg < 10.0)
+                    else 1.0
+                )
+                self.chassis.ApplyTorque(
+                    cfg.ground_drive_pitch_scale * uphill_scale * cfg.ground_drive_pitch_torque * self.chassis.inertia,
+                    True,
+                )
         elif eff_action == 2:  # Brake / reverse (0.85x forward torque, matching HCR1)
             self.rear_joint.motorEnabled = True
             self.front_joint.motorEnabled = True
@@ -366,7 +386,16 @@ class Box2DHcrVehicleSim:
             if grounded_count == 0:
                 self.chassis.ApplyTorque(-0.62 * cfg.air_brake_pitch_torque * self.chassis.inertia, True)
             elif grounded_count == 1:
-                self.chassis.ApplyTorque(-0.12 * cfg.air_brake_pitch_torque * self.chassis.inertia, True)
+                pitch_t = (
+                    0.12 * cfg.air_brake_pitch_torque
+                    + cfg.ground_brake_pitch_scale * cfg.ground_drive_pitch_torque
+                )
+                self.chassis.ApplyTorque(-pitch_t * self.chassis.inertia, True)
+            elif cfg.ground_brake_pitch_scale > 0.0:
+                self.chassis.ApplyTorque(
+                    -cfg.ground_brake_pitch_scale * cfg.ground_drive_pitch_torque * self.chassis.inertia,
+                    True,
+                )
         else:  # Coast
             self.rear_joint.motorEnabled = False
             self.front_joint.motorEnabled = False
@@ -417,7 +446,7 @@ class Box2DHcrVehicleSim:
             s.termination_cause = "flip"
         elif s.fuel <= 0.0:
             s.empty_fuel_seconds += dt
-            if (abs(s.vx) < 0.8 and (s.rear_grounded or s.front_grounded)) or s.empty_fuel_seconds >= 2.2:
+            if (abs(s.vx) < 0.8 and (s.rear_grounded or s.front_grounded) and s.empty_fuel_seconds >= 1.0) or s.empty_fuel_seconds >= cfg.empty_fuel_grace_seconds:
                 s.terminated = True
                 s.termination_cause = "fuel_out"
 

@@ -1,0 +1,58 @@
+{
+  "schema_version": 1,
+  "target_distance_m": 10000.0,
+  "best_max_distance_m": 519.0,
+  "goal_reached": false,
+  "cycles": [
+    {
+      "cycle": 1,
+      "timestamp_utc": "2026-12-06T22:34:02Z",
+      "sim_updates": 400,
+      "sim_steps_per_update": 2048,
+      "calibration_before_loss": 3.9978,
+      "calibration_after_loss": 10.2739,
+      "gates_all_passed": true,
+      "completed_races": 5,
+      "median_m": 360.0,
+      "mean_m": 350.2,
+      "max_m": 361.0,
+      "flip_rate": 0.8,
+      "fuel_out_rate": 0.2,
+      "stagnation_episodes": 3,
+      "wheel_lift_nonzero_rate": 0.0581,
+      "bad_landing_ratio": 0.0168,
+      "planted_uphill_c_g_b": [
+        0.2586,
+        0.4717,
+        0.2697
+      ],
+      "ratchet_accepted": true,
+      "policy_version": 431
+    },
+    {
+      "cycle": 2,
+      "timestamp_utc": "2026-12-06T22:45:04Z",
+      "sim_updates": 400,
+      "sim_steps_per_update": 2048,
+      "calibration_before_loss": 10.1426,
+      "calibration_after_loss": 1.2709,
+      "gates_all_passed": true,
+      "completed_races": 5,
+      "median_m": 360.0,
+      "mean_m": 413.8,
+      "max_m": 519.0,
+      "flip_rate": 0.2,
+      "fuel_out_rate": 0.8,
+      "stagnation_episodes": 2,
+      "wheel_lift_nonzero_rate": 0.065,
+      "bad_landing_ratio": 0.0407,
+      "planted_uphill_c_g_b": [
+        0.3302,
+        0.5261,
+        0.1438
+      ],
+      "ratchet_accepted": true,
+      "policy_version": 832
+    }
+  ]
+}

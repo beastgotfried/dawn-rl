@@ -340,8 +340,9 @@ class SyntheticHcrEnv:
                 r_low_speed_brake = -self.grounded_low_speed_brake_cost_per_second * control_dt
                 low_speed_brake_hit = True
 
-        # Discourage hesitant COAST when firmly planted on both wheels on a steep uphill
-        # at low/mid speed; COAST stays 100% free on flat/downhill, high speed, or any wheel-lift.
+        # Discourage hesitant COAST when firmly planted on both wheels on an uphill or
+        # crawling slowly on flat/uphill; COAST stays 100% free on downhill, fast cruise,
+        # or any wheel-lift / pitch excursion.
         r_uphill_coast = 0.0
         if (
             self.planted_uphill_coast_cost_per_second > 0.0
@@ -354,14 +355,24 @@ class SyntheticHcrEnv:
             fc_r = float(g_info.get("front_clearance_radii", 0.0))
             sl_u = float(g_info.get("terrain_slope_under_deg", 0.0))
             pvt_d = a_info.get("pitch_vs_terrain_deg")
-            if (
-                sl_u >= 14.0
-                and spd_mps < 7.0
-                and body_abs < 45.0
+            planted_uphill_coast = (
+                sl_u >= 10.0
+                and spd_mps < 7.5
+                and body_abs < 55.0
                 and fc_r < 0.75
                 and (pvt_d is None or abs(float(pvt_d)) < 12.0)
-            ):
+            )
+            planted_slow_crawl_coast = (
+                sl_u >= 0.0
+                and spd_mps < 4.5
+                and body_abs < 45.0
+                and fc_r < 0.65
+                and (pvt_d is None or abs(float(pvt_d)) < 10.0)
+            )
+            if planted_uphill_coast:
                 r_uphill_coast = -self.planted_uphill_coast_cost_per_second * control_dt
+            elif planted_slow_crawl_coast:
+                r_uphill_coast = -0.5 * self.planted_uphill_coast_cost_per_second * control_dt
 
         r_low_progress = 0.0
         stagnation_hit = False

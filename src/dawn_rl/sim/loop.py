@@ -719,7 +719,7 @@ def calibrate_physics_with_scipy(
     updated["sim_shaping"] = {
         "monotone_odometer": True,
         "grounded_low_speed_brake_cost_per_second": lsb_cost,
-        "planted_uphill_coast_cost_per_second": 0.35,
+        "planted_uphill_coast_cost_per_second": 0.55,
         "low_progress_stall_cost_per_second": stag_cost,
     }
     updated["scipy_calibration"] = {

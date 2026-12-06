@@ -37,7 +37,7 @@ from ..hud_policy import (
     SYNTHETIC_DECISION_MODULES,
     VISUAL_BACKBONE_MODULES,
 )
-from ..pose_vision import estimate as estimate_pose, estimate_ground
+from ..pose_vision import estimate as estimate_pose
 from ..ppo import PPOTrainer
 from ..telemetry import DrivingTelemetryTracker, TELEMETRY_V8_DIM
 from .env import SyntheticHcrEnv
@@ -129,9 +129,9 @@ def _visual_state_bucket(
         return "airborne"
     if slope_under_deg is None:
         return "flat"
-    if slope_under_deg >= 15.0:
+    if slope_under_deg >= 12.0:
         return "steep_uphill"
-    if slope_under_deg >= 5.0:
+    if slope_under_deg >= 4.0:
         return "uphill"
     if slope_under_deg <= -6.0:
         return "downhill"
@@ -219,13 +219,12 @@ def build_real_visual_feature_bank(
                             try:
                                 rgb_arr = np.asarray(last_img, dtype=np.uint8)
                                 pose_res = estimate_pose(rgb_arr, known_gameplay=True)
-                                if pose_res.get("accepted"):
-                                    ginfo = estimate_ground(rgb_arr, pose_res)
-                                    if isinstance(ginfo, dict) and ginfo.get("ground_valid"):
-                                        bname = _visual_state_bucket(
-                                            airborne=bool(ginfo.get("airborne")),
-                                            slope_under_deg=ginfo.get("terrain_slope_under_deg"),
-                                        )
+                                ginfo = pose_res.get("ground") if pose_res.get("pose_accepted") else None
+                                if isinstance(ginfo, dict) and ginfo.get("ground_valid"):
+                                    bname = _visual_state_bucket(
+                                        airborne=bool(ginfo.get("airborne")),
+                                        slope_under_deg=ginfo.get("terrain_slope_under_deg"),
+                                    )
                             except Exception:
                                 bname = "flat"
                         buckets[bname].append(used)

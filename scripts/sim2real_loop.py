@@ -326,7 +326,7 @@ def run_cycle(
         physics_config_path=str(cal_physics_path),
         reward_config_path=str(DEFAULT_REWARD_PATH),
         real_frames_dir=str(DEFAULT_VISUAL_BANK_DIR),
-        max_real_bank_frames=160,
+        max_real_bank_frames=240,
         real_events_path=anchor_events,
         engine="box2d",
         mode="garage_blue_all_envs",

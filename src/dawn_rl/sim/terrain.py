@@ -44,6 +44,7 @@ CURRICULUM_MODES: tuple[str, ...] = (
     "escape_and_bumps",
     "mixed_curriculum",
     "steep_crest_and_trough",
+    "steep_hill_climb_drills",
     "garage_blue_all_envs",
 )
 
@@ -220,14 +221,14 @@ def generate_terrain(
         chosen_mode = rng.choices(names, weights=probs, k=1)[0]
     elif mode == "garage_blue_all_envs":
         weights_map = curriculum_weights or {
-            "countryside_full": 0.24,
-            "hard_hills_500m": 0.16,
-            "steep_crest_and_trough": 0.16,
-            "air_balance_jumps": 0.14,
-            "double_crest_traps": 0.12,
-            "low_fuel_climbs": 0.08,
-            "real_hcr1_757m_hills": 0.06,
-            "real_hcr1_700_840": 0.04,
+            "steep_hill_climb_drills": 0.26,
+            "countryside_full": 0.20,
+            "hard_hills_500m": 0.14,
+            "steep_crest_and_trough": 0.14,
+            "air_balance_jumps": 0.10,
+            "double_crest_traps": 0.08,
+            "low_fuel_climbs": 0.04,
+            "real_hcr1_757m_hills": 0.04,
         }
         names = list(weights_map.keys())
         probs = [max(0.0, float(weights_map[n])) for n in names]
@@ -244,7 +245,16 @@ def generate_terrain(
 
     # Pre-sample localized hard features (ramps, steep climbs, double crests)
     features: list[tuple[float, float, float, str]] = []
-    if chosen_mode == "steep_crest_and_trough":
+    if chosen_mode == "steep_hill_climb_drills":
+        # Randomized concave dip -> steep +22..+38 deg climb -> crest drills
+        # matching real HCR1 360m / 519m hill geometry across diverse sizes and spacing.
+        cx = 16.0
+        while cx < length_m - 40.0:
+            width = rng.uniform(13.0, 22.0)
+            amp = rng.uniform(7.5, 13.5) * dscale
+            features.append((cx, width, amp, "concave_steep_climb"))
+            cx += width * rng.uniform(1.8, 2.6) + rng.uniform(8.0, 18.0)
+    elif chosen_mode == "steep_crest_and_trough":
         # Randomized steep +22..+38 deg climbs with sharp crests and downhill-to-uphill
         # nose-dive troughs (broad procedural variation; no fixed-distance memorization).
         cx = 24.0
@@ -527,6 +537,11 @@ def generate_terrain(
                     y += amp * math.exp(-u * u * 2.8) - 0.35 * amp * math.exp(-((u - 0.9) ** 2) * 3.0)
                 elif kind == "deep_dip":
                     y -= 0.85 * amp * math.exp(-u * u * 1.9)
+                elif kind == "concave_steep_climb":
+                    # Dip right before a steep sustained +22..+38 deg climb and smooth crest
+                    dip = -0.18 * amp * math.exp(-((u + 1.05) * 2.2) ** 2)
+                    rise = amp * (0.5 + 0.5 * math.tanh(2.1 * u)) * math.exp(-max(0.0, u - 0.95) ** 2 * 0.45)
+                    y += dip + rise
                 elif kind == "nosedive_trough":
                     # Downhill drop straight into a steep uphill wall (tests mid-air nose-up recovery)
                     y -= 0.95 * amp * math.exp(-((u + 0.35) * 2.0) ** 2)

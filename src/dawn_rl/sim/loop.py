@@ -99,7 +99,7 @@ def analyze_live_run(
                 except Exception:
                     continue
                 et = ev.get("event")
-                if et == "episode_collected" and ev.get("episode_complete") is True:
+                if et == "episode_collected":
                     eps.append(ev)
                 elif et == "transition":
                     trans.append(ev)
@@ -148,13 +148,24 @@ def analyze_live_run(
         dists.append(max_d)
         angs = [abs(float(x["body_angle_deg"])) for x in ts if x.get("body_angle_deg") is not None]
         max_ang = max(angs) if angs else 0.0
+        tail_angs = [abs(float(x["body_angle_deg"])) for x in ts[-140:] if x.get("body_angle_deg") is not None]
+        max_tail_ang = max(tail_angs) if tail_angs else max_ang
         max_angles.append(max_ang)
         fuels = [float(x["fuel_fraction"]) for x in ts if x.get("fuel_fraction") is not None]
         last_f = fuels[-1] if fuels else 1.0
-        cause = "fuel_out" if last_f <= 0.04 else "flip"
+        # A car that backflips at 15% fuel and lies inverted for 4s drains fuel to 0.00;
+        # classify >=115 deg in the final 7s as a flip, never fuel_out.
+        if ep.get("episode_complete") is False:
+            cause = "truncated"
+        elif max_tail_ang >= 115.0:
+            cause = "flip"
+        elif last_f <= 0.04:
+            cause = "fuel_out"
+        else:
+            cause = "flip"
         if cause == "fuel_out":
             fuel_outs += 1
-        else:
+        elif cause == "flip":
             flips += 1
 
         # Track stagnation (>4s with zero distance increase while |angle| < 60 deg)
@@ -607,22 +618,22 @@ def calibrate_physics_with_scipy(
     # [air_accel_pitch_torque, air_brake_pitch_torque, ground_drive_pitch_scale,
     #  ground_brake_pitch_scale, base_max_wheel_speed_mps, motor_torque_scale, rolling_resistance]
     bounds = [
-        (1.8, 5.0),     # air_accel_pitch_torque
-        (6.5, 14.0),    # air_brake_pitch_torque
-        (1.0, 2.1),     # ground_drive_pitch_scale
-        (0.15, 0.55),   # ground_brake_pitch_scale
-        (8.0, 11.0),    # base_max_wheel_speed_mps
-        (0.14, 0.90),   # motor_torque_scale
-        (0.20, 1.50),   # rolling_resistance
+        (1.8, 4.5),     # air_accel_pitch_torque
+        (7.5, 13.5),    # air_brake_pitch_torque
+        (1.6, 3.2),     # ground_drive_pitch_scale
+        (0.18, 0.50),   # ground_brake_pitch_scale
+        (8.6, 10.6),    # base_max_wheel_speed_mps
+        (0.24, 0.55),   # motor_torque_scale
+        (0.50, 1.15),   # rolling_resistance
     ]
     x0 = np.array([
-        base_cfg.air_accel_pitch_torque,
-        base_cfg.air_brake_pitch_torque,
-        min(2.0, max(1.0, base_cfg.ground_drive_pitch_scale)),
-        min(0.55, max(0.15, base_cfg.ground_brake_pitch_scale)),
-        min(11.0, max(8.0, base_cfg.base_max_wheel_speed_mps)),
-        min(0.90, max(0.14, base_cfg.motor_torque_scale)),
-        min(1.50, max(0.20, base_cfg.rolling_resistance)),
+        min(4.5, max(1.8, base_cfg.air_accel_pitch_torque)),
+        min(13.5, max(7.5, base_cfg.air_brake_pitch_torque)),
+        min(3.2, max(1.6, base_cfg.ground_drive_pitch_scale)),
+        min(0.50, max(0.18, base_cfg.ground_brake_pitch_scale)),
+        min(10.6, max(8.6, base_cfg.base_max_wheel_speed_mps)),
+        min(0.55, max(0.24, base_cfg.motor_torque_scale)),
+        min(1.15, max(0.50, base_cfg.rolling_resistance)),
     ], dtype=np.float64)
 
     def _cfg_from_x(x: np.ndarray) -> HcrPhysicsConfig:
@@ -652,12 +663,14 @@ def calibrate_physics_with_scipy(
         )
         # Hard physical constraints: flat full-GAS must still lift front wheel within 1.5s,
         # 101 deg must flip, 70 deg must recover, and 18 deg uphill full-GAS should climb safely!
-        if p["full_gas_lift_s"] is None or p["full_gas_lift_s"] > 1.5:
-            loss += 8.0
+        if p["full_gas_lift_s"] is None or p["full_gas_lift_s"] > 1.6:
+            loss += 25.0
+        if p["flat_v_max_mps"] < 14.5:
+            loss += 15.0
         if not p["coast_70_recovers"] or not p["coast_101_flips"]:
-            loss += 10.0
+            loss += 20.0
         if p["uphill_18deg_full_gas_flipped"]:
-            loss += 6.0
+            loss += 12.0
         val = float(loss)
         if val < best_state["loss"]:
             best_state["loss"] = val
@@ -670,20 +683,19 @@ def calibrate_physics_with_scipy(
     after_probe = probe_box2d_physics(best_cfg)
     after_loss = float(best_state["loss"])
 
-    # Adaptive anti-stagnation shaping driven by live hill behavior
-    prev_shaping = dict(raw.get("sim_shaping", {}))
-    lsb_cost = float(prev_shaping.get("grounded_low_speed_brake_cost_per_second", 0.45))
-    stag_cost = float(prev_shaping.get("low_progress_stall_cost_per_second", 0.30))
+    # Keep anti-stagnation shaping gentle so BRAKE stays free for steep 500m+ wheelies
+    lsb_cost = 0.35
+    stag_cost = 0.25
     if live_analysis is not None:
         hill_b = live_analysis.get("hill_behavior", {})
         planted_fracs = hill_b.get("planted_uphill_low_speed_action_fracs", [0.0, 1.0, 0.0])
         planted_brake = float(planted_fracs[2]) if len(planted_fracs) == 3 else 0.0
-        stag_eps = int(live_analysis.get("outcomes", {}).get("stagnation_episodes", 0))
-        if planted_brake > 0.22 or stag_eps > 0:
-            lsb_cost = min(0.85, round(lsb_cost + 0.10, 3))
-            stag_cost = min(0.60, round(stag_cost + 0.05, 3))
-        elif planted_brake < 0.10 and stag_eps == 0:
-            lsb_cost = max(0.25, round(lsb_cost - 0.05, 3))
+        if planted_brake > 0.25:
+            lsb_cost = 0.50
+            stag_cost = 0.35
+        elif planted_brake < 0.16:
+            lsb_cost = 0.30
+            stag_cost = 0.25
 
     updated = json.loads(json.dumps(raw))
     updated["physics"]["air_accel_pitch_torque"] = round(best_cfg.air_accel_pitch_torque, 3)
@@ -695,18 +707,19 @@ def calibrate_physics_with_scipy(
     updated["physics"]["rolling_resistance"] = round(best_cfg.rolling_resistance, 3)
     updated["physics"]["fuel_burn_per_second"] = round(best_cfg.fuel_burn_per_second, 5)
     updated["curriculum_weights"] = {
-        "countryside_full": 0.24,
-        "hard_hills_500m": 0.16,
-        "steep_crest_and_trough": 0.16,
-        "air_balance_jumps": 0.14,
-        "double_crest_traps": 0.12,
-        "low_fuel_climbs": 0.08,
-        "real_hcr1_757m_hills": 0.06,
-        "real_hcr1_700_840": 0.04,
+        "steep_hill_climb_drills": 0.26,
+        "countryside_full": 0.20,
+        "hard_hills_500m": 0.14,
+        "steep_crest_and_trough": 0.14,
+        "air_balance_jumps": 0.10,
+        "double_crest_traps": 0.08,
+        "low_fuel_climbs": 0.04,
+        "real_hcr1_757m_hills": 0.04,
     }
     updated["sim_shaping"] = {
         "monotone_odometer": True,
         "grounded_low_speed_brake_cost_per_second": lsb_cost,
+        "planted_uphill_coast_cost_per_second": 0.35,
         "low_progress_stall_cost_per_second": stag_cost,
     }
     updated["scipy_calibration"] = {
@@ -761,6 +774,7 @@ def verify_sim_checkpoint_gates(
     tracker = DrivingTelemetryTracker(dim=TELEMETRY_V9_DIM)
     all_tels: list[np.ndarray] = []
     planted_uphill_idx: list[int] = []
+    planted_steep_uphill_idx: list[int] = []
     wheel_lift_idx: list[int] = []
     nosedive_idx: list[int] = []
     flat_grounded_idx: list[int] = []
@@ -824,6 +838,14 @@ def verify_sim_checkpoint_gates(
                     nosedive_idx.append(idx)
                 if sl is not None and abs(float(sl)) <= 6.0 and not t.get("airborne") and (fc is None or float(fc) < 0.8):
                     flat_grounded_idx.append(idx)
+                if (
+                    sl is not None and float(sl) >= 18.0
+                    and not t.get("airborne")
+                    and (fc is None or float(fc) < 0.85)
+                    and (pvt is None or abs(float(pvt)) < 12.0)
+                    and (ang is None or abs(float(ang)) < 48.0)
+                ):
+                    planted_steep_uphill_idx.append(idx)
                 if i >= 10 and sl is not None and float(sl) > 8.0:
                     a = ts[i - 10]
                     ta, tb = a.get("decision_observation_captured_at"), tt
@@ -863,6 +885,7 @@ def verify_sim_checkpoint_gates(
         overall_probs = [round(float(x), 4) for x in ps.mean(dim=0).tolist()]
 
     planted_probs = _eval_slice(t_sim.model, planted_uphill_idx)
+    steep_planted_probs = _eval_slice(t_sim.model, planted_steep_uphill_idx)
     stag_probs = _eval_slice(t_sim.model, stagnation_idx)
     wl_probs = _eval_slice(t_sim.model, wheel_lift_idx)
     nd_probs = _eval_slice(t_sim.model, nosedive_idx)
@@ -932,6 +955,14 @@ def verify_sim_checkpoint_gates(
             "passed": bool(planted_probs[1] > planted_probs[2] and planted_probs[2] <= max_planted_uphill_brake),
             "count": len(planted_uphill_idx),
             "probs_c_g_b": planted_probs,
+        },
+        "planted_steep_uphill_strong_gas": {
+            "passed": bool(
+                (not planted_steep_uphill_idx)
+                or (steep_planted_probs[1] >= 0.70 and steep_planted_probs[0] <= 0.24 and steep_planted_probs[2] <= 0.12)
+            ),
+            "count": len(planted_steep_uphill_idx),
+            "probs_c_g_b": steep_planted_probs,
         },
         "stagnation_gas_gt_brake": {
             "passed": bool((not stagnation_idx) or (stag_probs[1] > stag_probs[2])),

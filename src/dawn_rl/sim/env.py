@@ -79,6 +79,7 @@ class SyntheticHcrEnv:
         telemetry_noise: bool = True,
         monotone_odometer: bool = False,
         grounded_low_speed_brake_cost_per_second: float = 0.0,
+        planted_uphill_coast_cost_per_second: float = 0.0,
         low_progress_stall_cost_per_second: float = 0.0,
         low_progress_stall_grace_seconds: float = 2.5,
         low_progress_stall_episode_cap: float = 3.0,
@@ -103,6 +104,7 @@ class SyntheticHcrEnv:
         self.telemetry_noise = bool(telemetry_noise)
         self.monotone_odometer = bool(monotone_odometer)
         self.grounded_low_speed_brake_cost_per_second = max(0.0, float(grounded_low_speed_brake_cost_per_second))
+        self.planted_uphill_coast_cost_per_second = max(0.0, float(planted_uphill_coast_cost_per_second))
         self.low_progress_stall_cost_per_second = max(0.0, float(low_progress_stall_cost_per_second))
         self.low_progress_stall_grace_seconds = max(0.5, float(low_progress_stall_grace_seconds))
         self.low_progress_stall_episode_cap = max(0.0, float(low_progress_stall_episode_cap))
@@ -332,11 +334,34 @@ class SyntheticHcrEnv:
             pvt_d = a_info.get("pitch_vs_terrain_deg")
             planted_slow = spd_mps < 2.2 and body_abs < 45.0 and fc_r < 0.85 and (pvt_d is None or float(pvt_d) < 15.0)
             uphill_slow_brake = (
-                spd_mps < 2.6 and sl_u > 12.0 and body_abs < 50.0 and (pvt_d is None or float(pvt_d) < 20.0)
+                spd_mps < 2.6 and sl_u > 12.0 and body_abs < 45.0 and fc_r < 0.85 and (pvt_d is None or float(pvt_d) < 15.0)
             )
             if planted_slow or uphill_slow_brake:
                 r_low_speed_brake = -self.grounded_low_speed_brake_cost_per_second * control_dt
                 low_speed_brake_hit = True
+
+        # Discourage hesitant COAST when firmly planted on both wheels on a steep uphill
+        # at low/mid speed; COAST stays 100% free on flat/downhill, high speed, or any wheel-lift.
+        r_uphill_coast = 0.0
+        if (
+            self.planted_uphill_coast_cost_per_second > 0.0
+            and action_int == 0
+            and not meas["terminated"]
+            and not bool(g_info.get("airborne"))
+        ):
+            spd_mps = float(meas.get("speed_mps", 0.0))
+            body_abs = abs(float(meas["body_angle_deg"]))
+            fc_r = float(g_info.get("front_clearance_radii", 0.0))
+            sl_u = float(g_info.get("terrain_slope_under_deg", 0.0))
+            pvt_d = a_info.get("pitch_vs_terrain_deg")
+            if (
+                sl_u >= 14.0
+                and spd_mps < 7.0
+                and body_abs < 45.0
+                and fc_r < 0.75
+                and (pvt_d is None or abs(float(pvt_d)) < 12.0)
+            ):
+                r_uphill_coast = -self.planted_uphill_coast_cost_per_second * control_dt
 
         r_low_progress = 0.0
         stagnation_hit = False
@@ -362,7 +387,7 @@ class SyntheticHcrEnv:
 
         total_reward = (
             r_progress + r_refuel + r_stall + r_topple + r_air
-            + r_low_speed_brake + r_low_progress + r_terminal
+            + r_low_speed_brake + r_uphill_coast + r_low_progress + r_terminal
         )
 
         merged_info = {

@@ -37,6 +37,7 @@ from ..hud_policy import (
     SYNTHETIC_DECISION_MODULES,
     VISUAL_BACKBONE_MODULES,
 )
+from ..pose_vision import measure_pose_and_ground
 from ..ppo import PPOTrainer
 from ..telemetry import DrivingTelemetryTracker, TELEMETRY_V8_DIM
 from .env import SyntheticHcrEnv
@@ -76,6 +77,7 @@ class SyntheticTrainConfig:
     telemetry_noise: bool = True
     monotone_odometer: bool = False
     grounded_low_speed_brake_cost_per_second: float = 0.0
+    planted_uphill_coast_cost_per_second: float = 0.0
     low_progress_stall_cost_per_second: float = 0.0
     detach_value_from_telemetry: bool = True
     freeze_policy_head: bool = True
@@ -118,6 +120,32 @@ def _visual_backbone_sha256(model: HudImpalaActorCritic) -> str:
     return _modules_sha256(model, VISUAL_BACKBONE_MODULES)
 
 
+def _visual_state_bucket(
+    *,
+    airborne: bool = False,
+    slope_under_deg: float | None = None,
+) -> str:
+    if airborne:
+        return "airborne"
+    if slope_under_deg is None:
+        return "flat"
+    if slope_under_deg >= 15.0:
+        return "steep_uphill"
+    if slope_under_deg >= 5.0:
+        return "uphill"
+    if slope_under_deg <= -6.0:
+        return "downhill"
+    return "flat"
+
+
+def _bucket_from_telemetry(tel: np.ndarray) -> str:
+    if tel.shape[0] >= 24 and float(tel[23]) > 0.5:
+        airborne = float(tel[16]) > 0.5
+        slope_deg = float(tel[20]) * 45.0
+        return _visual_state_bucket(airborne=airborne, slope_under_deg=slope_deg)
+    return "flat"
+
+
 def build_real_visual_feature_bank(
     model: HudImpalaActorCritic,
     *,
@@ -125,7 +153,7 @@ def build_real_visual_feature_bank(
     max_frames: int = 120,
     device: str = "cpu",
 ) -> tuple[Tensor, dict[str, Any]]:
-    """Extract 128-dim visual features from real HCR1 4-frame sequences via frozen CNN."""
+    """Extract 128-dim visual features + physical state buckets from real HCR1 4-frame stacks."""
     hidden_dim = model.config.hidden_dim
     root = Path(frames_dir) if frames_dir is not None else DEFAULT_REAL_FRAMES_DIR
     pngs: list[Path] = []
@@ -135,6 +163,7 @@ def build_real_visual_feature_bank(
         return torch.zeros((1, hidden_dim), dtype=torch.float32), {
             "source": "zero_anchor_fallback",
             "frame_count": 0,
+            "state_buckets": {},
         }
 
     # Build chronological 4-frame stacks within each collection folder when available
@@ -150,6 +179,13 @@ def build_real_visual_feature_bank(
     )
     builder = HudObservationBuilder(cal)
     feats: list[Tensor] = []
+    buckets: dict[str, list[int]] = {
+        "airborne": [],
+        "steep_uphill": [],
+        "uphill": [],
+        "downhill": [],
+        "flat": [],
+    }
     used = 0
     model.eval()
     with torch.inference_mode():
@@ -163,10 +199,12 @@ def build_real_visual_feature_bank(
                 win = files[max(0, idx - 3) : idx + 1]
                 try:
                     obs = None
+                    last_img = None
                     for k, fp in enumerate(win):
                         img = Image.open(fp).convert("RGB")
                         if img.size != (1200, 540):
                             img = img.resize((1200, 540), Image.Resampling.BILINEAR)
+                        last_img = img
                         if k == 0:
                             obs = builder.reset(img, timestamp_seconds=float(k) * 0.033, sequence_id=k + 1)
                         else:
@@ -176,6 +214,18 @@ def build_real_visual_feature_bank(
                     batch = {k: torch.from_numpy(v).unsqueeze(0).to(device) for k, v in obs.items()}
                     vfeat = model.encode_visual(batch).detach().cpu()
                     if bool(torch.isfinite(vfeat).all()):
+                        bname = "flat"
+                        if last_img is not None:
+                            try:
+                                _angle, ginfo = measure_pose_and_ground(np.asarray(last_img, dtype=np.uint8))
+                                if isinstance(ginfo, dict) and ginfo.get("ground_valid"):
+                                    bname = _visual_state_bucket(
+                                        airborne=bool(ginfo.get("airborne")),
+                                        slope_under_deg=ginfo.get("terrain_slope_under_deg"),
+                                    )
+                            except Exception:
+                                bname = "flat"
+                        buckets[bname].append(used)
                         feats.append(vfeat)
                         used += 1
                 except Exception:
@@ -187,6 +237,7 @@ def build_real_visual_feature_bank(
         return torch.zeros((1, hidden_dim), dtype=torch.float32), {
             "source": "zero_anchor_fallback",
             "frame_count": 0,
+            "state_buckets": {},
         }
     bank = torch.cat(feats, dim=0).contiguous()
     return bank, {
@@ -194,6 +245,8 @@ def build_real_visual_feature_bank(
         "frame_count": used,
         "feature_mean_norm": float(bank.norm(dim=-1).mean().item()),
         "feature_std": float(bank.std().item()),
+        "state_buckets": buckets,
+        "state_bucket_counts": {k: len(v) for k, v in buckets.items()},
     }
 
 
@@ -347,6 +400,14 @@ class FrozenVisualSyntheticTrainer:
         )
         self.visual_bank_scaled = self.visual_bank * float(config.visual_prior_scale)
         self.visual_bank_mean = self.visual_bank_scaled.mean(dim=0, keepdim=True)
+        raw_buckets = self.visual_bank_info.get("state_buckets") or {}
+        self._visual_bucket_indices: dict[str, list[int]] = {
+            k: list(v) for k, v in raw_buckets.items() if isinstance(v, list) and len(v) >= 2
+        }
+        self._visual_bucket_means: dict[str, Tensor] = {
+            k: self.visual_bank_scaled[v].mean(dim=0, keepdim=True)
+            for k, v in self._visual_bucket_indices.items()
+        }
 
         # Real HCR1 telemetry anchor buffer for KL(pi_base || pi_theta) regularization
         self.real_anchor_tel = load_real_telemetry_anchor_buffer(
@@ -362,10 +423,21 @@ class FrozenVisualSyntheticTrainer:
             if config.visual_bank_sample_blend > 0.0 and self.visual_bank_scaled.shape[0] > 1:
                 bank_n = self.visual_bank_scaled.shape[0]
                 blend = min(1.0, max(0.0, float(config.visual_bank_sample_blend)))
-                idx = torch.arange(n_anchor, dtype=torch.long) % bank_n
-                self.real_anchor_visual = (
-                    (1.0 - blend) * self.visual_bank_mean + blend * self.visual_bank_scaled[idx]
-                ).clamp_min(0.0).contiguous()
+                vis_rows: list[Tensor] = []
+                tel_np = self.real_anchor_tel.numpy()
+                for i_row in range(n_anchor):
+                    bname = _bucket_from_telemetry(tel_np[i_row])
+                    b_idxs = self._visual_bucket_indices.get(bname)
+                    if b_idxs:
+                        pick = b_idxs[i_row % len(b_idxs)]
+                        b_mean = self._visual_bucket_means[bname]
+                    else:
+                        pick = i_row % bank_n
+                        b_mean = self.visual_bank_mean
+                    vis_rows.append(
+                        ((1.0 - blend) * b_mean + blend * self.visual_bank_scaled[pick : pick + 1]).clamp_min(0.0)
+                    )
+                self.real_anchor_visual = torch.cat(vis_rows, dim=0).contiguous()
             else:
                 self.real_anchor_visual = self.visual_bank_mean.expand(n_anchor, -1).contiguous()
             self.model.eval()
@@ -404,6 +476,7 @@ class FrozenVisualSyntheticTrainer:
             telemetry_noise=config.telemetry_noise,
             monotone_odometer=config.monotone_odometer,
             grounded_low_speed_brake_cost_per_second=config.grounded_low_speed_brake_cost_per_second,
+            planted_uphill_coast_cost_per_second=config.planted_uphill_coast_cost_per_second,
             low_progress_stall_cost_per_second=config.low_progress_stall_cost_per_second,
             seed=config.seed,
         )
@@ -411,12 +484,19 @@ class FrozenVisualSyntheticTrainer:
         self.shuffle_gen = torch.Generator(device="cpu")
         self.shuffle_gen.manual_seed(config.seed)
 
-    def _sample_step_visual_anchor(self) -> Tensor:
-        """Sample a per-step real-manifold visual anchor (never episode-constant random bias)."""
+    def _sample_step_visual_anchor(self, telemetry: np.ndarray | None = None) -> Tensor:
+        """Sample a state-conditioned real-manifold visual anchor matching current slope/airborne regime."""
         blend = min(1.0, max(0.0, float(self.config.visual_bank_sample_blend)))
         if blend > 0.0 and self.visual_bank_scaled.shape[0] > 1:
-            idx = self.rng.randrange(self.visual_bank_scaled.shape[0])
-            base = (1.0 - blend) * self.visual_bank_mean + blend * self.visual_bank_scaled[idx : idx + 1]
+            bname = _bucket_from_telemetry(telemetry) if telemetry is not None else "flat"
+            b_idxs = self._visual_bucket_indices.get(bname)
+            if b_idxs:
+                idx = b_idxs[self.rng.randrange(len(b_idxs))]
+                b_mean = self._visual_bucket_means[bname]
+            else:
+                idx = self.rng.randrange(self.visual_bank_scaled.shape[0])
+                b_mean = self.visual_bank_mean
+            base = (1.0 - blend) * b_mean + blend * self.visual_bank_scaled[idx : idx + 1]
             if self.config.visual_feature_noise_std > 0.0:
                 base = base + torch.randn_like(base) * self.config.visual_feature_noise_std
             return base.clamp_min(0.0)
@@ -469,7 +549,7 @@ class FrozenVisualSyntheticTrainer:
 
         tel, _ = self.env.reset()
         while len(actions) < target_steps:
-            step_vfeat = self._sample_step_visual_anchor()
+            step_vfeat = self._sample_step_visual_anchor(tel)
             pred = self.predict_action(tel, visual_anchor=step_vfeat, deterministic=False)
             next_tel, rew, term, trunc, info = self.env.step(pred["action"])
 

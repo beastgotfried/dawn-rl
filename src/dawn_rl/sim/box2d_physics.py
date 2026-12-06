@@ -402,11 +402,14 @@ class Box2DHcrVehicleSim:
             self.rear_joint.maxMotorTorque = 0.0
             self.front_joint.maxMotorTorque = 0.0
 
-        # Mild quadratic aero drag
+        # Mild quadratic aero drag + realistic tire rolling resistance when grounded
         vx, vy = self.chassis.linearVelocity
         if abs(vx) > 0.1 or abs(vy) > 0.1:
             drag_x = -cfg.linear_drag * vx * abs(vx) * 0.45
             drag_y = -cfg.linear_drag * vy * abs(vy) * 0.20
+            if grounded_count > 0 and abs(vx) > 0.1 and cfg.rolling_resistance > 0.0:
+                roll_scale = 0.5 * grounded_count
+                drag_x -= cfg.rolling_resistance * self.chassis.mass * (1.0 if vx > 0.0 else -1.0) * roll_scale
             self.chassis.ApplyForceToCenter((drag_x, drag_y), True)
 
         self.world.Step(dt, 8, 3)

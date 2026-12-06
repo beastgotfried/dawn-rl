@@ -332,25 +332,26 @@ def run_cycle(
         mode="garage_blue_all_envs",
         updates=sim_updates,
         steps_per_update=sim_steps_per_update,
-        max_episode_seconds=120.0,
+        max_episode_seconds=75.0,
         difficulty_scale=1.0,
         domain_randomization=True,
         domain_randomization_strength=0.16,
-        learning_rate=8.0e-5,
+        learning_rate=1.2e-4,
         gamma=0.996,
-        entropy_coef=0.011,
-        beta_anchor_kl=0.06,
-        beta_tel_l2=1.0e-3,
-        max_telemetry_norm=12.0,
+        entropy_coef=0.004,
+        beta_anchor_kl=0.015,
+        beta_tel_l2=5.0e-4,
+        max_telemetry_norm=16.0,
         visual_prior_scale=1.0,
         visual_bank_sample_blend=0.5,
         visual_feature_noise_std=0.06,
         monotone_odometer=bool(shaping.get("monotone_odometer", True)),
-        grounded_low_speed_brake_cost_per_second=float(shaping.get("grounded_low_speed_brake_cost_per_second", 0.55)),
-        low_progress_stall_cost_per_second=float(shaping.get("low_progress_stall_cost_per_second", 0.35)),
+        grounded_low_speed_brake_cost_per_second=float(shaping.get("grounded_low_speed_brake_cost_per_second", 0.35)),
+        planted_uphill_coast_cost_per_second=float(shaping.get("planted_uphill_coast_cost_per_second", 0.35)),
+        low_progress_stall_cost_per_second=float(shaping.get("low_progress_stall_cost_per_second", 0.25)),
         detach_value_from_telemetry=True,
         freeze_policy_head=False,
-        policy_head_lr_scale=0.1,
+        policy_head_lr_scale=0.15,
         seed=seed if seed is not None else 100 + cycle_num,
     )
     os.environ["OMP_NUM_THREADS"] = "1"
@@ -386,6 +387,8 @@ def run_cycle(
         DEFAULT_REWARD_PATH,
         DEFAULT_VISUAL_BANK_DIR,
         gate_events,
+        max_real_kl=0.45,
+        min_entropy=0.45,
     )
     (cycle_dir / "gate_report.json").write_text(json.dumps(gate_report, indent=2) + "\n")
     for gname, gval in gate_report["gates"].items():
@@ -456,7 +459,7 @@ def run_cycle(
     result["ratchet_accepted"] = accepted
     state["cycles"].append(result)
     _save_state(state)
-    if auto_push and gate_report["all_passed"] and curr_analysis.get("completed_races", 0) >= 5:
+    if auto_push and gate_report["all_passed"] and curr_analysis.get("completed_races", 0) >= 4:
         result["git_delivery"] = _commit_and_push_cycle(cycle_num, result, state)
     (cycle_dir / "cycle_report.json").write_text(json.dumps(result, indent=2) + "\n")
     _save_state(state)

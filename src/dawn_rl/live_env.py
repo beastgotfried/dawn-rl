@@ -41,16 +41,17 @@ class TerminalBeforeDispatch(RuntimeError):
 def _wait_until(deadline: float) -> None:
     """Wait without giving the OS one long, freely coalesced final timer.
 
-    macOS measurements showed roughly 10 ms late wakeups from a single sleep.
-    Sleep coarsely first, then yield with bounded 1 ms sleeps in the last
-    12 ms. This is not busy spinning or a real-time guarantee; callers still
-    enforce source freshness, control slots and held-input expiry afterward.
+    Sleep coarsely first while >10 ms remain, step in bounded 1 ms sleeps
+    until 1 ms remains, then use short sub-millisecond sleeps so wakeups stay
+    tight without busy-spinning or stalling fake clocks in tests.
     """
     remaining = deadline - time.monotonic()
-    if remaining > 0.012:
-        time.sleep(remaining - 0.012)
-    while (remaining := deadline - time.monotonic()) > 0:
+    if remaining > 0.010:
+        time.sleep(remaining - 0.010)
+    while (remaining := deadline - time.monotonic()) > 0.001:
         time.sleep(min(0.001, remaining))
+    while (remaining := deadline - time.monotonic()) > 0:
+        time.sleep(min(0.00025, remaining))
 
 
 @dataclass(frozen=True)
@@ -497,10 +498,14 @@ class RaceCapture:
                                  frame.captured_at - self._last_processed_capture
                                  > self.timing.max_history_gap_seconds)
                 self._last_processed_capture = frame.captured_at
-                # Speculate only after gameplay. Prepared pixels carry no
-                # temporal state and are discarded if recognition changes it.
-                self._progress = ("preparation_submit", time.monotonic(), frame_progress)
-                preparation = self._preprocessor.submit(frame.pixels) if previous_gameplay else None
+                # When native C/NEON preprocessing is active (~0.20 ms), run
+                # recognition (~0.09 ms) and preparation inline to eliminate
+                # ~0.5 ms of thread-dispatch/Future overhead and GIL ping-pong.
+                use_inline_native = getattr(self.builder, "_native_prep", None) is not None
+                preparation = None
+                if not use_inline_native:
+                    self._progress = ("preparation_submit", time.monotonic(), frame_progress)
+                    preparation = self._preprocessor.submit(frame.pixels) if previous_gameplay else None
                 recognition_started = time.monotonic()
                 self._progress = ("recognition", recognition_started, frame_progress)
                 recognition_cpu_started = time.thread_time_ns()
@@ -508,7 +513,7 @@ class RaceCapture:
                 recognition_cpu = (time.thread_time_ns() - recognition_cpu_started) / 1_000_000_000
                 recognition_completed = time.monotonic()
                 previous_gameplay = reading.state == "gameplay"
-                if previous_gameplay and preparation is None:
+                if not use_inline_native and previous_gameplay and preparation is None:
                     self._progress = ("preparation_submit", time.monotonic(), frame_progress)
                     preparation = self._preprocessor.submit(frame.pixels)
                 history_cpu_started = time.thread_time_ns()
@@ -538,7 +543,16 @@ class RaceCapture:
                         self._latest = None
                 preprocessing_started = preprocessing_completed = preprocessing_cpu = None
                 preprocessing_submitted = preprocessing_wait_started = preprocessing_returned = None
-                if preparation is not None:
+                if use_inline_native and reading.state == "gameplay":
+                    preprocessing_submitted = time.monotonic()
+                    preprocessing_started = preprocessing_submitted
+                    prep_cpu0 = time.thread_time_ns()
+                    prepared = self.builder.prepare_frame(frame.pixels)
+                    preprocessing_cpu = (time.thread_time_ns() - prep_cpu0) / 1_000_000_000
+                    preprocessing_completed = time.monotonic()
+                    preprocessing_wait_started = preprocessing_completed
+                    preprocessing_returned = preprocessing_completed
+                elif preparation is not None:
                     preprocessing_wait_started = time.monotonic()
                     self._progress = ("preparation_wait", preprocessing_wait_started, frame_progress)
                     (prepared, preprocessing_started, preprocessing_completed,
@@ -876,7 +890,7 @@ class LiveRaceEnv:
             **getattr(self, "_visual_reward_info", {}),
         }
 
-    def _advance_reward(self, sample: RaceSnapshot, *, prepared_measurement=None) -> float:
+    def _advance_reward(self, sample: RaceSnapshot, *, prepared_measurement=None, action: int | None = None) -> float:
         if prepared_measurement is not None:
             self.visual_reward.validate_prepared(prepared_measurement, sample.diagnostic_pixels,
                 (sample.captured_at, sample.sequence_id, self._episode,
@@ -896,6 +910,7 @@ class LiveRaceEnv:
             invalidations=sample.invalidations, distance_m=measured_distance,
             progress_deferred=bool(getattr(self.reward, "deferred", False)),
             state_confident=getattr(reading, "state_confidence", 0.0) >= minimum,
+            action=action,
             **({'prepared_measurement': prepared_measurement} if prepared_measurement is not None else {}))
         terminal = self.reward.terminal_penalty if reading.state == "terminal" else 0.0
         self._visual_reward_info = {**shaper.last_info,
@@ -957,6 +972,8 @@ class LiveRaceEnv:
         started_by_reset = False
         terminal_continue_attempts = 0
         terminal_continue_last_at = None
+        menu_start_attempts = 0
+        menu_start_last_at = None
         revive_dismissed = False
         while time.monotonic() < deadline:
             self._fresh(sample, limit=self.config.frame_timeout_seconds)
@@ -975,7 +992,17 @@ class LiveRaceEnv:
                             self.visual_reward.reset()
                         self._visual_reward_info = {}
                         self._episode_started = time.monotonic()
-                        self._next_tick = self._episode_started + 1.0 / self.timing.control_hz
+                        # Phase-lock the 20 Hz control grid to the 60 Hz source frame
+                        # publication phase when the reset frame just arrived, avoiding
+                        # a 16.67 ms phase offset on every subsequent decision.
+                        period = 1.0 / self.timing.control_hz
+                        anchor_pub = sample.published_at
+                        if (self.timing.capture_hz >= 2.0 * self.timing.control_hz
+                                and 0.0 <= self._episode_started - anchor_pub <= (1.0 / self.timing.capture_hz)
+                                and anchor_pub + period > self._episode_started + 0.002):
+                            self._next_tick = anchor_pub + period
+                        else:
+                            self._next_tick = self._episode_started + period
                         self._decision, self._halted = sample, False
                         self._actions.clear()
                         self._last_outcome_capture = None
@@ -1014,6 +1041,12 @@ class LiveRaceEnv:
                     should_tap = (terminal_continue_attempts < 5 and
                                   (terminal_continue_last_at is None or
                                    time.monotonic() - terminal_continue_last_at >= 1.0))
+                elif state == "menu":
+                    # Garage/menu screens can require two taps on START (focus
+                    # then launch). Retry boundedly with a short cooldown.
+                    should_tap = (menu_start_attempts < 4 and
+                                  (menu_start_last_at is None or
+                                   time.monotonic() - menu_start_last_at >= 0.8))
                 else:
                     should_tap = last_command_state != state_key
                 if should_tap:
@@ -1027,11 +1060,15 @@ class LiveRaceEnv:
                     last_command_state = state_key
                     if ordinary_terminal:
                         terminal_continue_attempts += 1
+                    elif state == "menu":
+                        menu_start_attempts += 1
                     if revive_prompt:
                         revive_dismissed = True
                     sample = self._menu_tap(point, sample)
                     if ordinary_terminal:
                         terminal_continue_last_at = time.monotonic()
+                    elif state == "menu":
+                        menu_start_last_at = time.monotonic()
                     started_by_reset = True
                     continue
             else:
@@ -1042,9 +1079,11 @@ class LiveRaceEnv:
         raise LiveEnvironmentError("reset did not reach verified zero-distance gameplay")
 
     def _clock_margin_reached(self, sample):
+        # Allow up to 10ms clock drift mid-episode so multi-kilometer races (759m -> 10,000m)
+        # are not prematurely truncated at 1ms; stream renewal still runs cleanly between episodes.
         return (self._transport_factory is not None
                 and sample.clock_offset_drift_seconds is not None
-                and sample.clock_offset_drift_seconds >= 0.001)
+                and sample.clock_offset_drift_seconds >= 0.010)
 
     def prepare_optimization(self):
         """Retire a cleanly halted stream before GC and optimizer maintenance.
@@ -1299,6 +1338,9 @@ class LiveRaceEnv:
             if action != HCRAction.COAST:
                 outcome_deadline = min(outcome_deadline, expires_at)
             after_sequence = previous.sequence_id
+            control_period = 1.0 / self.timing.control_hz
+            source_period = 1.0 / self.timing.capture_hz
+            phase_lock_active = self.timing.capture_hz >= 2.0 * self.timing.control_hz
             while True:
                 remaining = outcome_deadline - time.monotonic()
                 if remaining <= 0:
@@ -1320,6 +1362,32 @@ class LiveRaceEnv:
                     selection_age = min(selection_age, self.config.max_visual_selection_age_seconds)
                 if (sample.captured_at > accepted_at
                         and 0 <= age < selection_age):
+                    # Stall-proof phase-locked fresh-frame selection: at 60 Hz capture /
+                    # 20 Hz control, if wakeup landed just before the 3rd 60 Hz frame,
+                    # peek up to 6 ms for the imminent fresh frame, falling back cleanly
+                    # to this already-valid sample if the emulator hiccups.
+                    if (phase_lock_active
+                            and sample.reading.state == "gameplay"
+                            and (observed_at - sample.published_at) > 0.65 * source_period
+                            and (sample.captured_at - previous.captured_at) < (control_period - 0.5 * source_period)):
+                        peek_budget = min(0.006, outcome_deadline - observed_at - 0.005)
+                        if peek_budget > 0.0005:
+                            try:
+                                fresher = self.capture.latest(
+                                    after_sequence=sample.sequence_id, timeout=peek_budget,
+                                )
+                                fresher_obs = time.monotonic()
+                                fresher_age = fresher_obs - fresher.captured_at
+                                if (fresher_obs < outcome_deadline
+                                        and fresher.captured_at > accepted_at
+                                        and 0 <= fresher_age < selection_age
+                                        and fresher.reading.state == "gameplay"
+                                        and fresher.generation == previous.generation
+                                        and fresher.invalidations == previous.invalidations
+                                        and fresher.valid_frames == 4):
+                                    sample, observed_at, age = fresher, fresher_obs, fresher_age
+                            except LiveTimingError:
+                                pass
                     if (sample.reading.state == "gameplay"
                             and sample.generation == previous.generation
                             and sample.invalidations == previous.invalidations
@@ -1378,7 +1446,7 @@ class LiveRaceEnv:
                     if future.done() and future.exception() is error:
                         raise  # Preserve an estimator's own exception identity.
                     raise LiveTimingError('visual measurement exceeded bounded job wait') from error
-            reward = self._advance_reward(sample, **({'prepared_measurement': prepared} if prepared is not None else {}))
+            reward = self._advance_reward(sample, action=int(action), **({'prepared_measurement': prepared} if prepared is not None else {}))
             if not math.isfinite(reward):
                 raise LiveEnvironmentError("nonfinite live reward")
             clock_renewal = self._clock_margin_reached(sample)

@@ -37,7 +37,7 @@ from ..hud_policy import (
     SYNTHETIC_DECISION_MODULES,
     VISUAL_BACKBONE_MODULES,
 )
-from ..pose_vision import measure_pose_and_ground
+from ..pose_vision import estimate as estimate_pose, estimate_ground
 from ..ppo import PPOTrainer
 from ..telemetry import DrivingTelemetryTracker, TELEMETRY_V8_DIM
 from .env import SyntheticHcrEnv
@@ -217,12 +217,15 @@ def build_real_visual_feature_bank(
                         bname = "flat"
                         if last_img is not None:
                             try:
-                                _angle, ginfo = measure_pose_and_ground(np.asarray(last_img, dtype=np.uint8))
-                                if isinstance(ginfo, dict) and ginfo.get("ground_valid"):
-                                    bname = _visual_state_bucket(
-                                        airborne=bool(ginfo.get("airborne")),
-                                        slope_under_deg=ginfo.get("terrain_slope_under_deg"),
-                                    )
+                                rgb_arr = np.asarray(last_img, dtype=np.uint8)
+                                pose_res = estimate_pose(rgb_arr, known_gameplay=True)
+                                if pose_res.get("accepted"):
+                                    ginfo = estimate_ground(rgb_arr, pose_res)
+                                    if isinstance(ginfo, dict) and ginfo.get("ground_valid"):
+                                        bname = _visual_state_bucket(
+                                            airborne=bool(ginfo.get("airborne")),
+                                            slope_under_deg=ginfo.get("terrain_slope_under_deg"),
+                                        )
                             except Exception:
                                 bname = "flat"
                         buckets[bname].append(used)

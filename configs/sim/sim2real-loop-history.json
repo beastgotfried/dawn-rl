@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "target_distance_m": 10000.0,
-  "best_max_distance_m": 519.0,
+  "best_max_distance_m": 759.0,
   "goal_reached": false,
   "cycles": [
     {
@@ -77,6 +77,31 @@
         0.1299
       ],
       "ratchet_accepted": false,
+      "policy_version": 1233
+    },
+    {
+      "cycle": 4,
+      "timestamp_utc": "2026-12-06T23:24:07Z",
+      "sim_updates": 400,
+      "sim_steps_per_update": 2048,
+      "calibration_before_loss": 48.2683,
+      "calibration_after_loss": 37.4917,
+      "gates_all_passed": true,
+      "completed_races": 5,
+      "median_m": 537.0,
+      "mean_m": 582.4,
+      "max_m": 759.0,
+      "flip_rate": 0.2,
+      "fuel_out_rate": 0.6,
+      "stagnation_episodes": 3,
+      "wheel_lift_nonzero_rate": 0.0905,
+      "bad_landing_ratio": 0.0529,
+      "planted_uphill_c_g_b": [
+        0.2399,
+        0.7279,
+        0.0322
+      ],
+      "ratchet_accepted": true,
       "policy_version": 1233
     }
   ]

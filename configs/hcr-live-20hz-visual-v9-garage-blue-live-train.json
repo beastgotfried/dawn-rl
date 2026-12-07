@@ -6,7 +6,7 @@
     "rotate_quarter_turns": 0,
     "touch_rotation_quarter_turns": 1,
     "expected_rotation": 1,
-    "source_uncertainty_seconds": 0.002,
+    "source_uncertainty_seconds": 0.005,
     "width": 1200,
     "height": 540,
     "display_width": 2400,
@@ -46,7 +46,7 @@
       538
     ]
   },
-  "race_calibration": "configs/calibrations/hcr1-1200x540-v7-garage-blue.json",
+  "race_calibration": "configs/calibrations/hcr1-1200x540-v8-diesel-smoke.json",
   "controls": {
     "start": [
       1680,
@@ -168,10 +168,10 @@
     "pin_abs_angle_deg": 45.0
   },
   "training_batch": {
-    "target_steps": 3072,
-    "finish_active_episode_max_steps": 10000,
+    "target_steps": 12000,
+    "finish_active_episode_max_steps": 14000,
     "max_episodes": 5,
-    "max_seconds": 1800.0,
+    "max_seconds": 2400.0,
     "max_observation_bytes": 2147483648
   }
 }

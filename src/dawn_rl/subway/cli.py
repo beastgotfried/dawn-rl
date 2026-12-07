@@ -133,6 +133,41 @@ def _cmd_train(args: argparse.Namespace) -> int:
         def _on_step(self) -> bool:
             return True
 
+    class EpisodeProgressCallback(BaseCallback):
+        """Log concise rate-invariant survival metrics at the end of every episode."""
+
+        def __init__(self) -> None:
+            super().__init__()
+            self._survivals: list[float] = []
+            self._returns: list[float] = []
+            self._ep_num: int = 0
+
+        def _on_step(self) -> bool:
+            infos = self.locals.get("infos") or []
+            dones = self.locals.get("dones") or []
+            for done, info in zip(dones, infos):
+                if not done:
+                    continue
+                self._ep_num += 1
+                surv = float(info.get("survival_seconds", 0.0))
+                ret = float(info.get("episode_return", 0.0))
+                steps = int(info.get("episode_steps", 0))
+                reason = info.get("termination_reason")
+                self._survivals.append(surv)
+                self._returns.append(ret)
+                recent = self._survivals[-10:]
+                med10 = statistics.median(recent)
+                best = max(self._survivals)
+                eps = getattr(self.model, "exploration_rate", None)
+                eps_str = f" eps={eps:.3f}" if eps is not None else ""
+                print(
+                    f"[ep {self._ep_num:4d} | t={self.num_timesteps:6d}] "
+                    f"steps={steps:4d} surv={surv:5.2f}s ret={ret:6.2f} "
+                    f"med10={med10:5.2f}s best={best:5.2f}s{eps_str} reason={reason}",
+                    flush=True,
+                )
+            return True
+
     algo = args.algo.lower()
     if args.resume:
         model_cls = PPO if algo == "ppo" else DQN
@@ -154,24 +189,28 @@ def _cmd_train(args: argparse.Namespace) -> int:
             device=args.device,
         )
     else:
+        # Train only at episode end (train_freq=(1, "episode")) so live Android runs suffer
+        # zero mid-episode gradient lag while still extracting full off-policy replay updates.
         model = DQN(
             "CnnPolicy",
             env,
             learning_rate=args.learning_rate,
             buffer_size=args.buffer_size,
-            learning_starts=min(1000, max(100, args.total_timesteps // 10)),
+            learning_starts=args.learning_starts,
             batch_size=args.batch_size,
             gamma=0.99,
-            train_freq=4,
-            target_update_interval=1000,
-            exploration_fraction=0.25,
-            exploration_final_eps=0.05,
+            train_freq=(1, "episode"),
+            gradient_steps=args.gradient_steps,
+            target_update_interval=args.target_update_interval,
+            exploration_fraction=args.exploration_fraction,
+            exploration_final_eps=args.exploration_final_eps,
             tensorboard_log=str(run_dir / "tb"),
             verbose=1,
             device=args.device,
         )
 
     callbacks: list[BaseCallback] = [
+        EpisodeProgressCallback(),
         CheckpointCallback(
             save_freq=max(1, args.save_freq),
             save_path=str(run_dir / "checkpoints"),
@@ -264,7 +303,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_train.add_argument("--batch-size", type=int, default=64)
     p_train.add_argument("--n-epochs", type=int, default=4)
     p_train.add_argument("--buffer-size", type=int, default=25_000)
-    p_train.add_argument("--save-freq", type=int, default=5_000)
+    p_train.add_argument("--learning-starts", type=int, default=500)
+    p_train.add_argument("--gradient-steps", type=int, default=-1)
+    p_train.add_argument("--target-update-interval", type=int, default=500)
+    p_train.add_argument("--exploration-fraction", type=float, default=0.35)
+    p_train.add_argument("--exploration-final-eps", type=float, default=0.05)
+    p_train.add_argument("--save-freq", type=int, default=2_000)
     p_train.add_argument("--device", default="cpu")
     p_train.set_defaults(func=_cmd_train)
 

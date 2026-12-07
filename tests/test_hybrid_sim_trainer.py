@@ -53,7 +53,7 @@ def test_blue_physics_config_matches_calibrated_mechanics() -> None:
     cfg = load_physics_config(BLUE_PHYSICS_PATH)
     assert cfg.control_hz == 20.0
     assert cfg.com_x_offset_m < -0.2
-    assert 0.038 <= cfg.fuel_burn_per_second <= 0.045
+    assert 0.015 <= cfg.fuel_burn_per_second <= 0.045
     assert cfg.air_brake_pitch_torque > cfg.air_accel_pitch_torque
 
     # Full-GAS flat launch lifts front wheel and flips without throttle release

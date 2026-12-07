@@ -709,13 +709,13 @@ def calibrate_physics_with_scipy(
     updated["physics"]["rolling_resistance"] = round(best_cfg.rolling_resistance, 3)
     updated["physics"]["fuel_burn_per_second"] = round(best_cfg.fuel_burn_per_second, 5)
     updated["curriculum_weights"] = {
-        "steep_crest_and_trough": 0.20,
-        "steep_hill_climb_drills": 0.20,
-        "countryside_full": 0.14,
-        "hard_hills_500m": 0.12,
-        "air_balance_jumps": 0.10,
+        "steep_crest_and_trough": 0.18,
+        "steep_hill_climb_drills": 0.18,
+        "steep_bowl_escape": 0.18,
+        "countryside_full": 0.12,
+        "hard_hills_500m": 0.10,
+        "air_balance_jumps": 0.08,
         "double_crest_traps": 0.08,
-        "steep_bowl_escape": 0.08,
         "low_fuel_climbs": 0.04,
         "real_hcr1_757m_hills": 0.04,
     }

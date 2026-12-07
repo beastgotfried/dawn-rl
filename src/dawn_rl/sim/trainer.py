@@ -381,9 +381,10 @@ def _anchor_kl_row_weights(tel: Tensor) -> Tensor:
         & (ang_deg >= 72.0) & (ang_deg <= 115.0)
         & (omega_deg_s >= -45.0)
     )
-    stagnation = (no_prog_s >= 3.0) & ((~pose_ok) | (ang_deg.abs() < 55.0))
+    stagnation = (no_prog_s >= 2.0) & ((~pose_ok) | (ang_deg.abs() < 62.0))
+    valley_runup = ground_ok & pose_ok & (~airborne) & (sl_u <= -5.0) & (sl_a >= 15.0) & (ang_deg < 30.0)
     masked = (
-        crest_drop_pd | crest_overhang | steep_planted_uphill | stagnation
+        crest_drop_pd | crest_overhang | steep_planted_uphill | stagnation | valley_runup
         | steep_uphill_wheelie | explosive_pitch_up | extreme_backflip | high_ang_rapid_pd
     )
     weights = (~masked).to(dtype=torch.float32)

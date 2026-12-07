@@ -221,13 +221,13 @@ def generate_terrain(
         chosen_mode = rng.choices(names, weights=probs, k=1)[0]
     elif mode == "garage_blue_all_envs":
         weights_map = curriculum_weights or {
-            "steep_crest_and_trough": 0.20,
-            "steep_hill_climb_drills": 0.20,
-            "countryside_full": 0.14,
-            "hard_hills_500m": 0.12,
-            "air_balance_jumps": 0.10,
+            "steep_crest_and_trough": 0.18,
+            "steep_hill_climb_drills": 0.18,
+            "steep_bowl_escape": 0.18,
+            "countryside_full": 0.12,
+            "hard_hills_500m": 0.10,
+            "air_balance_jumps": 0.08,
             "double_crest_traps": 0.08,
-            "steep_bowl_escape": 0.08,
             "low_fuel_climbs": 0.04,
             "real_hcr1_757m_hills": 0.04,
         }

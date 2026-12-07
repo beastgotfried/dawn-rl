@@ -124,7 +124,7 @@
     "max_sample_gap_seconds": 0.25,
     "pending_refuel_seconds": 4.0,
     "topple_cost_per_second": 1.0,
-    "topple_tilt_degrees": 55.0,
+    "topple_tilt_degrees": 62.0,
     "topple_sustain_seconds": 0.15,
     "topple_min_rotation_degrees": 12.0,
     "topple_incident_cap": 2.5,

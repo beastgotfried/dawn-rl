@@ -307,6 +307,31 @@ class SyntheticHcrEnv:
                         )
                         wheelie_spawn_meta = (ang_pick, om_pick, spd_pick)
                         self._episode_time_limit_s = min(self.max_episode_seconds, 2.0)
+            elif (
+                self.domain_randomization
+                and self.terrain.mode == "steep_bowl_escape"
+                and self._rng.random() < 0.45
+            ):
+                # Randomized stalled-on-wall escape drill: spawn at 0 m/s on the steep +34..+52 deg
+                # exit wall of a bowl with no_progress already elapsed so PPO practices reversing
+                # into the valley and launching over the wall with high initial velocity.
+                wall_xs: list[float] = []
+                n_pts = len(self.terrain.heights)
+                for idx_h in range(40, min(n_pts - 40, 800), 2):
+                    xh = self.terrain.x_min + idx_h * self.terrain.dx
+                    if xh < 2.0:
+                        continue
+                    su_h = self.terrain.slope_fit_deg(xh - 1.5, xh + 1.5)
+                    if 32.0 <= su_h <= 52.0:
+                        wall_xs.append(xh)
+                        if len(wall_xs) >= 16:
+                            break
+                if wall_xs:
+                    x_pick = self._rng.choice(wall_xs)
+                    self.sim.set_planted_pose(x_hill=x_pick, speed_mps=0.0)
+                    ang_pick = math.degrees(float(self.sim.state.theta))
+                    wheelie_spawn_meta = (ang_pick, 0.0, 0.0)
+                    self._episode_time_limit_s = min(self.max_episode_seconds, 12.0)
         else:
             self.sim = HcrVehicleSim(self.terrain, active_physics)
         self._prev_distance_m = 0.0
@@ -314,7 +339,16 @@ class SyntheticHcrEnv:
         self._step_count = 0
         self._stall_seconds = 0.0
         self._stall_paid = 0.0
-        self._no_progress_seconds = 0.0
+        self._no_progress_seconds = (
+            2.5
+            if (
+                self.domain_randomization
+                and self.terrain.mode == "steep_bowl_escape"
+                and wheelie_spawn_meta is not None
+                and wheelie_spawn_meta[2] == 0.0
+            )
+            else 0.0
+        )
         self._low_progress_paid = 0.0
         self._prev_action = 1 if wheelie_spawn_meta is not None else 0
         # Real HCR1 observation-to-physics latency is ~33-83ms (2-5 substeps at 60Hz)
@@ -338,15 +372,17 @@ class SyntheticHcrEnv:
             ang_p, om_p, spd_p = wheelie_spawn_meta
             dt_p = 1.0 / max(1.0, float(active_physics.control_hz))
             # Prime tracker so tick-0 observation carries exact wheelie angle, omega, speed, and ground
+            prime_t0 = 0.0
+            prime_t1 = self._no_progress_seconds if self._no_progress_seconds > 0.0 else dt_p
             self.telemetry_tracker.reset({
                 "distance_m": float(meas["distance_m"]) - spd_p * dt_p,
                 "body_angle_deg": float(ang_p - om_p * dt_p),
                 "fuel_fraction": float(meas["fuel_fraction"]),
-                "outcome_observation_captured_at": 0.0,
+                "outcome_observation_captured_at": prime_t0,
                 "reward_deferred": False,
             })
             curr_tel_info = dict(init_info)
-            curr_tel_info["outcome_observation_captured_at"] = dt_p
+            curr_tel_info["outcome_observation_captured_at"] = prime_t1
             self.last_telemetry = self.telemetry_tracker.update(1, curr_tel_info)
             self.sim.state.time_s = dt_p
         else:
@@ -529,8 +565,28 @@ class SyntheticHcrEnv:
         spd_stall = float(meas.get("speed_mps", 0.0))
         steep_wall_reverse_escape = (
             self._no_progress_seconds > 2.0
-            and spd_stall < 2.0
-            and (sl_u_stall >= 28.0 or sl_a_stall >= 32.0)
+            and spd_stall < 2.2
+            and (
+                sl_u_stall >= 28.0
+                or (sl_u_stall >= 22.0 and sl_a_stall >= 30.0)
+                or sl_a_stall >= 32.0
+            )
+        )
+        # Distinguish "stuck ON the steep wall" (needs BRAKE/reverse into valley) from
+        # "backed into the valley behind the wall" (needs FULL GAS launch at high speed!).
+        stuck_on_steep_wall = (
+            self._no_progress_seconds > 2.0
+            and not bool(g_info.get("airborne"))
+            and spd_stall < 2.2
+            and sl_u_stall >= 22.0
+            and (sl_u_stall >= 28.0 or sl_a_stall >= 30.0)
+        )
+        valley_runup_charge = (
+            not bool(g_info.get("airborne"))
+            and sl_u_stall <= -5.0
+            and sl_a_stall >= 15.0
+            and float(meas["body_angle_deg"]) < 30.0
+            and float(g_info.get("front_clearance_radii", 0.0)) < 1.2
         )
         if (
             self.grounded_low_speed_brake_cost_per_second > 0.0
@@ -561,6 +617,10 @@ class SyntheticHcrEnv:
             if steep_crest_lip_brake:
                 r_low_speed_brake = -6.0 * brake_base * control_dt
                 low_speed_brake_hit = True
+            elif valley_runup_charge:
+                # Never brake on the downhill run-up right before a steep wall!
+                r_low_speed_brake = -3.5 * brake_base * control_dt
+                low_speed_brake_hit = True
             elif steep_wall_planted_brake:
                 steep_b_mult = 3.2 if spd_mps < 6.0 else 2.2
                 r_low_speed_brake = -steep_b_mult * brake_base * control_dt
@@ -578,6 +638,7 @@ class SyntheticHcrEnv:
             and action_int in (0, 1)
             and not meas["terminated"]
             and not bool(g_info.get("airborne"))
+            and not stuck_on_steep_wall
         ):
             spd_mps = float(meas.get("speed_mps", 0.0))
             body_abs = abs(float(meas["body_angle_deg"]))
@@ -624,6 +685,8 @@ class SyntheticHcrEnv:
                 )
                 if steep_crest_lip_planted:
                     r_uphill_coast = -3.6 * self.planted_uphill_coast_cost_per_second * control_dt
+                elif valley_runup_charge:
+                    r_uphill_coast = -1.8 * self.planted_uphill_coast_cost_per_second * control_dt
                 elif steep_wall_planted_coast:
                     steep_mult = 2.2 if spd_mps < 6.0 else 1.4
                     r_uphill_coast = -steep_mult * self.planted_uphill_coast_cost_per_second * control_dt
@@ -801,8 +864,30 @@ class SyntheticHcrEnv:
                     or (-20.0 <= body_deg_lp <= 38.0)
                 )
             )
-            if action_int == 2 and steep_wall_reverse_escape:
+            if stuck_on_steep_wall:
+                # Phase 1 of reverse-rock-launch: when stalled >2s ON a steep wall (>=22 deg,
+                # wall >=28 deg or ahead >=30 deg), reward reversing into the valley and penalize
+                # futile wheel-spinning GAS/COAST at 0 m/s.
+                if action_int == 2:
+                    r_low_progress = 0.90 * self.low_progress_stall_cost_per_second * control_dt
+                    lp_mult = 0.0
+                else:
+                    lp_mult = 2.4 if action_int == 1 else 1.4
+            elif action_int == 2 and steep_wall_reverse_escape:
                 lp_mult = 0.0
+            elif (
+                self._no_progress_seconds > 2.0
+                and not bool(g_info.get("airborne"))
+                and sl_u_stall <= 10.0
+                and sl_a_stall >= 18.0
+            ):
+                # Phase 2 of reverse-rock-launch: once backed into the valley/back-slope behind
+                # the wall, reward FULL GAS to build high initial velocity up the wall!
+                if action_int == 1:
+                    r_low_progress = 0.90 * self.low_progress_stall_cost_per_second * control_dt
+                    lp_mult = 0.0
+                else:
+                    lp_mult = 2.2
             elif planted_stagnant:
                 # Action-aware stagnation shaping: GAS escapes planted stalls; COAST/BRAKE sustain them.
                 lp_mult = 0.0 if action_int == 1 else (1.8 if action_int == 2 else 1.2)

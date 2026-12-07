@@ -1253,17 +1253,17 @@ def test_steep_wall_reverse_escape_unpenalized_after_stall_only() -> None:
             env.sim.step_physics = orig_step
         return info
 
-    # 1) Stuck >2.0s on >=28 deg wall at <2.0 m/s: BRAKE pays 0 in both penalties; COAST still pays stall.
+    # 1) Stuck >2.0s on >=28 deg wall at <2.0 m/s: BRAKE pays 0 low-speed penalty and >=0 stall reward; COAST still pays stall.
     esc_b = _eval_stall(no_progress_s=2.4, sl_u=30.0, sl_a=36.0, speed_mps=0.1, action=2, t_s=3.0)
     assert esc_b["reward_low_speed_brake"] == 0.0
-    assert esc_b["reward_low_progress_stall"] == 0.0
+    assert esc_b["reward_low_progress_stall"] >= 0.0
     esc_c = _eval_stall(no_progress_s=2.4, sl_u=30.0, sl_a=36.0, speed_mps=0.1, action=0, t_s=3.05)
     assert esc_c["reward_low_progress_stall"] < 0.0
 
     # 2) Triggered via slope_ahead >= 32 deg while slope_under < 28 deg: BRAKE also pays 0.
     esc_sa = _eval_stall(no_progress_s=2.4, sl_u=22.0, sl_a=34.0, speed_mps=0.2, action=2, t_s=3.10)
     assert esc_sa["reward_low_speed_brake"] == 0.0
-    assert esc_sa["reward_low_progress_stall"] == 0.0
+    assert esc_sa["reward_low_progress_stall"] >= 0.0
 
     # 3) Stall <=2.0s on steep wall: normal brake penalties stay active.
     early_b = _eval_stall(no_progress_s=1.5, sl_u=30.0, sl_a=36.0, speed_mps=0.1, action=2, t_s=3.15)
@@ -1290,7 +1290,7 @@ def test_garage_blue_all_envs_includes_steep_bowl_escape_weight() -> None:
         seg = generate_terrain("garage_blue_all_envs", seed=seed, length_m=120.0)
         counts[seg.mode] = counts.get(seg.mode, 0) + 1
     bowl_frac = counts.get("steep_bowl_escape", 0) / n_samples
-    assert 0.04 <= bowl_frac <= 0.14, f"expected ~0.08 steep_bowl_escape share, got {bowl_frac:.3f}"
+    assert 0.12 <= bowl_frac <= 0.25, f"expected ~0.18 steep_bowl_escape share, got {bowl_frac:.3f}"
 
 
 def test_high_angle_nose_slam_recovery_drill_spawn() -> None:

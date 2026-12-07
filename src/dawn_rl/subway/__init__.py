@@ -40,7 +40,22 @@ from .imitation import (
     record_demonstrations,
     train_behavior_cloning,
 )
+from .learner import (
+    SubwayPPOConfig,
+    SubwayPPOLearner,
+    SubwayRolloutBatch,
+    flip_telemetry_horizontal,
+    train_dawn_bc,
+)
+from .policy import (
+    SubwayImpalaActorCritic,
+    SubwayPolicyConfig,
+    load_subway_checkpoint,
+    save_subway_checkpoint,
+)
+from .runner import SubwayLiveRuntime
 from .sim_env import SubwaySimConfig, SubwaySimEnv, register_subway_sim_env
+from .stream import StreamFrame, SubwayStreamClient
 from .vision import (
     ScreenReading,
     SubwayScreenDetector,
@@ -57,6 +72,7 @@ __all__ = [
     "LaneFeatureSummary",
     "SINGLE_STEP_FEATURE_DIM",
     "ScreenReading",
+    "StreamFrame",
     "SubwayAction",
     "SubwayBackend",
     "SubwayBackendError",
@@ -65,12 +81,19 @@ __all__ = [
     "SubwayEnvConfig",
     "SubwayEnvError",
     "SubwayGrpcBackend",
+    "SubwayImpalaActorCritic",
+    "SubwayLiveRuntime",
     "SubwayObservationConfig",
+    "SubwayPPOConfig",
+    "SubwayPPOLearner",
+    "SubwayPolicyConfig",
     "SubwayRewardConfig",
+    "SubwayRolloutBatch",
     "SubwayScreenDetector",
     "SubwayScreenState",
     "SubwaySimConfig",
     "SubwaySimEnv",
+    "SubwayStreamClient",
     "SubwaySurfersEnv",
     "SubwayTransportConfig",
     "SubwayUIConfig",
@@ -79,6 +102,8 @@ __all__ = [
     "discover_emulator_grpc_token",
     "estimate_player_lane_and_guard",
     "extract_lane_grid",
+    "flip_telemetry_horizontal",
+    "load_subway_checkpoint",
     "make_subway_env",
     "pack_feature_vector",
     "preprocess_observation",
@@ -86,5 +111,7 @@ __all__ = [
     "register_subway_env",
     "register_subway_sim_env",
     "resolve_grpc_authorization",
+    "save_subway_checkpoint",
     "train_behavior_cloning",
+    "train_dawn_bc",
 ]

@@ -1,0 +1,169 @@
+"""Native Dawn-RL IMPALA ResNet + 3-Lane Telemetry Actor-Critic for Subway Surfers."""
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any
+
+import torch
+from torch import Tensor, nn
+from torch.distributions import Categorical
+
+from ..policy import ResidualBlock
+from .features import SINGLE_STEP_FEATURE_DIM
+
+SUBWAY_MODEL_TYPE = "dawn_subway_impala_actor_critic"
+SUBWAY_CHECKPOINT_VERSION = 1
+
+
+@dataclass(frozen=True)
+class SubwayPolicyConfig:
+    frame_stack: int = 4
+    image_height: int = 120
+    image_width: int = 84
+    channels_per_frame: int = 3
+    depths: tuple[int, int, int] = (16, 32, 32)
+    embedding_dim: int = 256
+    hidden_dim: int = 192
+    telemetry_dim: int = SINGLE_STEP_FEATURE_DIM
+    telemetry_hidden_dim: int = 128
+    num_actions: int = 5
+
+    @property
+    def screen_shape(self) -> tuple[int, int, int]:
+        return (self.frame_stack * self.channels_per_frame, self.image_height, self.image_width)
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, raw: dict[str, Any]) -> SubwayPolicyConfig:
+        d = dict(raw)
+        if "depths" in d:
+            d["depths"] = tuple(int(v) for v in d["depths"])
+        return cls(**d)
+
+
+class SubwayImpalaActorCritic(nn.Module):
+    """Dual-branch Dawn-RL policy fusing 4-frame portrait IMPALA CNN with 3-lane telemetry."""
+
+    def __init__(self, config: SubwayPolicyConfig | None = None) -> None:
+        super().__init__()
+        cfg = config or SubwayPolicyConfig()
+        self.config = cfg
+        channels, height, width = cfg.screen_shape
+
+        stages: list[nn.Module] = []
+        for depth in cfg.depths:
+            stages.append(
+                nn.Sequential(
+                    nn.Conv2d(channels, depth, kernel_size=3, stride=1, padding=1),
+                    nn.MaxPool2d(kernel_size=3, stride=2, padding=1),
+                    ResidualBlock(depth),
+                    ResidualBlock(depth),
+                )
+            )
+            channels = depth
+        self.encoder = nn.Sequential(*stages, nn.ReLU(), nn.Flatten())
+
+        with torch.no_grad():
+            dummy = torch.zeros(1, *cfg.screen_shape, dtype=torch.float32)
+            flat_dim = int(self.encoder(dummy).shape[1])
+
+        self.visual_head = nn.Sequential(
+            nn.Linear(flat_dim, cfg.embedding_dim),
+            nn.ReLU(),
+            nn.Linear(cfg.embedding_dim, cfg.hidden_dim),
+            nn.ReLU(),
+        )
+
+        self.telemetry_encoder: nn.Sequential | None = None
+        if cfg.telemetry_dim > 0:
+            self.telemetry_encoder = nn.Sequential(
+                nn.Linear(cfg.telemetry_dim, cfg.telemetry_hidden_dim),
+                nn.ReLU(),
+                nn.Linear(cfg.telemetry_hidden_dim, cfg.hidden_dim),
+                nn.ReLU(),
+            )
+
+        self.trunk = nn.Sequential(
+            nn.Linear(cfg.hidden_dim, cfg.hidden_dim),
+            nn.ReLU(),
+        )
+        self.policy_head = nn.Linear(cfg.hidden_dim, cfg.num_actions)
+        self.value_head = nn.Linear(cfg.hidden_dim, 1)
+
+        # Orthogonal initialization matching Dawn-RL / CleanRL PPO best practices
+        nn.init.orthogonal_(self.policy_head.weight, gain=0.01)
+        nn.init.zeros_(self.policy_head.bias)
+        nn.init.orthogonal_(self.value_head.weight, gain=1.0)
+        nn.init.zeros_(self.value_head.bias)
+
+    def forward(self, screen: Tensor, telemetry: Tensor | None = None) -> tuple[Tensor, Tensor]:
+        if screen.dtype == torch.uint8:
+            x = screen.float() / 255.0
+        else:
+            x = screen.float()
+        h = self.visual_head(self.encoder(x))
+        if self.telemetry_encoder is not None and telemetry is not None:
+            h = h + self.telemetry_encoder(telemetry.float())
+        h = self.trunk(h)
+        logits = self.policy_head(h)
+        values = self.value_head(h).squeeze(-1)
+        return logits, values
+
+    def get_action_and_value(
+        self,
+        screen: Tensor,
+        telemetry: Tensor | None = None,
+        *,
+        action: Tensor | None = None,
+        deterministic: bool = False,
+    ) -> tuple[Tensor, Tensor, Tensor, Tensor]:
+        logits, values = self.forward(screen, telemetry)
+        dist = Categorical(logits=logits)
+        if action is None:
+            action = logits.argmax(dim=-1) if deterministic else dist.sample()
+        log_prob = dist.log_prob(action)
+        entropy = dist.entropy()
+        return action, log_prob, entropy, values
+
+
+def save_subway_checkpoint(
+    path: str | Path,
+    *,
+    model: SubwayImpalaActorCritic,
+    optimizer: torch.optim.Optimizer | None = None,
+    counters: dict[str, int] | None = None,
+    metadata: dict[str, Any] | None = None,
+) -> Path:
+    out = Path(path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    payload: dict[str, Any] = {
+        "checkpoint_version": SUBWAY_CHECKPOINT_VERSION,
+        "model_type": SUBWAY_MODEL_TYPE,
+        "policy_config": model.config.to_dict(),
+        "model_state": {k: v.detach().cpu() for k, v in model.state_dict().items()},
+        "counters": dict(counters or {"policy_version": 0, "optimizer_steps": 0, "transitions_processed": 0}),
+        "metadata": dict(metadata or {}),
+    }
+    if optimizer is not None:
+        payload["optimizer_state"] = optimizer.state_dict()
+    tmp = out.with_suffix(out.suffix + ".tmp")
+    torch.save(payload, tmp)
+    tmp.replace(out)
+    return out
+
+
+def load_subway_checkpoint(
+    path: str | Path,
+    *,
+    device: str | torch.device = "cpu",
+) -> tuple[SubwayImpalaActorCritic, dict[str, Any]]:
+    raw = torch.load(Path(path), map_location=device, weights_only=False)
+    if raw.get("model_type") != SUBWAY_MODEL_TYPE:
+        raise ValueError(f"Unsupported checkpoint model_type: {raw.get('model_type')!r}")
+    cfg = SubwayPolicyConfig.from_dict(raw["policy_config"])
+    model = SubwayImpalaActorCritic(cfg).to(device)
+    model.load_state_dict(raw["model_state"])
+    return model, raw

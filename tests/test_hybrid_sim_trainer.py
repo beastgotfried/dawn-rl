@@ -688,3 +688,155 @@ def test_anchor_kl_row_weights_masks_crest_and_stagnation_rows() -> None:
     assert float(w[21].item()) == 0.0
     assert float(w[22].item()) == 0.0
     assert float(w[23].item()) == 1.0
+
+
+def test_box2d_steep_uphill_full_gas_climbs_without_instant_backflip() -> None:
+    """On a 35 deg hill, 100% GAS climbs cleanly without artificial backflip and beats hesitant 75% GAS."""
+    from dawn_rl.sim.box2d_physics import Box2DHcrVehicleSim
+    from dawn_rl.sim.terrain import TerrainSegment
+
+    phys = load_physics_config(BLUE_PHYSICS_PATH)
+    s_tan = math.tan(math.radians(35.0))
+    heights = [0.0 if (i * 0.5 - 20.0) < 10.0 else ((i * 0.5 - 20.0) - 10.0) * s_tan for i in range(400)]
+
+    def _run_climb(pattern: list[int]) -> tuple[float, str | None]:
+        terr = TerrainSegment(mode="test", seed=0, dx=0.5, x_min=-20.0, heights=heights, fuel_cans=[], start_x=25.0)
+        sim = Box2DHcrVehicleSim(terr, phys)
+        sim.reset(initial_speed_mps=0.0)
+        x0 = sim.state.x
+        for step in range(100):
+            act = pattern[step % len(pattern)]
+            for _ in range(3):
+                sim.step_physics(act, 1.0 / 60.0)
+                if sim.state.terminated:
+                    break
+            if sim.state.terminated:
+                break
+        return sim.state.x - x0, sim.state.termination_cause
+
+    dx_full, cause_full = _run_climb([1] * 20)
+    dx_hesitant, cause_hes = _run_climb([1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 2])
+    assert cause_full is None, f"expected 35 deg 100% GAS climb not to flip, got {cause_full}"
+    assert dx_full > dx_hesitant + 2.0, f"expected 100% GAS ({dx_full:.1f}m) to beat 75% GAS ({dx_hesitant:.1f}m)"
+
+    # Flat full-GAS launch must still flip (flat wheelie physics preserved)
+    flat = TerrainSegment(mode="flat", seed=0, dx=0.5, x_min=-20.0, heights=[0.0] * 400, fuel_cans=[], start_x=0.0)
+    sim_flat = Box2DHcrVehicleSim(flat, phys)
+    sim_flat.reset()
+    for _ in range(240):
+        sim_flat.step_physics(1, 1.0 / 60.0)
+        if sim_flat.state.terminated:
+            break
+    assert sim_flat.state.terminated and sim_flat.state.termination_cause == "flip"
+
+
+def test_airborne_steep_drop_crest_suppresses_air_balance_and_penalizes_brake() -> None:
+    """Low-altitude airborne launch off a -45 deg drop cliff (ang=+25 deg, omega=+80 deg/s) suppresses air cost and penalizes BRAKE."""
+    from dawn_rl.sim.terrain import TerrainSegment
+
+    phys = load_physics_config(BLUE_PHYSICS_PATH)
+    dx = 0.5
+    x_min = -10.0
+    heights = [
+        0.0 if (x_min + i * dx) <= 10.0 else -((x_min + i * dx) - 10.0) * math.tan(math.radians(45.0))
+        for i in range(400)
+    ]
+    seg = TerrainSegment(mode="steep_crest_and_trough", seed=5, dx=dx, x_min=x_min, heights=heights, fuel_cans=[])
+    env = SyntheticHcrEnv(
+        physics_config=phys,
+        reward_config_path=BLUE_REWARD_PATH,
+        telemetry_dim=TELEMETRY_V9_DIM,
+        engine="box2d",
+        mode="steep_crest_and_trough",
+        domain_randomization=False,
+        action_delay=False,
+        telemetry_noise=False,
+        nosedive_non_gas_cost_per_second=0.95,
+        backflip_non_brake_cost_per_second=0.55,
+        seed=29,
+    )
+    env.reset()
+    env.terrain = seg
+    env.sim.terrain = seg
+
+    def _set_airborne_cliff_crest() -> None:
+        th = math.radians(24.0)
+        ct, st = math.cos(th), math.sin(th)
+        cx, cy = 11.4, 0.85
+        env.sim.chassis.position = (cx, cy)
+        env.sim.chassis.angle = th
+        env.sim.chassis.angularVelocity = math.radians(75.0)
+        env.sim.chassis.linearVelocity = (6.5, -0.3)
+        for body, lx, ly in (
+            (env.sim.rear_wheel, phys.rear_wheel_x_m, -0.58),
+            (env.sim.front_wheel, phys.front_wheel_x_m, -0.58),
+            (env.sim.torso, phys.head_local_x_m, 0.42),
+            (env.sim.head, phys.head_local_x_m, phys.head_local_y_m),
+        ):
+            body.position = (cx + lx * ct - ly * st, cy + lx * st + ly * ct)
+            body.angle = th
+            body.linearVelocity = (6.5, -0.3)
+            body.angularVelocity = math.radians(75.0)
+        env.sim.listener.rear_contacts = 0
+        env.sim.listener.front_contacts = 0
+        env.sim.listener.head_hit_ground = False
+        env.sim.state.terminated = False
+        env.sim.state.termination_cause = None
+
+    _set_airborne_cliff_crest()
+    _, _, _, _, info_b = env.step(2)
+    _set_airborne_cliff_crest()
+    _, _, _, _, info_g = env.step(1)
+    assert info_b["reward_nosedive_non_gas"] < 0.0
+    assert info_g["reward_nosedive_non_gas"] > 0.0
+    assert info_g["reward_air_balance"] == 0.0
+    assert info_g["wheel_lift_throttle_penalty"] == 0.0
+
+
+def test_anchor_kl_masks_steep_planted_uphill_and_steep_drop_crest() -> None:
+    """_anchor_kl_row_weights also masks steep planted uphill and steep drop crest (+25 deg, omega=+80 deg/s)."""
+    from dawn_rl.sim.trainer import _anchor_kl_row_weights
+
+    tel = torch.zeros((24, TELEMETRY_V9_DIM), dtype=torch.float32)
+    tel[:20, 1] = 1.0
+    tel[:20, 4] = 1.0
+    tel[:20, 23] = 1.0
+    # Row 20: steep planted uphill (+34 deg, sl_u=+34 deg, fc=0.3, pvt=0)
+    tel[20, 0] = math.sin(math.radians(34.0))
+    tel[20, 1] = math.cos(math.radians(34.0))
+    tel[20, 4] = 1.0
+    tel[20, 20] = 34.0 / 45.0
+    tel[20, 22] = 0.0
+    tel[20, 23] = 1.0
+    tel[20, 24] = 0.3 / 4.0
+    # Row 21: steep drop crest launch (+25 deg, omega=+80 deg/s, sl_a=-45 deg, fc=2.4)
+    tel[21, 0] = math.sin(math.radians(25.0))
+    tel[21, 1] = math.cos(math.radians(25.0))
+    tel[21, 2] = 80.0 / 180.0
+    tel[21, 4] = 1.0
+    tel[21, 16] = 1.0
+    tel[21, 21] = -45.0 / 45.0
+    tel[21, 23] = 1.0
+    tel[21, 24] = 2.4 / 4.0
+    # Row 22: moderate uphill wheelie (+36 deg, sl_u=+12 deg, pvt=+24 deg, fc=1.8) -> MUST stay anchored
+    tel[22, 0] = math.sin(math.radians(36.0))
+    tel[22, 1] = math.cos(math.radians(36.0))
+    tel[22, 4] = 1.0
+    tel[22, 20] = 12.0 / 45.0
+    tel[22, 22] = 24.0 / 90.0
+    tel[22, 23] = 1.0
+    tel[22, 24] = 1.8 / 4.0
+    # Row 23: backflip onset (+65 deg, omega=+90 deg/s) -> MUST stay anchored
+    tel[23, 0] = math.sin(math.radians(65.0))
+    tel[23, 1] = math.cos(math.radians(65.0))
+    tel[23, 2] = 90.0 / 180.0
+    tel[23, 4] = 1.0
+    tel[23, 23] = 1.0
+    tel[23, 24] = 3.5 / 4.0
+
+    w = _anchor_kl_row_weights(tel)
+    assert float(w[:20].sum().item()) == 20.0
+    assert float(w[20].item()) == 0.0
+    assert float(w[21].item()) == 0.0
+    assert float(w[22].item()) == 1.0
+    assert float(w[23].item()) == 1.0

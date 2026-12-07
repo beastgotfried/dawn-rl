@@ -356,12 +356,22 @@ class Box2DHcrVehicleSim:
             self.rear_joint.maxMotorTorque = total_motor_torque * (0.45 + 0.85 * rear_share)
             self.front_joint.maxMotorTorque = total_motor_torque * (0.45 + 0.85 * front_share)
             # Mid-air & optional grounded wheelie pitch torque (zero for classic Red Jeep default)
+            slope_deg = math.degrees(self.terrain.slope_rad(float(self.chassis.position.x)))
+            rel_pitch_deg = _wrap_deg(math.degrees(float(self.chassis.angle)) - slope_deg)
             if grounded_count == 0:
                 self.chassis.ApplyTorque(0.58 * cfg.air_accel_pitch_torque * self.chassis.inertia, True)
             elif rear_g and not front_g:
+                # Real Android steep uphill wheel-lift (sl>=20 deg) has +2 deg/s GAS pitch rate,
+                # not an instant backflip; taper artificial rear-wheelie torque on steep climbs
+                # while keeping flat-ground wheelies and large (>24 deg) pitch-up excursions intact.
+                rw_uphill_scale = (
+                    max(0.0, 1.0 - 0.0625 * (slope_deg - 10.0))
+                    if (slope_deg > 10.0 and rel_pitch_deg < 24.0)
+                    else 1.0
+                )
                 pitch_t = (
                     0.10 * cfg.air_accel_pitch_torque
-                    + 1.35 * cfg.ground_drive_pitch_scale * cfg.ground_drive_pitch_torque
+                    + 1.35 * rw_uphill_scale * cfg.ground_drive_pitch_scale * cfg.ground_drive_pitch_torque
                 )
                 self.chassis.ApplyTorque(pitch_t * self.chassis.inertia, True)
             elif front_g and not rear_g:
@@ -369,11 +379,11 @@ class Box2DHcrVehicleSim:
                 # front wheel motor already adds natural Box2D reaction torque.
                 self.chassis.ApplyTorque(0.12 * cfg.air_accel_pitch_torque * self.chassis.inertia, True)
             elif cfg.ground_drive_pitch_scale > 0.0:
-                slope_deg = math.degrees(self.terrain.slope_rad(float(self.chassis.position.x)))
-                rel_pitch_deg = _wrap_deg(math.degrees(float(self.chassis.angle)) - slope_deg)
+                # Real Android steep planted uphill (sl>=20 deg) has ~0.4 deg/s median GAS pitch rate;
+                # Box2D motor reaction torque + rearward CoM already supply the real uphill pitch.
                 uphill_scale = (
-                    max(0.35, 1.0 - 0.03 * (slope_deg - 6.0))
-                    if (slope_deg > 6.0 and rel_pitch_deg < 10.0)
+                    max(0.0, 1.0 - (slope_deg - 6.0) / 14.0)
+                    if (slope_deg > 6.0 and rel_pitch_deg < 14.0)
                     else 1.0
                 )
                 self.chassis.ApplyTorque(

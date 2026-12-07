@@ -721,8 +721,8 @@ def calibrate_physics_with_scipy(
     updated["sim_shaping"] = {
         "monotone_odometer": True,
         "grounded_low_speed_brake_cost_per_second": lsb_cost,
-        "planted_uphill_coast_cost_per_second": 0.85,
-        "nosedive_non_gas_cost_per_second": 0.90,
+        "planted_uphill_coast_cost_per_second": 0.95,
+        "nosedive_non_gas_cost_per_second": 0.95,
         "backflip_non_brake_cost_per_second": 0.55,
         "low_progress_stall_cost_per_second": max(stag_cost, 0.55),
     }
@@ -783,6 +783,7 @@ def verify_sim_checkpoint_gates(
     nosedive_idx: list[int] = []
     crest_pitchdown_idx: list[int] = []
     crest_lip_overhang_idx: list[int] = []
+    steep_drop_crest_idx: list[int] = []
     critical_backflip_idx: list[int] = []
     flat_grounded_idx: list[int] = []
     stagnation_idx: list[int] = []
@@ -890,17 +891,25 @@ def verify_sim_checkpoint_gates(
                     )
                 )
                 if (
-                    bool(t.get("single_wheel_contact"))
+                    (bool(t.get("single_wheel_contact")) or bool(t.get("airborne")))
                     and ang is not None and -22.0 <= float(ang) <= 36.0
-                    and fc is not None and float(fc) >= 2.0
+                    and fc is not None and float(fc) >= 1.5
                     and pvt is not None and float(pvt) >= 15.0
-                    and (dang_gate is None or dang_gate < 45.0)
+                    and (dang_gate is None or dang_gate < 100.0)
                     and (
                         (sl is not None and float(sl) <= -8.0)
                         or (sl_a is not None and float(sl_a) <= -18.0)
                     )
                 ):
                     crest_lip_overhang_idx.append(idx)
+                if (
+                    (bool(t.get("single_wheel_contact")) or bool(t.get("airborne")))
+                    and ang is not None and -15.0 <= float(ang) <= 35.0
+                    and fc is not None and float(fc) >= 1.5
+                    and (dang_gate is None or dang_gate < 115.0)
+                    and sl_a is not None and float(sl_a) <= -25.0
+                ):
+                    steep_drop_crest_idx.append(idx)
                 if fc is not None and float(fc) > 1.15 and not downhill_crest:
                     wheel_lift_idx.append(idx)
                 rc = t.get("rear_clearance_radii")
@@ -964,6 +973,7 @@ def verify_sim_checkpoint_gates(
     nd_probs = _eval_slice(t_sim.model, nosedive_idx)
     cpd_probs = _eval_slice(t_sim.model, crest_pitchdown_idx)
     clo_probs = _eval_slice(t_sim.model, crest_lip_overhang_idx)
+    sdc_probs = _eval_slice(t_sim.model, steep_drop_crest_idx)
     bf_probs = _eval_slice(t_sim.model, critical_backflip_idx)
     flat_probs = _eval_slice(t_sim.model, flat_grounded_idx)
 
@@ -1038,7 +1048,7 @@ def verify_sim_checkpoint_gates(
         "planted_steep_uphill_strong_gas": {
             "passed": bool(
                 (not planted_steep_uphill_idx)
-                or (steep_planted_probs[1] >= 0.70 and steep_planted_probs[0] <= 0.28 and steep_planted_probs[2] <= 0.10)
+                or (steep_planted_probs[1] >= 0.78 and steep_planted_probs[0] <= 0.20 and steep_planted_probs[2] <= 0.08)
             ),
             "count": len(planted_steep_uphill_idx),
             "probs_c_g_b": steep_planted_probs,
@@ -1081,6 +1091,18 @@ def verify_sim_checkpoint_gates(
             ),
             "count": len(crest_lip_overhang_idx),
             "probs_c_g_b": clo_probs,
+        },
+        "steep_drop_crest_no_brake": {
+            "passed": bool(
+                (not steep_drop_crest_idx)
+                or (
+                    sdc_probs[1] >= sdc_probs[2]
+                    and (sdc_probs[0] + sdc_probs[1]) >= 0.80
+                    and sdc_probs[2] <= 0.20
+                )
+            ),
+            "count": len(steep_drop_crest_idx),
+            "probs_c_g_b": sdc_probs,
         },
         "uphill_coast_available": {
             "passed": bool((not wheel_lift_idx) or (wl_probs[0] >= 0.20)),

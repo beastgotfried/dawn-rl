@@ -317,14 +317,26 @@ class SyntheticHcrEnv:
         sl_u_pre = g_pre.get("terrain_slope_under_deg")
         sl_a_pre = g_pre.get("terrain_slope_ahead_deg")
         fc_pre = g_pre.get("front_clearance_radii")
+        rc_pre = g_pre.get("rear_clearance_radii")
         downhill_crest_pre = (
             (sl_u_pre is not None and float(sl_u_pre) <= -8.0)
             or (sl_a_pre is not None and float(sl_a_pre) <= -16.0)
         )
-        crest_lip_level_overhang = (
+        steep_drop_pre = (
+            (sl_u_pre is not None and float(sl_u_pre) <= -12.0)
+            or (sl_a_pre is not None and float(sl_a_pre) <= -22.0)
+        )
+        low_alt_crest_launch = (
             (not bool(g_pre.get("airborne")))
-            and (-18.0 <= body_deg_pre <= 36.0)
-            and omega_pre < 45.0
+            or (rc_pre is None or float(rc_pre) < 2.2)
+        )
+        crest_omega_ok_pre = (
+            (omega_pre < 100.0 and -18.0 <= body_deg_pre <= 36.0)
+            or (steep_drop_pre and omega_pre < 115.0 and -18.0 <= body_deg_pre <= 36.0)
+        )
+        crest_lip_level_overhang = (
+            low_alt_crest_launch
+            and crest_omega_ok_pre
             and fc_pre is not None
             and float(fc_pre) >= 1.0
             and downhill_crest_pre
@@ -336,6 +348,7 @@ class SyntheticHcrEnv:
         )
         gas_pitch_down_recovery = action_int == 1 and (
             (omega_pre <= -40.0 and body_deg_pre <= 45.0)
+            or (crest_omega_ok_pre and downhill_crest_pre)
             or (body_deg_pre < 38.0 and omega_pre < 45.0 and downhill_crest_pre)
             or low_pitch_stalled_bridge
         )
@@ -393,9 +406,16 @@ class SyntheticHcrEnv:
             fc_r = float(g_info.get("front_clearance_radii", 0.0))
             sl_u = float(g_info.get("terrain_slope_under_deg", 0.0))
             pvt_d = a_info.get("pitch_vs_terrain_deg")
+            steep_wall_planted_coast = (
+                sl_u >= 18.0
+                and spd_mps < 14.5
+                and body_abs < 50.0
+                and fc_r < 0.90
+                and (pvt_d is None or abs(float(pvt_d)) < 16.0)
+            )
             planted_uphill_coast = (
                 sl_u >= 10.0
-                and spd_mps < 7.5
+                and spd_mps < 9.5
                 and body_abs < 55.0
                 and fc_r < 0.85
                 and (pvt_d is None or abs(float(pvt_d)) < 15.0)
@@ -407,9 +427,11 @@ class SyntheticHcrEnv:
                 and fc_r < 0.70
                 and (pvt_d is None or abs(float(pvt_d)) < 12.0)
             )
-            if planted_uphill_coast:
-                steep_mult = 1.5 if (sl_u >= 22.0 and spd_mps < 4.5) else 1.0
+            if steep_wall_planted_coast:
+                steep_mult = 2.2 if spd_mps < 6.0 else 1.4
                 r_uphill_coast = -steep_mult * self.planted_uphill_coast_cost_per_second * control_dt
+            elif planted_uphill_coast:
+                r_uphill_coast = -self.planted_uphill_coast_cost_per_second * control_dt
             elif planted_slow_crawl_coast:
                 r_uphill_coast = -0.5 * self.planted_uphill_coast_cost_per_second * control_dt
 
@@ -453,13 +475,22 @@ class SyntheticHcrEnv:
                     or (sl_u_nd is not None and float(sl_u_nd) <= -10.0)
                 )
             )
+            steep_drop_nd = (
+                (sl_u_nd is not None and float(sl_u_nd) <= -12.0)
+                or (sl_a_nd is not None and float(sl_a_nd) <= -22.0)
+            )
             crest_lip_overhang = (
-                (-22.0 <= body_deg <= 36.0)
-                and omega_deg_s < 45.0
-                and fc_r >= 1.15
+                fc_r >= 1.15
+                and (-22.0 <= body_deg <= 36.0)
                 and (
-                    (sl_u_nd is not None and float(sl_u_nd) <= -8.0)
-                    or (sl_a_nd is not None and float(sl_a_nd) <= -18.0)
+                    (
+                        omega_deg_s < 100.0
+                        and (
+                            (sl_u_nd is not None and float(sl_u_nd) <= -8.0)
+                            or (sl_a_nd is not None and float(sl_a_nd) <= -18.0)
+                        )
+                    )
+                    or (steep_drop_nd and omega_deg_s < 115.0)
                 )
             )
             if action_int in (0, 2) and rapid_pitch_down:
@@ -471,9 +502,9 @@ class SyntheticHcrEnv:
             elif crest_lip_overhang:
                 if action_int == 1:
                     if spd_nd >= 2.0:
-                        r_nosedive_non_gas = 0.9 * self.nosedive_non_gas_cost_per_second * control_dt
+                        r_nosedive_non_gas = 1.0 * self.nosedive_non_gas_cost_per_second * control_dt
                 elif action_int == 2:
-                    r_nosedive_non_gas = -3.0 * self.nosedive_non_gas_cost_per_second * control_dt
+                    r_nosedive_non_gas = -3.6 * self.nosedive_non_gas_cost_per_second * control_dt
                 else:
                     coast_mult = 0.35 if spd_nd >= 2.0 else 0.65
                     r_nosedive_non_gas = -coast_mult * self.nosedive_non_gas_cost_per_second * control_dt

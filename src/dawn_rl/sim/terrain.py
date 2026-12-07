@@ -255,13 +255,14 @@ def generate_terrain(
             features.append((cx, width, amp, "concave_steep_climb"))
             cx += width * rng.uniform(1.8, 2.5) + rng.uniform(8.0, 16.0)
     elif chosen_mode == "steep_crest_and_trough":
-        # Randomized steep +22..+40 deg climbs with sharp -24..-42 deg crest-to-drop V-troughs
-        # matching real HCR1 Countryside endo hazards without unclimbable 60 deg cliffs.
+        # Randomized steep +22..+40 deg climbs with sharp -24..-48 deg crest-to-drop V-troughs
+        # matching real HCR1 Countryside endo hazards (including -40..-48 deg drop cliffs)
+        # without unclimbable 60 deg walls.
         cx = 24.0
         while cx < length_m - 30.0:
-            kind = rng.choice(["crest_drop_trough", "nosedive_trough", "steep_hill", "sharp_crest"])
-            width = rng.uniform(12.5, 20.0)
-            amp = rng.uniform(2.6, 4.5) * dscale
+            kind = rng.choice(["crest_drop_trough", "steep_drop_crest", "nosedive_trough", "steep_hill", "sharp_crest"])
+            width = rng.uniform(11.5, 19.5)
+            amp = rng.uniform(2.8, 4.7) * dscale
             features.append((cx, width, amp, kind))
             cx += rng.uniform(26.0, 42.0)
     elif chosen_mode == "hard_hills_500m":
@@ -547,11 +548,19 @@ def generate_terrain(
                     y -= 1.05 * amp * math.exp(-((u + 0.30) * 2.2) ** 2)
                     y += 0.95 * amp * math.exp(-((u - 0.80) * 1.9) ** 2)
                 elif kind == "crest_drop_trough":
-                    # Sharp crest -> steep -24..-32 deg downhill drop -> tight V-trough -> +24..+38 deg climb
+                    # Sharp crest -> steep -24..-36 deg downhill drop -> tight V-trough -> +24..+38 deg climb
                     crest = 0.72 * amp * math.exp(-((u + 0.95) * 2.3) ** 2)
                     trough = -1.10 * amp * math.exp(-((u - 0.05) * 2.6) ** 2)
                     wall = 0.92 * amp * math.exp(-((u - 1.05) * 1.9) ** 2)
                     y += crest + trough + wall
+                elif kind == "steep_drop_crest":
+                    # Rounded crest rolling into a steep -34..-48 deg downhill cliff and gentler climbable exit
+                    # (matching real HCR1 650m / 718m / 780m endo drop cliffs without unclimbable 55 deg walls).
+                    crest = 0.72 * amp * math.exp(-((u + 0.85) * 2.2) ** 2)
+                    trough_scale = 2.5 if u < 0.10 else 1.45
+                    drop = -1.20 * amp * math.exp(-((u - 0.10) * trough_scale) ** 2)
+                    exit_rise = 0.55 * amp * math.exp(-((u - 1.55) * 1.3) ** 2)
+                    y += crest + drop + exit_rise
                 elif kind == "step_climb":
                     y += amp * (0.5 + 0.5 * math.tanh(2.1 * u)) * math.exp(-max(0.0, u - 0.8) ** 2)
                 elif kind == "launch_ramp":

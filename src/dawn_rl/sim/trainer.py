@@ -322,8 +322,11 @@ def _anchor_kl_row_weights(tel: Tensor) -> Tensor:
     no_prog_s = tel[:, 10] * 5.0
     sl_u = tel[:, 20] * 45.0
     sl_a = tel[:, 21] * 45.0
+    pvt_deg = tel[:, 22] * 90.0
     ground_ok = tel[:, 23] > 0.5
+    airborne = tel[:, 16] > 0.5
     downhill_crest = (sl_u <= -8.0) | (sl_a <= -18.0)
+    steep_drop = (sl_u <= -12.0) | (sl_a <= -22.0)
     downhill_drop = (sl_u <= -10.0) | (sl_a <= -12.0)
 
     crest_drop_pd = (
@@ -335,15 +338,23 @@ def _anchor_kl_row_weights(tel: Tensor) -> Tensor:
     if tel.shape[1] >= 27:
         fc = tel[:, 24] * 4.0
         crest_overhang = (
-            ground_ok & pose_ok & downhill_crest
-            & (ang_deg >= -22.0) & (ang_deg <= 36.0)
-            & (omega_deg_s < 45.0)
-            & (fc >= 1.15)
+            ground_ok & pose_ok & (fc >= 1.15) & (ang_deg >= -22.0) & (ang_deg <= 36.0) & (
+                (downhill_crest & (omega_deg_s < 100.0))
+                | (steep_drop & (omega_deg_s < 115.0))
+            )
+        )
+        steep_planted_uphill = (
+            ground_ok & pose_ok & (~airborne)
+            & (sl_u >= 18.0)
+            & (ang_deg >= 10.0) & (ang_deg <= 50.0)
+            & (fc < 0.90)
+            & (pvt_deg.abs() < 16.0)
         )
     else:
         crest_overhang = torch.zeros(n, dtype=torch.bool)
+        steep_planted_uphill = torch.zeros(n, dtype=torch.bool)
     stagnation = (no_prog_s >= 3.0) & ((~pose_ok) | (ang_deg.abs() < 55.0))
-    masked = crest_drop_pd | crest_overhang | stagnation
+    masked = crest_drop_pd | crest_overhang | steep_planted_uphill | stagnation
     weights = (~masked).to(dtype=torch.float32)
     if float(weights.sum().item()) < 16.0:
         return torch.ones(n, dtype=torch.float32)

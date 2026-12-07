@@ -300,3 +300,60 @@ def test_estimate_ground_on_real_eval_images_and_blank_frame():
     p9 = _run("v2-09.png")  # launch / airborne wheelie
     assert p9["pose_accepted"] and p9["ground"]["ground_valid"]
     assert p9["ground"]["airborne"] is True
+
+
+def test_air_balance_aligned_steep_climb_and_negative_clearance_guards():
+    """Planted steep climb aligned with terrain must not incur wheel-lift GAS penalty; <-0.5 clearance clamps to 0."""
+    cfg = VisualRewardConfig(
+        wheel_lift_throttle_cost_per_second=1.2,
+        wheel_lift_clearance_deadband_radii=1.15,
+        wheel_lift_clearance_scale_radii=0.65,
+    )
+    tracker = AirBalanceTracker(cfg)
+    # Seed previous sample so dt > 0
+    g_base = {
+        "ground_valid": True,
+        "rear_clearance_radii": 0.1,
+        "front_clearance_radii": 0.1,
+        "min_wheel_clearance_radii": 0.1,
+        "max_wheel_clearance_radii": 0.1,
+        "airborne": False,
+        "single_wheel_contact": False,
+        "terrain_slope_under_deg": 34.0,
+        "terrain_slope_ahead_deg": 38.0,
+    }
+    tracker.observe(timestamp=1.0, angle=36.0, ground=g_base, action=1, eligible=True, contiguous=True)
+    # Aligned steep climb (angle=38, s_under=34 => pitch_err=+4 < 12) with big-tire suspension stretch front_c=1.4:
+    # must NOT incur wheel_lift_throttle_penalty.
+    g_climb = dict(g_base, rear_clearance_radii=-1.8, front_clearance_radii=1.4, min_wheel_clearance_radii=-1.8)
+    out_aligned = tracker.observe(timestamp=1.05, angle=38.0, ground=g_climb, action=1, eligible=True, contiguous=True)
+    assert out_aligned["wheel_lift_throttle_penalty"] == 0.0
+    # True wheelie on the same steep slope (angle=54, s_under=34 => pitch_err=+20 >= 12) MUST still incur penalty.
+    out_wheelie = tracker.observe(timestamp=1.10, angle=54.0, ground=g_climb, action=1, eligible=True, contiguous=True)
+    assert out_wheelie["wheel_lift_throttle_penalty"] > 0.0
+
+
+def test_big_tire_extended_wheel_search_radius_and_shared_guard():
+    """Cyan garage car big-tire wheel search reaches 0.245 * body_length and estimate_ground shares verified outer radius."""
+    assert max(pose_vision._CYAN_RADIUS_FACTORS) >= 0.24
+    assert max(pose_vision._CYAN_NORMAL_OFFSETS) >= 0.37
+    # Synthetic sky + bright green grass band + brown soil with symmetric cyan big wheels where
+    # rear matched inner hub (r=18) and front matched outer tire (r=32, score=0.92).
+    rgb = np.zeros((540, 1200, 3), dtype=np.uint8)
+    rgb[:312, :, :] = (135, 195, 240)
+    rgb[312:328, :, :] = (65, 185, 50)
+    rgb[328:, :, :] = (135, 92, 54)
+    pose = {
+        "pose_accepted": True,
+        "body_angle_deg": 0.0,
+        "body_component": {"center": [270.0, 240.0], "bbox": [200, 215, 340, 265]},
+        "wheel_centers": [
+            {"identity": "rear", "center": [215.0, 280.0], "radius_px": 18.0, "score": 0.70},
+            {"identity": "front", "center": [325.0, 280.0], "radius_px": 32.0, "score": 0.92},
+        ],
+    }
+    g = pose_vision.estimate_ground(rgb, pose)
+    assert g is not None and g["ground_valid"] is True
+    assert abs(g["front_clearance_radii"]) < 0.2
+    assert abs(g["rear_clearance_radii"]) < 0.2
+    assert g["single_wheel_contact"] is False

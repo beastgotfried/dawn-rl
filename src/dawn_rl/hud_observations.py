@@ -23,6 +23,7 @@ try:
 except ImportError:  # pragma: no cover - optional fast extra
     _cv2 = None
 
+from . import native_fast as _native_fast
 from .observations import FrameStack, _frame_metadata
 
 
@@ -117,6 +118,18 @@ class HudObservationBuilder:
         self._stack = _OwnedRgbFrameStack(stack_size=4, width=160, height=72)
         self._fuel: np.ndarray | None = None
         self._rpm: np.ndarray | None = None
+        self._native_prep: _native_fast.NativeHudPreprocessor | None = None
+        if _native_fast.available():
+            try:
+                self._native_prep = _native_fast.NativeHudPreprocessor(
+                    self.calibration.screen_width, self.calibration.screen_height,
+                    self.calibration.fuel_roi, self.calibration.rpm_roi,
+                    scene_w=160, scene_h=72,
+                    fuel_w=FUEL_SHAPE[2], fuel_h=FUEL_SHAPE[1],
+                    rpm_w=RPM_SHAPE[2], rpm_h=RPM_SHAPE[1],
+                )
+            except Exception:
+                self._native_prep = None
 
     @property
     def timestamps(self) -> tuple[float, ...]:
@@ -188,6 +201,20 @@ class HudObservationBuilder:
 
     def prepare_frame(self, frame: np.ndarray | Image.Image) -> _PreparedHudFrame:
         """Prepare owned pixels without reading or changing temporal history."""
+        if self._native_prep is not None and isinstance(frame, np.ndarray):
+            if frame.dtype != np.uint8 or frame.ndim != 3 or frame.shape[2] != 3:
+                raise ValueError("NumPy frame must have RGB uint8 shape (height, width, 3)")
+            if frame.shape[0] <= 0 or frame.shape[1] <= 0:
+                raise ValueError("frame dimensions must be positive")
+            expected = (self.calibration.screen_width, self.calibration.screen_height)
+            if (frame.shape[1], frame.shape[0]) != expected:
+                raise ValueError(
+                    f"frame dimensions {(frame.shape[1], frame.shape[0])} do not match HUD calibration {expected}"
+                )
+            scene, fuel, rpm = self._native_prep.run(frame)
+            for pixels in (scene, fuel, rpm):
+                pixels.flags.writeable = False
+            return _PreparedHudFrame(self.calibration, scene, fuel, rpm)
         image, fuel, rpm = self._prepare(frame)
         scene = self._stack._prepare(image)
         for pixels in (scene, fuel, rpm):
@@ -224,6 +251,10 @@ class HudObservationBuilder:
     ) -> dict[str, np.ndarray]:
         if not reset and not self.valid_frames:
             raise RuntimeError("reset() must be called before append()")
+        if self._native_prep is not None and isinstance(frame, np.ndarray):
+            prepared = self.prepare_frame(frame)
+            return self._update_prepared(prepared, timestamp_seconds=timestamp_seconds,
+                                         sequence_id=sequence_id, reset=reset)
         image, fuel, rpm = self._prepare(frame)
         # FrameStack validates metadata and prepares the scene before changing
         # history. Prepared HUD crops are committed only after that succeeds.

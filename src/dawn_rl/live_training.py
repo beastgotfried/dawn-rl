@@ -446,7 +446,8 @@ _REWARD_COMPONENTS = (*_LEGACY_REWARD_COMPONENTS, "reward_topple_risk")
 _OPTIONAL_REWARD_COMPONENTS = ("reward_air_balance",)
 _AIR_BALANCE_NUMERIC_FIELDS = (
     "air_balance_penalty_episode_total", "air_balance_touchdown_penalty",
-    "air_balance_touchdown_error_deg", "rear_clearance_radii", "front_clearance_radii",
+    "air_balance_touchdown_error_deg", "wheel_lift_throttle_penalty",
+    "rear_clearance_radii", "front_clearance_radii",
     "min_wheel_clearance_radii", "clearance_rate_radii_s", "air_time_seconds",
     "terrain_slope_under_deg", "terrain_slope_ahead_deg", "pitch_vs_terrain_deg",
 )

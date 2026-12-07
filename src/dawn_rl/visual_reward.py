@@ -49,6 +49,9 @@ class VisualRewardConfig:
     landing_deadband_deg: float = 22.0
     landing_scale_deg: float = 45.0
     landing_min_air_seconds: float = 0.20
+    wheel_lift_throttle_cost_per_second: float = 0.0
+    wheel_lift_clearance_deadband_radii: float = 1.15
+    wheel_lift_clearance_scale_radii: float = 2.5
 
     def __post_init__(self):
         for name, value in vars(self).items():
@@ -74,6 +77,8 @@ class VisualRewardConfig:
             raise ValueError("landing angle bounds must be in (0, 180)")
         if self.landing_min_air_seconds <= 0:
             raise ValueError("landing_min_air_seconds must be positive")
+        if self.wheel_lift_clearance_scale_radii <= 0:
+            raise ValueError("wheel_lift_clearance_scale_radii must be positive")
 
 
 class ToppleRiskTracker:
@@ -449,13 +454,14 @@ class AirBalanceTracker:
         parsed = float(value)
         return parsed if math.isfinite(parsed) else None
 
-    def observe(self, angle, ground, timestamp, *, contiguous, eligible):
+    def observe(self, angle, ground, timestamp, *, contiguous, eligible, action=None):
         cfg = self.config
         info = {
             "reward_air_balance": 0.0,
             "air_balance_penalty_episode_total": self.episode_paid,
             "air_balance_touchdown_penalty": 0.0,
             "air_balance_touchdown_error_deg": None,
+            "wheel_lift_throttle_penalty": 0.0,
             "air_balance_phase": "unknown",
             "ground_valid": False,
             "airborne": False,
@@ -483,6 +489,12 @@ class AirBalanceTracker:
         rear_c = self._finite_opt(ground.get("rear_clearance_radii"))
         front_c = self._finite_opt(ground.get("front_clearance_radii"))
         min_c = self._finite_opt(ground.get("min_wheel_clearance_radii"))
+        if rear_c is not None and rear_c < -0.5:
+            rear_c = 0.0
+        if front_c is not None and front_c < -0.5:
+            front_c = 0.0
+        if min_c is not None and min_c < -0.5:
+            min_c = 0.0
         s_under = self._finite_opt(ground.get("terrain_slope_under_deg"))
         s_ahead = self._finite_opt(ground.get("terrain_slope_ahead_deg"))
         if min_c is None:
@@ -556,8 +568,11 @@ class AirBalanceTracker:
 
         continuous_cost = 0.0
         touchdown_cost = 0.0
+        wheel_lift_cost = 0.0
         touchdown_err = None
-        enabled = cfg.air_balance_cost_per_second > 0.0 or cfg.landing_impact_cost_scale > 0.0
+        enabled = (cfg.air_balance_cost_per_second > 0.0
+                   or cfg.landing_impact_cost_scale > 0.0
+                   or cfg.wheel_lift_throttle_cost_per_second > 0.0)
         if eligible and enabled:
             if (airborne or single_wheel) and dt > 0.0 and cfg.air_balance_cost_per_second > 0.0:
                 pitch_excess = max(0.0, min(1.0, (abs(pitch_err) - cfg.air_balance_deadband_deg) / cfg.air_balance_scale_deg))
@@ -578,6 +593,35 @@ class AirBalanceTracker:
                                   1.0 if phase == "airborne" else 0.85)
                     continuous_cost = dt * cfg.air_balance_cost_per_second * severity * spin_mult * phase_mult
 
+            if dt > 0.0 and cfg.wheel_lift_throttle_cost_per_second > 0.0 and action in (1, 2):
+                # Wheel-lift throttle gate: penalize pitch-amplifying pedal (GAS on
+                # front-wheel lift, BRAKE on rear-wheel lift) before large angles build.
+                # Releasing to COAST (0) or applying counter-torque immediately pays 0.0.
+                # Do not penalize GAS on downhill crest drops where terrain falls away
+                # under the nose while body pitch is still low (<16 deg); braking or
+                # coasting there pitches the car nose-down into trough endo flips.
+                deadband = cfg.wheel_lift_clearance_deadband_radii
+                scale = cfg.wheel_lift_clearance_scale_radii
+                downhill_crest_drop = (
+                    angle < 28.0
+                    and (
+                        (s_under is not None and s_under <= -10.0)
+                        or (s_ahead is not None and s_ahead <= -14.0)
+                    )
+                )
+                # Do not penalize GAS on planted climbs aligned with steep slopes (pitch_err < 12 deg)
+                # even if large-tire suspension travel raises front_c slightly above deadband.
+                aligned_climb = (s_under is not None and s_under >= 15.0 and pitch_err < 12.0)
+                if (action == 1 and not downhill_crest_drop and not aligned_climb
+                        and front_c is not None and front_c > deadband
+                        and (rear_c is None or front_c > rear_c + 0.35)):
+                    excess = min(1.0, (front_c - deadband) / scale)
+                    wheel_lift_cost = dt * cfg.wheel_lift_throttle_cost_per_second * excess
+                elif (action == 2 and rear_c is not None and rear_c > deadband
+                        and (front_c is None or rear_c > front_c + 0.35)):
+                    excess = min(1.0, (rear_c - deadband) / scale)
+                    wheel_lift_cost = dt * cfg.wheel_lift_throttle_cost_per_second * excess
+
             if is_touchdown and prev_air_time >= cfg.landing_min_air_seconds and cfg.landing_impact_cost_scale > 0.0:
                 self.touchdown_events += 1
                 err_candidates = [abs(pitch_err)]
@@ -589,8 +633,10 @@ class AirBalanceTracker:
                         1.0, (touchdown_err - cfg.landing_deadband_deg) / cfg.landing_scale_deg)
 
         remaining = max(0.0, cfg.air_balance_episode_cap - self.episode_paid)
-        total_cost = min(continuous_cost + touchdown_cost, remaining)
+        raw_total = continuous_cost + touchdown_cost + wheel_lift_cost
+        total_cost = min(raw_total, remaining)
         actual_touchdown_cost = min(touchdown_cost, total_cost) if touchdown_cost > 0.0 else 0.0
+        actual_wheel_lift_cost = min(wheel_lift_cost, max(0.0, total_cost - actual_touchdown_cost)) if wheel_lift_cost > 0.0 else 0.0
         self.episode_paid += total_cost
 
         self._last_time = timestamp
@@ -604,6 +650,7 @@ class AirBalanceTracker:
             "air_balance_penalty_episode_total": self.episode_paid,
             "air_balance_touchdown_penalty": actual_touchdown_cost,
             "air_balance_touchdown_error_deg": touchdown_err,
+            "wheel_lift_throttle_penalty": actual_wheel_lift_cost,
             "air_balance_phase": phase,
             "ground_valid": True,
             "airborne": airborne,
@@ -683,7 +730,8 @@ the separately validated, versioned estimators; the UI gate stays external.
 
     def observe(self, pixels, *, state, timestamp, sequence_id, episode_id,
                 stream_epoch, generation, invalidations, distance_m,
-                progress_deferred=False, state_confident=True, prepared_measurement=None):
+                progress_deferred=False, state_confident=True, prepared_measurement=None,
+                action=None):
         started = time.perf_counter()
         if prepared_measurement is not None:
             identity = (timestamp, sequence_id, episode_id, stream_epoch, generation, invalidations)
@@ -814,7 +862,7 @@ the separately validated, versioned estimators; the UI gate stays external.
         info.update(self._topple.observe(angle, timestamp, contiguous=contiguous,
                                         eligible=posture_eligible))
         info.update(self._air_balance.observe(angle, ground, timestamp, contiguous=contiguous,
-                                              eligible=posture_eligible))
+                                              eligible=posture_eligible, action=action))
         info.update(stall_penalty_episode_total=self._stall_paid,
                     refuel_events_paid=self._paid_events,
                     visual_measurement_ms=(time.perf_counter()-started)*1000

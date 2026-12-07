@@ -46,7 +46,15 @@ TELEMETRY_V8_EXTRA_NAMES: tuple[str, ...] = (
 )
 TELEMETRY_V8_FEATURE_NAMES: tuple[str, ...] = (*TELEMETRY_FEATURE_NAMES, *TELEMETRY_V8_EXTRA_NAMES)
 TELEMETRY_V8_DIM: int = len(TELEMETRY_V8_FEATURE_NAMES)
-SUPPORTED_TELEMETRY_DIMS: tuple[int, ...] = (TELEMETRY_DIM, TELEMETRY_V8_DIM)
+
+TELEMETRY_V9_EXTRA_NAMES: tuple[str, ...] = (
+    "front_wheel_clearance",
+    "rear_wheel_clearance",
+    "single_wheel_contact",
+)
+TELEMETRY_V9_FEATURE_NAMES: tuple[str, ...] = (*TELEMETRY_V8_FEATURE_NAMES, *TELEMETRY_V9_EXTRA_NAMES)
+TELEMETRY_V9_DIM: int = len(TELEMETRY_V9_FEATURE_NAMES)
+SUPPORTED_TELEMETRY_DIMS: tuple[int, ...] = (TELEMETRY_DIM, TELEMETRY_V8_DIM, TELEMETRY_V9_DIM)
 
 
 def _finite_number(value: object) -> float | None:
@@ -96,6 +104,7 @@ class DrivingTelemetryTracker:
         self._pose_sin = 0.0
         self._pose_cos = 1.0
         self._pose_valid = 0.0
+        self._pose_dropout_ticks = 0
         self._last_angle: float | None = None
         self._last_angle_time: float | None = None
         self._ang_vel = 0.0
@@ -118,6 +127,12 @@ class DrivingTelemetryTracker:
         self._slope_ahead = 0.0
         self._pitch_vs_terrain = 0.0
         self._ground_valid = 0.0
+        self._ground_seen = False
+        self._ground_dropout_ticks = 0
+        self._last_ground_time: float | None = None
+        self._front_clearance = 0.0
+        self._rear_clearance = 0.0
+        self._single_wheel_contact = 0.0
         if info is not None:
             self._ingest_measurements(info, initial=True)
         return self.vector()
@@ -134,6 +149,7 @@ class DrivingTelemetryTracker:
 
         angle = _finite_number(info.get("body_angle_deg"))
         if angle is not None and -180.0 <= angle <= 180.0:
+            self._pose_dropout_ticks = 0
             radians = math.radians(angle)
             self._pose_sin = math.sin(radians)
             self._pose_cos = math.cos(radians)
@@ -153,8 +169,18 @@ class DrivingTelemetryTracker:
             self._last_angle = angle
             self._last_angle_time = timestamp
         else:
-            self._pose_valid = 0.0
-            self._ang_vel = 0.0
+            self._pose_dropout_ticks += 1
+            pose_gap_ok = (
+                timestamp is None
+                or self._last_angle_time is None
+                or (0.0 <= timestamp - self._last_angle_time <= self.max_sample_gap_seconds)
+            )
+            if self._last_angle is not None and self._pose_dropout_ticks <= 3 and pose_gap_ok:
+                self._ang_vel *= 0.5
+                self._pose_valid = 1.0
+            else:
+                self._pose_valid = 0.0
+                self._ang_vel = 0.0
 
         fuel = _finite_number(info.get("fuel_fraction"))
         if fuel is not None and 0.0 <= fuel <= 1.0:
@@ -194,9 +220,13 @@ class DrivingTelemetryTracker:
                 self._no_progress_s = max(0.0, timestamp - self._max_distance_time)
 
         if info.get("ground_valid") is True:
+            self._ground_seen = True
+            self._ground_dropout_ticks = 0
+            self._last_ground_time = timestamp
             self._ground_valid = 1.0
             self._airborne = 1.0 if info.get("airborne") is True else 0.0
             min_clr = _finite_number(info.get("min_wheel_clearance_radii"))
+            min_clr = 0.0 if (min_clr is not None and min_clr < -0.5) else min_clr
             self._min_clearance = _clamp(min_clr / 4.0, -0.5, 2.0) if min_clr is not None else 0.0
             clr_rate = _finite_number(info.get("clearance_rate_radii_s"))
             self._clearance_rate = _clamp(clr_rate / 10.0, -2.0, 2.0) if (not initial and clr_rate is not None) else 0.0
@@ -208,15 +238,35 @@ class DrivingTelemetryTracker:
             self._slope_ahead = _clamp(sa / 45.0, -1.5, 1.5) if sa is not None else 0.0
             pe = _finite_number(info.get("pitch_vs_terrain_deg"))
             self._pitch_vs_terrain = _clamp(pe / 45.0, -2.0, 2.0) if pe is not None else 0.0
+            front_clr = _finite_number(info.get("front_clearance_radii"))
+            front_clr = 0.0 if (front_clr is not None and front_clr < -0.5) else front_clr
+            self._front_clearance = _clamp(front_clr / 4.0, -0.5, 2.0) if front_clr is not None else 0.0
+            rear_clr = _finite_number(info.get("rear_clearance_radii"))
+            rear_clr = 0.0 if (rear_clr is not None and rear_clr < -0.5) else rear_clr
+            self._rear_clearance = _clamp(rear_clr / 4.0, -0.5, 2.0) if rear_clr is not None else 0.0
+            self._single_wheel_contact = 1.0 if info.get("single_wheel_contact") is True else 0.0
         else:
-            self._ground_valid = 0.0
-            self._airborne = 0.0
-            self._min_clearance = 0.0
-            self._clearance_rate = 0.0
-            self._air_time = 0.0
-            self._slope_under = 0.0
-            self._slope_ahead = 0.0
-            self._pitch_vs_terrain = 0.0
+            self._ground_dropout_ticks += 1
+            ground_gap_ok = (
+                timestamp is None
+                or self._last_ground_time is None
+                or (0.0 <= timestamp - self._last_ground_time <= self.max_sample_gap_seconds)
+            )
+            if self._ground_seen and self._ground_dropout_ticks <= 3 and ground_gap_ok:
+                self._clearance_rate *= 0.5
+                self._ground_valid = 1.0
+            else:
+                self._ground_valid = 0.0
+                self._airborne = 0.0
+                self._min_clearance = 0.0
+                self._clearance_rate = 0.0
+                self._air_time = 0.0
+                self._slope_under = 0.0
+                self._slope_ahead = 0.0
+                self._pitch_vs_terrain = 0.0
+                self._front_clearance = 0.0
+                self._rear_clearance = 0.0
+                self._single_wheel_contact = 0.0
 
     def update(self, action: int, info: Mapping[str, Any]) -> np.ndarray:
         """Record the executed action and its resulting observation metadata."""
@@ -250,7 +300,20 @@ class DrivingTelemetryTracker:
             accel_frac,
             brake_frac,
         )
-        if self.dim == TELEMETRY_V8_DIM:
+        if self.dim == TELEMETRY_V9_DIM:
+            values = np.array((*base_values,
+                               self._airborne,
+                               self._min_clearance,
+                               self._clearance_rate,
+                               self._air_time,
+                               self._slope_under,
+                               self._slope_ahead,
+                               self._pitch_vs_terrain,
+                               self._ground_valid,
+                               self._front_clearance,
+                               self._rear_clearance,
+                               self._single_wheel_contact), dtype=np.float32)
+        elif self.dim == TELEMETRY_V8_DIM:
             values = np.array((*base_values,
                                self._airborne,
                                self._min_clearance,
@@ -274,5 +337,8 @@ __all__ = [
     "TELEMETRY_V8_DIM",
     "TELEMETRY_V8_EXTRA_NAMES",
     "TELEMETRY_V8_FEATURE_NAMES",
+    "TELEMETRY_V9_DIM",
+    "TELEMETRY_V9_EXTRA_NAMES",
+    "TELEMETRY_V9_FEATURE_NAMES",
     "DrivingTelemetryTracker",
 ]

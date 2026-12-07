@@ -6,6 +6,8 @@ This estimates image geometry, never contact force, balance reward, or rotation 
 from __future__ import annotations
 import numpy as np
 
+from . import native_fast as _native_fast
+
 try:
     import cv2 as _cv2
     _cv2.setNumThreads(1)
@@ -23,6 +25,9 @@ _SIN = np.sin(np.arange(20) * (2 * np.pi / 20))
 _AXIAL_OFFSETS = np.tile(np.linspace(.26, .50, 9), 9)
 _NORMAL_OFFSETS = np.repeat(np.linspace(.13, .34, 9), 9)
 _RADIUS_FACTORS = np.linspace(.105, .165, 5)
+_CYAN_AXIAL_OFFSETS = np.tile(np.linspace(.26, .50, 9), 10)
+_CYAN_NORMAL_OFFSETS = np.repeat(np.linspace(.13, .38, 10), 9)
+_CYAN_RADIUS_FACTORS = np.linspace(.105, .245, 8)
 _HYPOTHESIS_SIDES = np.array([[-1, -1], [1, -1], [-1, 1], [1, 1]])
 _dx, _dy, _dr = np.meshgrid(np.arange(-2, 3), np.arange(-2, 3), [-1., 0., 1.], indexing='ij')
 _REFINE_OFFSETS = np.column_stack([_dx.ravel(), _dy.ravel()])
@@ -104,12 +109,15 @@ def _largest_component(mask):
     return xx, yy
 
 
-def _wheel_search(mask, origin, center, axis, normal, body_length, sides):
+def _wheel_search(mask, origin, center, axis, normal, body_length, sides, *, extended_tires: bool = False):
     """Batch identical wheel searches without changing sample or tie order."""
-    offsets_a = _AXIAL_OFFSETS[None, :, None] * body_length * sides[:, 0, None, None]
-    offsets_n = _NORMAL_OFFSETS[None, :, None] * body_length * sides[:, 1, None, None]
+    ax_off = _CYAN_AXIAL_OFFSETS if extended_tires else _AXIAL_OFFSETS
+    no_off = _CYAN_NORMAL_OFFSETS if extended_tires else _NORMAL_OFFSETS
+    rad_f = _CYAN_RADIUS_FACTORS if extended_tires else _RADIUS_FACTORS
+    offsets_a = ax_off[None, :, None] * body_length * sides[:, 0, None, None]
+    offsets_n = no_off[None, :, None] * body_length * sides[:, 1, None, None]
     candidates = center + offsets_a * axis + offsets_n * normal
-    radii_unique = _RADIUS_FACTORS * body_length
+    radii_unique = rad_f * body_length
     h, w = mask.shape
     mask_flat = mask.reshape(-1)
     xy = (candidates - origin) / 2
@@ -131,8 +139,8 @@ def _wheel_search(mask, origin, center, axis, normal, body_length, sides):
     initial_score = (initial_ring - .55 * initial_outside).reshape(len(sides), -1)
     initial_indices = np.argmax(initial_score, axis=1)
     batch = np.arange(len(sides))
-    candidates = candidates[batch, initial_indices // len(_RADIUS_FACTORS), None, :] + _REFINE_OFFSETS[::3]
-    radii = np.maximum(5., radii_unique[initial_indices % len(_RADIUS_FACTORS), None] + _REFINE_RADII[:3])
+    candidates = candidates[batch, initial_indices // len(rad_f), None, :] + _REFINE_OFFSETS[::3]
+    radii = np.maximum(5., radii_unique[initial_indices % len(rad_f), None] + _REFINE_RADII[:3])
     xy = (candidates - origin) / 2
     rr = radii / 2
     rx0 = xy[..., 0, None, None]
@@ -220,6 +228,10 @@ def estimate_ground(rgb, pose):
     terrain_y = np.where(valid_surface, y0 + surface_row * 2.0, np.nan)
 
     bx = float(body['center'][0])
+    # Symmetric wheel-radius guard: if one wheel matched a larger outer monster tire cleanly
+    # (e.g. front wheel) while exhaust smoke shrank the rear wheel to its inner hub, share
+    # the verified outer radius across both wheels.
+    shared_wr = max((float(w.get('radius_px', 5.0)) for w in wheels if float(w.get('score', 0.0)) >= 0.72), default=5.0)
     wheel_clearances: dict[str, float | None] = {}
     for wheel in wheels:
         identity = wheel.get('identity')
@@ -227,12 +239,16 @@ def estimate_ground(rgb, pose):
             continue
         wx, wy = float(wheel['center'][0]), float(wheel['center'][1])
         wr = max(float(wheel['radius_px']), 5.0)
+        if shared_wr >= 1.25 * wr:
+            wr = shared_wr
         col_c = int(round((wx - x0) / 2.0))
         sl = terrain_y[max(0, col_c - 6):min(w, col_c + 7)]
         sl = sl[~np.isnan(sl)]
         if len(sl) >= 3:
             gy = float(np.median(sl))
             clr: float | None = float((gy - (wy + wr)) / wr)
+            if clr < -0.5:
+                clr = 0.0
         else:
             row_start = max(0, min(h - 1, int(round((wy + wr - y0) / 2.0)) + 1))
             row_end = min(h, int(round((_GROUND_HUD_TOP_Y - y0) / 2.0)))
@@ -298,57 +314,155 @@ def estimate(rgb, known_gameplay=True):
         return {**out, 'reason': 'Caller has not established gameplay'}
     if not isinstance(rgb, np.ndarray) or rgb.shape != (540, 1200, 3) or rgb.dtype != np.uint8:
         return {**out, 'reason': 'Expected normalized uint8 RGB1200x540'}
+    native_res = _native_fast.estimate_pose_and_ground_native(rgb)
+    if native_res is not None:
+        if native_res.status == 1:
+            return {**out, 'reason': 'No red body component'}
+        cx, cy = float(native_res.body_cx), float(native_res.body_cy)
+        length = float(native_res.body_length)
+        out['body_component'] = {
+            'center': [cx, cy],
+            'length_px': length,
+            'area_px_approx': int(native_res.body_area),
+            'pca_axis_ratio': float(native_res.body_ratio),
+            'bbox': [int(native_res.body_bbox[i]) for i in range(4)],
+        }
+        if native_res.status == 2:
+            return {**out, 'reason': 'Body component clipped by supported scene region'}
+        if native_res.status == 3:
+            return {**out, 'reason': 'Body shape outside supported fixed-sprite range'}
+        hypotheses = [
+            {
+                'center': [float(native_res.wheel_cx[i]), float(native_res.wheel_cy[i])],
+                'radius_px': float(native_res.wheel_r[i]),
+                'ring_support': float(native_res.wheel_ring[i]),
+                'outside_neutral_fraction': float(native_res.wheel_out[i]),
+                'score': float(native_res.wheel_score[i]),
+                'body_axial_side': int(native_res.wheel_axial[i]),
+                'body_normal_side': int(native_res.wheel_normal[i]),
+            }
+            for i in range(4)
+        ]
+        out['wheel_hypotheses'] = hypotheses
+        if native_res.status == 4:
+            return {**out, 'reason': 'Insufficient unambiguous wheel-side evidence'}
+        winner = int(native_res.winner_side)
+        sax, say = float(native_res.sem_ax), float(native_res.sem_ay)
+        wheels = [
+            w for w in hypotheses
+            if w['body_normal_side'] == winner and w['score'] >= 0.62 and w['ring_support'] >= 0.72
+        ]
+        wheels.sort(key=lambda w: w['center'][0] * sax + w['center'][1] * say)
+        for wheel in wheels:
+            dot = (wheel['center'][0] - cx) * sax + (wheel['center'][1] - cy) * say
+            wheel['identity'] = 'front' if dot > 0.0 else 'rear'
+            wheel['position_uncertainty_px_heuristic'] = max(3.0, length * 0.025)
+        rear_c = float(native_res.rear_clr) if native_res.has_rear_clr else None
+        front_c = float(native_res.front_clr) if native_res.has_front_clr else None
+        valid_clrs = [c for c in (rear_c, front_c) if c is not None]
+        min_c = min(valid_clrs) if valid_clrs else None
+        max_c = max(valid_clrs) if valid_clrs else None
+        airborne = min_c is not None and min_c >= 0.65
+        single_wheel = (rear_c is not None and front_c is not None
+                        and min(rear_c, front_c) <= 0.55 and max(rear_c, front_c) >= 1.15)
+        ground = {
+            'ground_valid': bool(native_res.ground_valid),
+            'rear_clearance_radii': rear_c,
+            'front_clearance_radii': front_c,
+            'min_wheel_clearance_radii': min_c,
+            'max_wheel_clearance_radii': max_c,
+            'airborne': bool(airborne),
+            'single_wheel_contact': bool(single_wheel),
+            'terrain_slope_under_deg': float(native_res.slope_under_deg) if native_res.has_slope_under else None,
+            'terrain_slope_ahead_deg': float(native_res.slope_ahead_deg) if native_res.has_slope_ahead else None,
+            'valid_terrain_fraction': float(native_res.valid_terrain_fraction),
+        }
+        out.update(
+            pose_accepted=True,
+            body_angle_deg=float(native_res.body_angle_deg),
+            body_axis_endpoints=[
+                [cx - sax * length * 0.5, cy - say * length * 0.5],
+                [cx + sax * length * 0.5, cy + say * length * 0.5],
+            ],
+            wheel_centers=wheels,
+            complete_wheel_pair=len(wheels) == 2,
+            angle_uncertainty_deg_heuristic=4.0 if len(wheels) == 2 else 7.0,
+            semantic_direction_method='Circular wheel evidence relative to body and fixed sprite chirality',
+            reason='Accepted image geometry; no contact or reward inference',
+            ground=ground,
+        )
+        return out
     x0, y0, x1, y1 = SCENE
     crop = rgb[y0:y1:2, x0:x1:2]
     r, g, b = [crop[:, :, k].astype(np.uint16) for k in range(3)]
     red = (r > 90) & (r * 5 > g * 8) & (r * 2 > b * 3)
-    component = _largest_component(_close(red))
-    if component is None:
-        return {**out, 'reason': 'No red body component'}
-    xx, yy = component
-    points = np.column_stack([xx * 2 + x0, yy * 2 + y0]).astype(float)
-    center = points.mean(axis=0)
-    centered = points - center
-    cov = centered.T @ centered / max(len(points) - 1, 1)
-    values, vectors = np.linalg.eigh(cov)
-    axis = vectors[:, -1]
-    if axis[0] < 0: axis = -axis
-    projections = centered @ axis
-    bounds = np.percentile(projections, [2, 98])
-    length = float(bounds[1] - bounds[0])
-    ratio = float(values[-1] / max(values[0], 1))
-    body_area = len(points) * 4
-    out['body_component'] = {'center': center.tolist(), 'length_px': length,
-                             'area_px_approx': body_area, 'pca_axis_ratio': ratio,
-                             'bbox': [int(points[:,0].min()),int(points[:,1].min()),int(points[:,0].max()),int(points[:,1].max())]}
-    if (xx.min() <= 1 or yy.min() <= 1 or xx.max() >= crop.shape[1]-2 or yy.max() >= crop.shape[0]-2):
-        return {**out, 'reason': 'Body component clipped by supported scene region'}
-    if not (900 <= body_area <= 20000 and 80 <= length <= 300 and ratio >= 3):
-        return {**out, 'reason': 'Body shape outside supported fixed-sprite range'}
-    neutral = (r > 60) & (r < 185) & ((np.maximum(np.maximum(r, g), b) - np.minimum(np.minimum(r, g), b)) < 60) & (b + 10 >= r)
-    normal = np.array([-axis[1], axis[0]])
+    cyan = (r < 75) & (g > 110) & (b > 145) & (b > r + 90) & (g > r + 65)
+    sat = np.maximum(np.maximum(r, g), b) - np.minimum(np.minimum(r, g), b)
+    neutral_std = (r > 60) & (r < 185) & (sat < 60) & (b + 10 >= r)
+    # Light-blue Garage car uses darker charcoal tires (R down to ~16).
+    neutral_cyan = (r > 15) & (r < 185) & (sat < 60) & (b + 20 >= r)
     origin = np.array([x0, y0], dtype=float)
-    hypotheses = _wheel_search(neutral, origin, center, axis, normal, length, _HYPOTHESIS_SIDES)
-    sides = {}
-    for side in (-1, 1):
-        wheels = [w for w in hypotheses if w['body_normal_side'] == side]
-        strong = [w for w in wheels if w['score'] >= .62 and w['ring_support'] >= .72]
-        sides[side] = {'all': wheels, 'strong': strong, 'score': sum(w['score'] for w in strong)}
-    winner = max(sides, key=lambda s: sides[s]['score']); opposite = -winner
-    out['wheel_hypotheses'] = hypotheses
-    if not sides[winner]['strong'] or sides[winner]['score'] < sides[opposite]['score'] + .35:
-        return {**out, 'reason': 'Insufficient unambiguous wheel-side evidence'}
-    semantic_axis = axis * winner
-    angle = float(np.degrees(np.arctan2(-semantic_axis[1], semantic_axis[0])))
-    wheels = sorted(sides[winner]['strong'], key=lambda w: np.dot(w['center'], semantic_axis))
-    for wheel in wheels:
-        wheel['identity'] = 'front' if np.dot(np.asarray(wheel['center'])-center, semantic_axis) > 0 else 'rear'
-        wheel['position_uncertainty_px_heuristic'] = max(3., length * .025)
-    out.update(pose_accepted=True, body_angle_deg=angle,
-               body_axis_endpoints=[(center-semantic_axis*length/2).tolist(),(center+semantic_axis*length/2).tolist()],
-               wheel_centers=wheels, complete_wheel_pair=len(wheels)==2,
-               angle_uncertainty_deg_heuristic=4. if len(wheels)==2 else 7.,
-               semantic_direction_method='Circular wheel evidence relative to body and fixed sprite chirality',
-               reason='Accepted image geometry; no contact or reward inference')
-    out['ground'] = estimate_ground(rgb, out)
-    return out
+
+    def _eval_pass(mask, neutral, *, extended_tires: bool = False):
+        res = dict(out)
+        component = _largest_component(_close(mask))
+        if component is None:
+            return {**res, 'reason': 'No red body component'}, 0
+        xx, yy = component
+        points = np.column_stack([xx * 2 + x0, yy * 2 + y0]).astype(float)
+        center = points.mean(axis=0)
+        centered = points - center
+        cov = centered.T @ centered / max(len(points) - 1, 1)
+        values, vectors = np.linalg.eigh(cov)
+        axis = vectors[:, -1]
+        if axis[0] < 0: axis = -axis
+        projections = centered @ axis
+        bounds = np.percentile(projections, [2, 98])
+        length = float(bounds[1] - bounds[0])
+        ratio = float(values[-1] / max(values[0], 1))
+        body_area = len(points) * 4
+        res['body_component'] = {'center': center.tolist(), 'length_px': length,
+                                 'area_px_approx': body_area, 'pca_axis_ratio': ratio,
+                                 'bbox': [int(points[:,0].min()),int(points[:,1].min()),int(points[:,0].max()),int(points[:,1].max())]}
+        if (xx.min() <= 1 or yy.min() <= 1 or xx.max() >= crop.shape[1]-2 or yy.max() >= crop.shape[0]-2):
+            return {**res, 'reason': 'Body component clipped by supported scene region'}, body_area
+        if not (900 <= body_area <= 20000 and 80 <= length <= 300 and ratio >= 3):
+            return {**res, 'reason': 'Body shape outside supported fixed-sprite range'}, body_area
+        normal = np.array([-axis[1], axis[0]])
+        hypotheses = _wheel_search(
+            neutral, origin, center, axis, normal, length, _HYPOTHESIS_SIDES,
+            extended_tires=extended_tires,
+        )
+        sides = {}
+        for side in (-1, 1):
+            wheels = [w for w in hypotheses if w['body_normal_side'] == side]
+            strong = [w for w in wheels if w['score'] >= .62 and w['ring_support'] >= .72]
+            sides[side] = {'all': wheels, 'strong': strong, 'score': sum(w['score'] for w in strong)}
+        winner = max(sides, key=lambda s: sides[s]['score']); opposite = -winner
+        res['wheel_hypotheses'] = hypotheses
+        if not sides[winner]['strong'] or sides[winner]['score'] < sides[opposite]['score'] + .35:
+            return {**res, 'reason': 'Insufficient unambiguous wheel-side evidence'}, body_area
+        semantic_axis = axis * winner
+        angle = float(np.degrees(np.arctan2(-semantic_axis[1], semantic_axis[0])))
+        wheels = sorted(sides[winner]['strong'], key=lambda w: np.dot(w['center'], semantic_axis))
+        for wheel in wheels:
+            wheel['identity'] = 'front' if np.dot(np.asarray(wheel['center'])-center, semantic_axis) > 0 else 'rear'
+            wheel['position_uncertainty_px_heuristic'] = max(3., length * .025)
+        res.update(pose_accepted=True, body_angle_deg=angle,
+                   body_axis_endpoints=[(center-semantic_axis*length/2).tolist(),(center+semantic_axis*length/2).tolist()],
+                   wheel_centers=wheels, complete_wheel_pair=len(wheels)==2,
+                   angle_uncertainty_deg_heuristic=4. if len(wheels)==2 else 7.,
+                   semantic_direction_method='Circular wheel evidence relative to body and fixed sprite chirality',
+                   reason='Accepted image geometry; no contact or reward inference')
+        res['ground'] = estimate_ground(rgb, res)
+        return res, body_area
+
+    red_res, red_area = _eval_pass(red, neutral_std)
+    if red_res['pose_accepted']:
+        return red_res
+    cyan_res, cyan_area = _eval_pass(cyan, neutral_cyan, extended_tires=True)
+    if cyan_res['pose_accepted']:
+        return cyan_res
+    if cyan_area >= 900 and (red_area < 900 or cyan_area > red_area):
+        return cyan_res
+    return red_res

@@ -17,6 +17,8 @@ from typing import Sequence
 import numpy as np
 from PIL import Image
 
+from . import native_fast as _native_fast
+
 STATES = frozenset({"gameplay", "paused", "terminal", "menu", "promotion", "bonus", "unknown"})
 GLYPH_SIZE = (20, 32)
 PATCH_SIZE = (32, 16)
@@ -282,6 +284,9 @@ def _components(rgb: np.ndarray, threshold: int, *, minimum_area: int | None = N
             result.append((left, top, right, bottom, normalized, (right - left) / (bottom - top)))
     return sorted(result, key=lambda component: component[0])
 
+
+_DEFAULT_COMPONENTS = _components
+
 class RaceVision:
     def __init__(self, calibration: RaceCalibration):
         if not isinstance(calibration, RaceCalibration):
@@ -296,6 +301,7 @@ class RaceVision:
         self._character_starts = np.empty(0, dtype=np.intp)
         self._state_bank_templates: tuple[StateTemplate, ...] = ()
         self._state_bank_entries: tuple[tuple[StateTemplate, float, tuple[tuple[tuple[int, int, int, int], np.ndarray], ...]], ...] = ()
+        self._native_state_matcher: _native_fast.NativeStateMatcher | None = None
 
     def _state_bank(self):
         templates = tuple(self.calibration.states)
@@ -308,6 +314,14 @@ class RaceVision:
                 for template in templates
             )
             self._state_bank_templates = templates
+            self._native_state_matcher = None
+            if _native_fast.available() and self._state_bank_entries:
+                try:
+                    self._native_state_matcher = _native_fast.NativeStateMatcher(
+                        self.calibration.width, self.calibration.height, self._state_bank_entries
+                    )
+                except Exception:
+                    self._native_state_matcher = None
         return self._state_bank_entries
 
     def _glyph_bank(self) -> tuple[tuple[GlyphTemplate, ...], np.ndarray]:
@@ -333,15 +347,87 @@ class RaceVision:
             self._bank_templates = templates
         return self._bank_templates, self._packed_masks
 
+    def _match_packed_components(self, n_found: int, boxes: np.ndarray, packed_arr: np.ndarray) -> tuple[float | None, float, str]:
+        if not 2 <= n_found <= 8:
+            return None, 0.0, "travelled-distance glyph segmentation failed"
+        templates, packed_masks = self._glyph_bank()
+        if not templates:
+            return None, 0.0, "no labelled distance glyphs"
+        text, scores = "", []
+        for idx in range(n_found):
+            errors = _native_fast.match_glyph_bank_native(packed_arr[idx], packed_masks)
+            if errors is None:
+                return None, 0.0, "travelled-distance glyph segmentation failed"
+            bw = int(boxes[idx, 2]) - int(boxes[idx, 0])
+            bh = int(boxes[idx, 3]) - int(boxes[idx, 1])
+            aspect_val = bw / bh
+            penalties = np.array([0.1 * abs(math.log(aspect_val / aspect)) for aspect in self._bank_aspects])
+            errors = errors.astype(np.float64) + penalties[self._aspect_indices]
+            character_errors = np.minimum.reduceat(errors[self._character_order], self._character_starts)
+            ranked = sorted(((character, float(error)) for character, error in zip(self._bank_characters, character_errors)),
+                            key=lambda pair: pair[1])
+            char, error = ranked[0]
+            margin = ranked[1][1] - error if len(ranked) > 1 else 0.0
+            if error > self.calibration.glyph_max_error or margin < self.calibration.glyph_min_margin:
+                return None, 0.0, "unrecognised or ambiguous travelled-distance glyph"
+            text += char
+            scores.append(1.0 - error)
+        if not text.endswith("m") or not text[:-1].isdigit() or (len(text) > 2 and text.startswith("0")):
+            return None, 0.0, "travelled-distance suffix/order check failed"
+        return float(int(text[:-1])), min(scores), "labelled glyph-template match"
+
     def _distance(self, frame: np.ndarray) -> tuple[float | None, float, str]:
         cfg = self.calibration
+        left, top, right, bottom = cfg.distance_roi
+        core_width, core_height = right - left, bottom - top
+        min_area = max(6, int(core_height * core_height * 0.011))
+        if (_native_fast.available()
+                and _components is _DEFAULT_COMPONENTS
+                and "_match_distance_components" not in self.__dict__):
+            ext = _native_fast.extract_distance_glyphs_native(
+                frame, cfg.distance_roi, cfg.white_threshold, min_area, max_glyphs=16,
+            )
+            if ext is not None:
+                n_found, boxes, _aspects, packed_arr = ext
+                baseline = self._match_packed_components(n_found, boxes, packed_arr)
+                padding = cfg.distance_padding_pixels
+                if not padding:
+                    return baseline
+                clipped = any(
+                    int(boxes[i, 0]) == 0 or int(boxes[i, 1]) == 0
+                    or int(boxes[i, 2]) == core_width or int(boxes[i, 3]) == core_height
+                    for i in range(min(n_found, len(boxes)))
+                )
+                if baseline[0] is not None and not clipped:
+                    return baseline
+                expanded = (max(0, left - padding), max(0, top - padding),
+                            min(cfg.width, right + padding), min(cfg.height, bottom + padding))
+                p_ext = _native_fast.extract_distance_glyphs_native(
+                    frame, expanded, cfg.white_threshold, min_area, max_glyphs=16,
+                )
+                if p_ext is not None:
+                    pn, pboxes, _paspects, ppacked = p_ext
+                    ew, eh = expanded[2] - expanded[0], expanded[3] - expanded[1]
+                    l, t, r, b = left - expanded[0], top - expanded[1], right - expanded[0], bottom - expanded[1]
+                    if any(int(pboxes[i, 2]) <= l or int(pboxes[i, 0]) >= r
+                           or int(pboxes[i, 3]) <= t or int(pboxes[i, 1]) >= b
+                           for i in range(min(pn, len(pboxes)))):
+                        return None, 0.0, "padded distance components outside calibrated anchor"
+                    if any(int(pboxes[i, 0]) == 0 or int(pboxes[i, 1]) == 0
+                           or int(pboxes[i, 2]) == ew or int(pboxes[i, 3]) == eh
+                           for i in range(min(pn, len(pboxes)))):
+                        return None, 0.0, "travelled-distance glyph remains clipped after padding"
+                    result = self._match_packed_components(pn, pboxes, ppacked)
+                    if result[0] is None:
+                        return result
+                    if baseline[0] is not None and baseline[0] != result[0]:
+                        return None, 0.0, "core and padded distance readings disagree"
+                    return result[0], result[1], f"labelled glyph-template match; source ROI padded {padding}px"
         components = _components(_crop(frame, cfg.distance_roi), cfg.white_threshold)
         baseline = self._match_distance_components(components)
         padding = cfg.distance_padding_pixels
         if not padding:
             return baseline
-        left, top, right, bottom = cfg.distance_roi
-        core_width, core_height = right-left, bottom-top
         clipped = any(c[0] == 0 or c[1] == 0 or c[2] == core_width or c[3] == core_height
                       for c in components)
         # Already complete, recognized core pixels need no broader search.
@@ -397,23 +483,31 @@ class RaceVision:
     def analyze(self, frame: np.ndarray) -> RaceReading:
         cfg = self.calibration
         _rgb(frame, cfg.width, cfg.height)
+        bank = self._state_bank()
         candidates = []
-        current_patches = {}
-        inv_scale = 1.0 / float(255 * PATCH_SIZE[0] * PATCH_SIZE[1] * 3)
-        for template, max_sum, patch_entries in self._state_bank():
-            errors = []
-            for roi, ref_pixels in patch_entries:
-                current = current_patches.get(roi)
-                if current is None:
-                    current = np.asarray(Image.fromarray(_crop(frame, roi)).resize(
-                        PATCH_SIZE, Image.Resampling.BILINEAR), dtype=np.int16)
-                    current_patches[roi] = current
-                diff_sum = int(np.abs(current - ref_pixels).sum())
-                if diff_sum > max_sum:
-                    break
-                errors.append(diff_sum * inv_scale)
-            else:
-                candidates.append((template, max(errors)))
+        if self._native_state_matcher is not None:
+            errs = self._native_state_matcher.match(frame)
+            for idx, (template, _max_sum, _patch_entries) in enumerate(bank):
+                err = float(errs[idx])
+                if err >= 0.0:
+                    candidates.append((template, err))
+        else:
+            current_patches = {}
+            inv_scale = 1.0 / float(255 * PATCH_SIZE[0] * PATCH_SIZE[1] * 3)
+            for template, max_sum, patch_entries in bank:
+                errors = []
+                for roi, ref_pixels in patch_entries:
+                    current = current_patches.get(roi)
+                    if current is None:
+                        current = np.asarray(Image.fromarray(_crop(frame, roi)).resize(
+                            PATCH_SIZE, Image.Resampling.BILINEAR), dtype=np.int16)
+                        current_patches[roi] = current
+                    diff_sum = int(np.abs(current - ref_pixels).sum())
+                    if diff_sum > max_sum:
+                        break
+                    errors.append(diff_sum * inv_scale)
+                else:
+                    candidates.append((template, max(errors)))
         # A known overlay can leave the background HUD intact. Its positively
         # matched template therefore overrides gameplay anchors. Conflicting
         # overlay classes still fail closed rather than guessing precedence.

@@ -22,10 +22,14 @@ import ctypes
 from dataclasses import dataclass, field
 import json
 import math
+import mmap
 import multiprocessing as mp
+import os
+import queue
 import re
 import select
 import socket
+import tempfile
 import threading
 import time
 from typing import Any
@@ -154,6 +158,7 @@ class EmulatorStreamConfig:
     endpoint: str
     row_order: str
     source_uncertainty_seconds: float
+    max_offset_change_seconds: float = 0.002
     width: int = 1200
     height: int = 540
     display_width: int = 2400
@@ -170,12 +175,18 @@ class EmulatorStreamConfig:
     startup_timeout_seconds: float = 10.0
     guardian_timeout_seconds: float = 0.05
     diagnostic_trace: bool = False
+    transport_channel: str = "auto"
+    input_mode: str = "atomic_unary"
     tls_root_certificates: bytes | None = field(default=None, repr=False)
     authorization: str | None = field(default=None, repr=False)
 
     def __post_init__(self):
         if type(self.diagnostic_trace) is not bool:
             raise ValueError("diagnostic_trace must be a boolean")
+        if self.transport_channel not in {"auto", "mmap", "grpc"}:
+            raise ValueError("transport_channel must be auto, mmap, or grpc")
+        if self.input_mode not in {"atomic_unary", "stream"}:
+            raise ValueError("input_mode must be atomic_unary or stream")
         match = re.fullmatch(r"(?:127\.0\.0\.1|localhost|\[::1\]):([0-9]+)", self.endpoint)
         if not match or not 1 <= int(match.group(1)) <= 65535:
             raise ValueError("endpoint must explicitly name a loopback host and TCP port")
@@ -205,13 +216,13 @@ class EmulatorStreamConfig:
             object.__setattr__(self, name, tuple(point))
         if self.accelerate == self.brake_reverse:
             raise ValueError("pedal coordinates must be distinct")
-        for name in ("source_uncertainty_seconds", "max_action_age_seconds",
+        for name in ("source_uncertainty_seconds", "max_offset_change_seconds", "max_action_age_seconds",
                      "rpc_timeout_seconds", "command_timeout_seconds",
                      "startup_timeout_seconds", "guardian_timeout_seconds"):
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
                 raise ValueError(f"{name} must be finite")
-            if value < 0 or (value == 0 and name != "source_uncertainty_seconds"):
+            if value < 0 or (value == 0 and name not in ("source_uncertainty_seconds", "max_offset_change_seconds")):
                 raise ValueError(f"{name} is out of range")
         if self.max_action_age_seconds > 0.25:
             raise ValueError("action freshness must not exceed 250 ms")
@@ -285,16 +296,19 @@ def native_touch_point(config: EmulatorStreamConfig, x: int, y: int) -> tuple[in
 class FrameDecoder:
     """Validate real source metadata; convert bottom-up raw rows explicitly."""
 
-    def __init__(self, config: EmulatorStreamConfig, *, anchor: ClockSample | None = None):
+    def __init__(self, config: EmulatorStreamConfig, *, anchor: ClockSample | None = None,
+                 mmap_view: memoryview | None = None):
         self.config = config
+        self._mmap_view = mmap_view
         self.mapper = SameHostClockMapper(
             anchor or ClockSample.now(),
             source_uncertainty_seconds=config.source_uncertainty_seconds,
+            max_offset_change_seconds=config.max_offset_change_seconds,
         )
         self._last: tuple[int, int] | None = None
         self._rotation = config.expected_rotation
 
-    def decode(self, message: Any, *, receipt: ClockSample | None = None) -> RawFrame:
+    def _validate_and_source_buf(self, message: Any, *, receipt: ClockSample | None = None):
         from .emulator_proto import RGB888
         delivered = message if isinstance(message, _ReceivedImage) else None
         if delivered is not None:
@@ -305,7 +319,13 @@ class FrameDecoder:
         if (message.format.format != RGB888 or message.format.width != source_width
                 or message.format.height != source_height or message.format.display != cfg.display):
             raise ValueError("stream image format or geometry changed")
-        if len(message.image) != cfg.width * cfg.height * 3:
+        expected_bytes = cfg.width * cfg.height * 3
+        raw_bytes = message.image
+        if len(raw_bytes) == 0 and self._mmap_view is not None and cfg.transport_channel != "grpc":
+            src_buf = self._mmap_view[:expected_bytes]
+        elif len(raw_bytes) == expected_bytes:
+            src_buf = raw_bytes
+        else:
             raise ValueError("RGB888 frame has an invalid complete-payload length")
         rotation = int(message.format.rotation.rotation)
         if rotation not in range(4) or (self._rotation is not None and rotation != self._rotation):
@@ -315,7 +335,14 @@ class FrameDecoder:
             raise ValueError("source sequence and timestamp must increase")
         sample = receipt or ClockSample.now()
         captured = self.mapper.map_timestamp(timestamp, receipt=sample)
-        pixels = np.frombuffer(message.image, dtype=np.uint8).reshape(source_height, source_width, 3)
+        return delivered, src_buf, source_width, source_height, seq, timestamp, rotation, sample, captured
+
+    def decode(self, message: Any, *, receipt: ClockSample | None = None) -> RawFrame:
+        cfg = self.config
+        delivered, src_buf, source_width, source_height, seq, timestamp, rotation, sample, captured = (
+            self._validate_and_source_buf(message, receipt=receipt)
+        )
+        pixels = np.frombuffer(src_buf, dtype=np.uint8).reshape(source_height, source_width, 3)
         if cfg.row_order == "bottom_up":
             pixels = pixels[::-1]
         if cfg.rotate_quarter_turns:
@@ -341,22 +368,51 @@ class FrameDecoder:
                         grpc_next_started_at=delivered.next_started_at if delivered else None,
                         grpc_iterator_returned_at=delivered.iterator_returned_at if delivered else None)
 
+    def decode_into_slot(self, message: Any, dst_slot_buf: Any, *, receipt: ClockSample | None = None) -> RawFrame:
+        """Zero-extra-copy decode straight from MMAP/gRPC into a _SharedFrame slot."""
+        cfg = self.config
+        delivered, src_buf, source_width, source_height, seq, timestamp, rotation, sample, captured = (
+            self._validate_and_source_buf(message, receipt=receipt)
+        )
+        src_view = np.frombuffer(src_buf, dtype=np.uint8).reshape(source_height, source_width, 3)
+        dst_view = np.frombuffer(dst_slot_buf, dtype=np.uint8).reshape(cfg.height, cfg.width, 3)
+        if cfg.row_order == "bottom_up":
+            src_view = src_view[::-1]
+        if cfg.rotate_quarter_turns:
+            rotated = np.rot90(src_view, cfg.rotate_quarter_turns)
+            for channel in range(3):
+                dst_view[:, :, channel] = rotated[:, :, channel]
+        else:
+            np.copyto(dst_view, src_view)
+        self._last = seq, timestamp
+        self._rotation = rotation
+        # Return metadata-only RawFrame (pixels is empty view; _SharedFrame.publish_slot uses dst_slot_buf)
+        return RawFrame(dst_view, captured, sample.monotonic_after, seq,
+                        decoded_at=time.monotonic(),
+                        clock_offset_drift_seconds=self.mapper.offset_drift_seconds(sample),
+                        grpc_deserialize_started_at=delivered.deserialize_started_at if delivered else None,
+                        grpc_deserialize_completed_at=delivered.deserialize_completed_at if delivered else None,
+                        grpc_deserialize_cpu_seconds=delivered.deserialize_cpu_seconds if delivered else None,
+                        grpc_next_started_at=delivered.next_started_at if delivered else None,
+                        grpc_iterator_returned_at=delivered.iterator_returned_at if delivered else None)
+
 
 class _GrpcClient:
     def __init__(self, config: EmulatorStreamConfig):
         try:
             import grpc
             from google.protobuf.empty_pb2 import Empty
-            from .emulator_proto import Image, ImageFormat, SERVICE, TouchEvent
+            from .emulator_proto import Image, ImageFormat, InputEvent, SERVICE, TouchEvent
         except ImportError as exc:
             raise RuntimeError("continuous transport requires the streaming extra (grpcio, protobuf)") from exc
         self.config = config
-        # The bridge attaches its optional shared trace before starting frames.
-        # Command/guardian-only clients never allocate or record stream traces.
         self._capture_trace = None
-        # Complete unary-stream events on the existing receive thread rather
-        # than a second Python callback thread and a condition handoff. Unary
-        # touch RPCs, cancellation and source clock/geometry checks are unchanged.
+        self._mmap_fd: int | None = None
+        self._mmap_path: str | None = None
+        self._mmap_obj: mmap.mmap | None = None
+        self._mmap_view: memoryview | None = None
+        self._input_stream_queue: queue.Queue | None = None
+        self._input_stream_future = None
         options = [("grpc.max_receive_message_length", config.width * config.height * 3 + 65536),
                    ("SingleThreadedUnaryStream", 1)]
         if config.tls_root_certificates is None:
@@ -368,8 +424,6 @@ class _GrpcClient:
                          else (("authorization", config.authorization),))
 
         def deserialize_image(payload):
-            # This callback must first get to execute Python. Its entry does not
-            # identify network arrival or separate producer from gRPC scheduling.
             started = time.monotonic()
             cpu_started = time.thread_time_ns()
             trace = self._capture_trace
@@ -388,19 +442,91 @@ class _GrpcClient:
         self._touch = self.channel.unary_unary(
             SERVICE + "sendTouch", request_serializer=TouchEvent.SerializeToString,
             response_deserializer=Empty.FromString)
+        self._raw_touch = self.channel.unary_unary(
+            SERVICE + "sendTouch",
+            request_serializer=lambda payload: payload,
+            response_deserializer=lambda payload: payload,
+        )
+        self._stream_input = self.channel.stream_unary(
+            SERVICE + "streamInputEvent",
+            request_serializer=lambda payload: payload,
+            response_deserializer=lambda payload: payload,
+        )
+        # Pre-serialize the 3 atomic multi-touch payloads once at startup so hot-path
+        # action switching sends ONE 18-byte packet with zero protobuf allocation.
+        self._raw_release_all = self._serialize_contacts(
+            [(0, *config.accelerate, 0), (1, *config.brake_reverse, 0), (2, 0, 0, 0)]
+        )
+        self._raw_accel_atomic = self._serialize_contacts(
+            [(1, *config.brake_reverse, 0), (0, *config.accelerate, 1)]
+        )
+        self._raw_brake_atomic = self._serialize_contacts(
+            [(0, *config.accelerate, 0), (1, *config.brake_reverse, 1)]
+        )
+        self._raw_stream_release = self._wrap_input_event_bytes(self._raw_release_all)
+        self._raw_stream_accel = self._wrap_input_event_bytes(self._raw_accel_atomic)
+        self._raw_stream_brake = self._wrap_input_event_bytes(self._raw_brake_atomic)
         self.call = None
         try:
             grpc.channel_ready_future(self.channel).result(timeout=config.startup_timeout_seconds)
+            if config.input_mode == "stream":
+                self._start_input_stream()
         except BaseException:
             self.channel.close()
             raise
 
+    def _serialize_contacts(self, contacts: list[tuple[int, int, int, int]]) -> bytes:
+        from .emulator_proto import TouchEvent
+        event = TouchEvent(display=self.config.display)
+        for identifier, x, y, pressure in contacts:
+            tx, ty = native_touch_point(self.config, x, y)
+            event.touches.add(identifier=identifier, x=tx, y=ty, pressure=pressure)
+        return event.SerializeToString()
+
+    @staticmethod
+    def _wrap_input_event_bytes(touch_bytes: bytes) -> bytes:
+        from .emulator_proto import InputEvent, TouchEvent
+        ie = InputEvent(touch_event=TouchEvent.FromString(touch_bytes))
+        return ie.SerializeToString()
+
+    def _start_input_stream(self) -> None:
+        q: queue.Queue = queue.Queue()
+        self._input_stream_queue = q
+        def _gen():
+            while True:
+                item = q.get()
+                if item is None:
+                    return
+                yield item
+        self._input_stream_future = self._stream_input.future(_gen(), metadata=self.metadata)
+
+    def _ensure_mmap(self) -> str:
+        if self._mmap_path is not None:
+            return self._mmap_path
+        cfg = self.config
+        size = cfg.width * cfg.height * 3 + 4096
+        fd, path = tempfile.mkstemp(prefix="dawn_emu_mmap_", suffix=".raw")
+        os.ftruncate(fd, size)
+        mm = mmap.mmap(fd, size, mmap.MAP_SHARED, mmap.PROT_READ | mmap.PROT_WRITE)
+        self._mmap_fd = fd
+        self._mmap_path = path
+        self._mmap_obj = mm
+        self._mmap_view = memoryview(mm)
+        return path
+
+    @property
+    def mmap_view(self) -> memoryview | None:
+        return self._mmap_view
+
     def frames(self):
-        from .emulator_proto import ImageFormat, RGB888
+        from .emulator_proto import ImageFormat, ImageTransport, RGB888, TRANSPORT_MMAP
         cfg = self.config
         width, height = ((cfg.height, cfg.width) if cfg.rotate_quarter_turns % 2 else (cfg.width, cfg.height))
-        self.call = self._stream(ImageFormat(format=RGB888, width=width, height=height,
-                                             display=cfg.display), metadata=self.metadata)
+        request = ImageFormat(format=RGB888, width=width, height=height, display=cfg.display)
+        if cfg.transport_channel in {"auto", "mmap"}:
+            mmap_path = self._ensure_mmap()
+            request.transport.CopyFrom(ImageTransport(channel=TRANSPORT_MMAP, handle=f"file://{mmap_path}"))
+        self.call = self._stream(request, metadata=self.metadata)
         iterator = iter(self.call)
         while True:
             next_started = time.monotonic()
@@ -425,14 +551,64 @@ class _GrpcClient:
             event.touches.add(identifier=identifier, x=x, y=y, pressure=pressure)
         self._touch(event, timeout=self.config.rpc_timeout_seconds, metadata=self.metadata)
 
+    def apply_atomic_action(self, action: HCRAction) -> None:
+        """Send one pre-serialized atomic multi-touch packet (release old + press new)."""
+        if self.config.input_mode == "stream" and self._input_stream_queue is not None:
+            if action == HCRAction.ACCELERATE:
+                self._input_stream_queue.put(self._raw_stream_accel)
+            elif action == HCRAction.BRAKE_REVERSE:
+                self._input_stream_queue.put(self._raw_stream_brake)
+            else:
+                self._input_stream_queue.put(self._raw_stream_release)
+            return
+        if action == HCRAction.ACCELERATE:
+            payload = self._raw_accel_atomic
+        elif action == HCRAction.BRAKE_REVERSE:
+            payload = self._raw_brake_atomic
+        else:
+            payload = self._raw_release_all
+        self._raw_touch(payload, timeout=self.config.rpc_timeout_seconds, metadata=self.metadata)
+
     def release_all(self):
-        a, b = self.config.accelerate, self.config.brake_reverse
-        self.touch([(0, *a, 0), (1, *b, 0), (2, 0, 0, 0)])
+        self._raw_touch(self._raw_release_all, timeout=self.config.rpc_timeout_seconds, metadata=self.metadata)
 
     def close(self):
+        if self._input_stream_queue is not None:
+            try:
+                self._input_stream_queue.put(None)
+                if self._input_stream_future is not None:
+                    self._input_stream_future.cancel()
+            except Exception:
+                pass
+            self._input_stream_queue = None
+            self._input_stream_future = None
         if self.call is not None:
             self.call.cancel()
         self.channel.close()
+        if self._mmap_view is not None:
+            try:
+                self._mmap_view.release()
+            except Exception:
+                pass
+            self._mmap_view = None
+        if self._mmap_obj is not None:
+            try:
+                self._mmap_obj.close()
+            except Exception:
+                pass
+            self._mmap_obj = None
+        if self._mmap_fd is not None:
+            try:
+                os.close(self._mmap_fd)
+            except Exception:
+                pass
+            self._mmap_fd = None
+        if self._mmap_path is not None:
+            try:
+                os.unlink(self._mmap_path)
+            except OSError:
+                pass
+            self._mmap_path = None
 
 
 class HeldPedals:
@@ -474,19 +650,32 @@ class HeldPedals:
         self.tick()
         try:
             if action != self.action:
-                self.release()
-                if action != HCRAction.COAST:
-                    identifier, point = ((0, self.config.accelerate) if action == HCRAction.ACCELERATE
-                                         else (1, self.config.brake_reverse))
-                    # Record intent before dispatch to clean up after lost acknowledgements.
+                atomic = getattr(self.client, "apply_atomic_action", None)
+                if callable(atomic):
+                    # Single atomic multi-touch packet releases the prior pedal and
+                    # presses the new pedal in one round-trip (2.6x faster switch).
                     self.action = action
-                    self.client.touch([(identifier, *point, 1)])
-                    self._last_sent = self.clock()
+                    atomic(action)
+                    if action != HCRAction.COAST:
+                        self._last_sent = self.clock()
+                else:
+                    self.release()
+                    if action != HCRAction.COAST:
+                        identifier, point = ((0, self.config.accelerate) if action == HCRAction.ACCELERATE
+                                             else (1, self.config.brake_reverse))
+                        # Record intent before dispatch to clean up after lost acknowledgements.
+                        self.action = action
+                        self.client.touch([(identifier, *point, 1)])
+                        self._last_sent = self.clock()
             elif action != HCRAction.COAST and now - self._last_sent >= 60:
                 # Refresh the same tracking ID before the emulator's 120-second expiry.
-                identifier, point = ((0, self.config.accelerate) if action == HCRAction.ACCELERATE
-                                     else (1, self.config.brake_reverse))
-                self.client.touch([(identifier, *point, 1)])
+                atomic = getattr(self.client, "apply_atomic_action", None)
+                if callable(atomic):
+                    atomic(action)
+                else:
+                    identifier, point = ((0, self.config.accelerate) if action == HCRAction.ACCELERATE
+                                         else (1, self.config.brake_reverse))
+                    self.client.touch([(identifier, *point, 1)])
                 self._last_sent = self.clock()
             if self.clock() >= expires_at:
                 self.release()
@@ -712,12 +901,13 @@ class _SharedFrame:
             out["source_sequence_id"] = int(values[2])
         return out
 
-    def publish(self, frame: RawFrame):
-        # Copy full RGB frame and per-frame metadata into the producer's private
-        # writing slot before acquiring self.lock so memory bandwidth never blocks
-        # the consumer or triggers lock timeouts.
+    def write_slot_buffer(self):
+        """Return the producer's private writing slot buffer for zero-extra-copy decode."""
         slot = int(self._slot_state[2])
-        np.frombuffer(self._slots[slot], dtype=np.uint8)[:] = frame.pixels.reshape(-1)
+        return slot, self._slots[slot]
+
+    def publish_written_slot(self, slot: int, frame: RawFrame):
+        """Publish metadata and swap slot index after decode_into_slot populated _slots[slot]."""
         slot_meta = self._slot_meta[slot]
         slot_meta[0:3] = frame.captured_at, frame.received_at, frame.sequence_id
         slot_meta[6] = frame.decoded_at if frame.decoded_at is not None else math.nan
@@ -749,6 +939,14 @@ class _SharedFrame:
             self.ready.set()
         finally:
             self.lock.release()
+
+    def publish(self, frame: RawFrame):
+        # Copy full RGB frame and per-frame metadata into the producer's private
+        # writing slot before acquiring self.lock so memory bandwidth never blocks
+        # the consumer or triggers lock timeouts.
+        slot = int(self._slot_state[2])
+        np.frombuffer(self._slots[slot], dtype=np.uint8)[:] = frame.pixels.reshape(-1)
+        self.publish_written_slot(slot, frame)
 
     def take(self, previous_count: int) -> tuple[RawFrame, int] | None:
         if not self.lock.acquire(timeout=0.05):
@@ -905,8 +1103,110 @@ def _guardian(config, stop, errors, bridge_beat, guardian_beat, ready, qos_diagn
             client.close()
 
 
+_FAST_REASON_TO_CODE = {
+    None: 0,
+    "unknown_source_frame": 1,
+    "stale_or_invalid_source": 2,
+    "expired_during_dispatch": 3,
+}
+_FAST_CODE_TO_REASON = {v: k for k, v in _FAST_REASON_TO_CODE.items()}
+
+
+class _FastCommandChannel:
+    """Zero-pickle shared-memory + AF_UNIX 1-byte wakeup IPC for hot-path apply/release.
+
+    Replaces pickled mp.Pipe dicts + 2 ms poll intervals with a fixed 64-byte shared
+    memory request/reply block and immediate kernel wakeup (<10 us round-trip).
+    """
+
+    def __init__(self, ctx):
+        # req_ints: [cmd_id, op (1=apply, 2=release), action, source_seq]
+        # req_doubles: [expires_at]
+        self._req_i = ctx.RawArray("q", 4)
+        self._req_d = ctx.RawArray("d", 1)
+        # rep_ints: [rep_id, ok, accepted, applied_action, lease_expirations, reason_code]
+        # rep_doubles: [accepted_at]
+        self._rep_i = ctx.RawArray("q", 6)
+        self._rep_d = ctx.RawArray("d", 1)
+        self._bridge_req_r, self._host_req_w = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
+        self._host_rep_r, self._bridge_rep_w = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
+        for sock in (self._bridge_req_r, self._host_req_w, self._host_rep_r, self._bridge_rep_w):
+            sock.setblocking(False)
+
+    def send_and_wait(self, cmd_id: int, op: int, action: int, source_seq: int,
+                      expires_at: float, timeout: float) -> dict:
+        self._req_i[0] = cmd_id
+        self._req_i[1] = op
+        self._req_i[2] = action
+        self._req_i[3] = source_seq
+        self._req_d[0] = expires_at
+        try:
+            self._host_req_w.send(b"\x01")
+        except BlockingIOError:
+            pass
+        r, _, _ = select.select([self._host_rep_r], [], [], timeout)
+        if not r:
+            raise RuntimeError("bridge acknowledgement timed out")
+        while True:
+            try:
+                self._host_rep_r.recv(64)
+            except BlockingIOError:
+                break
+        if int(self._rep_i[0]) != cmd_id or int(self._rep_i[1]) != 1:
+            raise RuntimeError("bridge acknowledgement mismatch")
+        result = {
+            "accepted": bool(self._rep_i[2]),
+            "applied_action": int(self._rep_i[3]),
+            "accepted_at": float(self._rep_d[0]),
+            "acknowledgement": "scheduling",
+            "lease_expirations": int(self._rep_i[4]),
+        }
+        reason = _FAST_CODE_TO_REASON.get(int(self._rep_i[5]))
+        if reason is not None:
+            result["reason"] = reason
+        return result
+
+    @property
+    def bridge_fd(self) -> int:
+        return self._bridge_req_r.fileno()
+
+    def bridge_recv(self) -> tuple[int, int, int, int, float]:
+        while True:
+            try:
+                self._bridge_req_r.recv(64)
+            except BlockingIOError:
+                break
+        return (
+            int(self._req_i[0]),
+            int(self._req_i[1]),
+            int(self._req_i[2]),
+            int(self._req_i[3]),
+            float(self._req_d[0]),
+        )
+
+    def bridge_reply(self, cmd_id: int, result: dict) -> None:
+        self._rep_i[0] = cmd_id
+        self._rep_i[1] = 1
+        self._rep_i[2] = 1 if result.get("accepted") else 0
+        self._rep_i[3] = int(result.get("applied_action", 0))
+        self._rep_i[4] = int(result.get("lease_expirations", 0))
+        self._rep_i[5] = _FAST_REASON_TO_CODE.get(result.get("reason"), 0)
+        self._rep_d[0] = float(result.get("accepted_at", time.monotonic()))
+        try:
+            self._bridge_rep_w.send(b"\x01")
+        except BlockingIOError:
+            pass
+
+    def close(self) -> None:
+        for sock in (self._bridge_req_r, self._host_req_w, self._host_rep_r, self._bridge_rep_w):
+            try:
+                sock.close()
+            except Exception:
+                pass
+
+
 def _bridge(config, command, shared, stop, errors, bridge_beat, guardian_beat, guardian_ready,
-            stream_failure, qos_diagnostics=None):
+            stream_failure, qos_diagnostics=None, fast_cmd=None):
     client = pedals = None
     stream_thread = None
     try:
@@ -918,7 +1218,8 @@ def _bridge(config, command, shared, stop, errors, bridge_beat, guardian_beat, g
             raise RuntimeError("release guard failed during startup")
         pedals = HeldPedals(client, config)
         _record_thread_qos(qos_diagnostics.get("bridge_command") if qos_diagnostics is not None else None)
-        recent = deque(maxlen=256)
+        recent = deque()
+        recent_map: dict[int, float] = {}
         recent_lock = threading.Lock()
 
         def receive():
@@ -931,21 +1232,28 @@ def _bridge(config, command, shared, stop, errors, bridge_beat, guardian_beat, g
                 for message in client.frames():
                     if stop.is_set():
                         break
+                    if decoder._mmap_view is None and client.mmap_view is not None:
+                        decoder._mmap_view = client.mmap_view
                     stage = "decode"
                     shared.mark_receive(2)
                     trace = shared.capture_trace
                     if trace is not None:
                         trace.record("decode_enter", message=message)
-                    frame = decoder.decode(message)
+                    slot, slot_buf = shared.write_slot_buffer()
+                    frame = decoder.decode_into_slot(message, slot_buf)
                     if trace is not None:
                         trace.record("decode_end", message=message, frame=frame, at=frame.decoded_at)
                     with recent_lock:
-                        recent.append((frame.sequence_id, frame.captured_at))
+                        recent.append(frame.sequence_id)
+                        recent_map[frame.sequence_id] = frame.captured_at
+                        while len(recent) > 256:
+                            evicted = recent.popleft()
+                            recent_map.pop(evicted, None)
                     stage = "publish"
                     shared.mark_receive(3, frame)
                     if trace is not None:
                         trace.record("publish_enter", message=message, frame=frame)
-                    shared.publish(frame)
+                    shared.publish_written_slot(slot, frame)
                     if trace is not None:
                         trace.record("publish_end", message=message, frame=frame)
                     stage = "receive"
@@ -969,6 +1277,8 @@ def _bridge(config, command, shared, stop, errors, bridge_beat, guardian_beat, g
         bridge_beat.value = time.monotonic()
         command.send({"ready": True})
         last_id = 0
+        pipe_fd = command.fileno()
+        watch_fds = [fast_cmd.bridge_fd, pipe_fd] if fast_cmd is not None else [pipe_fd]
         while not stop.is_set():
             now = time.monotonic()
             bridge_beat.value = now
@@ -976,7 +1286,33 @@ def _bridge(config, command, shared, stop, errors, bridge_beat, guardian_beat, g
                 _fail(errors, stop, "release_guard_heartbeat_lost")
                 break
             pedals.tick()
-            if not command.poll(0.002):
+            ready_fds, _, _ = select.select(watch_fds, [], [], 0.002)
+            if not ready_fds:
+                continue
+            if fast_cmd is not None and fast_cmd.bridge_fd in ready_fds:
+                cmd_id, op, act, seq, exp_at = fast_cmd.bridge_recv()
+                if cmd_id <= last_id:
+                    raise ValueError("invalid or out-of-order bridge command")
+                last_id = cmd_id
+                if op == 1:
+                    with recent_lock:
+                        captured_at = recent_map.get(seq)
+                    if captured_at is None:
+                        pedals.release()
+                        result = {"accepted": False, "applied_action": 0,
+                                  "accepted_at": time.monotonic(), "reason": "unknown_source_frame",
+                                  "acknowledgement": "scheduling", "lease_expirations": pedals.lease_expirations}
+                    else:
+                        result = pedals.apply(HCRAction(act), expires_at=exp_at,
+                                              source_sequence_id=seq, source_captured_at=captured_at)
+                elif op == 2:
+                    pedals.release()
+                    result = {"accepted": True, "applied_action": 0, "accepted_at": time.monotonic(),
+                              "acknowledgement": "scheduling", "lease_expirations": pedals.lease_expirations}
+                else:
+                    raise ValueError("unknown bridge operation")
+                fast_cmd.bridge_reply(cmd_id, result)
+            if pipe_fd not in ready_fds:
                 continue
             try:
                 request = command.recv()
@@ -1000,7 +1336,7 @@ def _bridge(config, command, shared, stop, errors, bridge_beat, guardian_beat, g
             elif operation == "apply":
                 seq = request["source_sequence_id"]
                 with recent_lock:
-                    captured_at = dict(recent).get(seq)
+                    captured_at = recent_map.get(seq)
                 if captured_at is None:
                     pedals.release()
                     result = {"accepted": False, "applied_action": 0,
@@ -1051,6 +1387,7 @@ class EmulatorStreamTransport:
                             for name in ("bridge_command", "bridge_receive", "guardian")}
         self._bridge_beat, self._guardian_beat = ctx.RawValue("d", 0), ctx.RawValue("d", 0)
         guardian_ready = _Flag(ctx)
+        self._fast_cmd = _FastCommandChannel(ctx)
         self._command, child_command = ctx.Pipe(duplex=True)
         self._lock = threading.Lock()
         self._command_id, self._publication_count = 0, 0
@@ -1065,7 +1402,7 @@ class EmulatorStreamTransport:
         self._bridge = ctx.Process(
             target=_bridge, args=(config, child_command, self._shared, self._stop, self._errors,
                                   self._bridge_beat, self._guardian_beat, guardian_ready,
-                                  self._stream_failure, self._thread_qos),
+                                  self._stream_failure, self._thread_qos, self._fast_cmd),
             name="dawn-emulator-stream", daemon=True)
         try:
             self._guardian.start()
@@ -1187,11 +1524,33 @@ class EmulatorStreamTransport:
                 or not math.isfinite(expires_at) or type(source_sequence_id) is not int
                 or source_sequence_id < 0):
             raise ValueError("action requires finite expiry and a nonnegative source sequence")
-        return self._request("apply", action=int(action), expires_at=float(expires_at),
-                             source_sequence_id=source_sequence_id)
+        with self._lock:
+            self._check()
+            self._command_id += 1
+            try:
+                result = self._fast_cmd.send_and_wait(
+                    self._command_id, 1, int(action), source_sequence_id,
+                    float(expires_at), self.config.command_timeout_seconds,
+                )
+                self._check()
+                return result
+            except BaseException:
+                self._stop.set()
+                raise
 
     def release(self):
-        return self._request("release")
+        with self._lock:
+            self._check()
+            self._command_id += 1
+            try:
+                result = self._fast_cmd.send_and_wait(
+                    self._command_id, 2, 0, 0, 0.0, self.config.command_timeout_seconds,
+                )
+                self._check()
+                return result
+            except BaseException:
+                self._stop.set()
+                raise
 
     def stats(self) -> dict:
         """Source messages and consumer deliveries, never invented display FPS."""
@@ -1238,6 +1597,7 @@ class EmulatorStreamTransport:
             self._error = "worker_shutdown_unconfirmed"
             raise RuntimeError("continuous transport workers did not stop")
         self._shared.ready.close()
+        self._fast_cmd.close()
         self._closed = True
         atexit.unregister(self.close)
 

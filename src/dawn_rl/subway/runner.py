@@ -98,12 +98,18 @@ class SubwayLiveRuntime:
                 self.stream.tap_sync(*ui.revive_skip_tap)
                 time.sleep(0.40)
             else:
-                if fallback % 2 == 0:
-                    self.stream.tap_sync(*ui.title_play_tap)
+                step_m = fallback % 3
+                if step_m == 0:
+                    # Bottom red X (Season Hunt / Missions / Shop)
+                    self.stream.tap_sync(540, 2320)
+                elif step_m == 1:
+                    # Directly on "Tap to Play" text (avoids top-right CLAIM REWARD & ADD FRIENDS)
+                    self.stream.tap_sync(320, 1980)
                 else:
+                    # Modal top-right red X (Play with Friends / Daily Rewards)
                     self.stream.tap_sync(*ui.modal_close_tap)
                 fallback += 1
-                time.sleep(0.50)
+                time.sleep(0.55)
 
         # Wait past the 1.05s side-angle intro swoop so step 0 starts behind Jake on the 3-lane track
         if self.config.control.intro_settle_seconds > 0.0:

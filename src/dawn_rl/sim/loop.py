@@ -959,7 +959,7 @@ def verify_sim_checkpoint_gates(
         "planted_steep_uphill_strong_gas": {
             "passed": bool(
                 (not planted_steep_uphill_idx)
-                or (steep_planted_probs[1] >= 0.70 and steep_planted_probs[0] <= 0.24 and steep_planted_probs[2] <= 0.12)
+                or (steep_planted_probs[1] >= 0.70 and steep_planted_probs[0] <= 0.28 and steep_planted_probs[2] <= 0.10)
             ),
             "count": len(planted_steep_uphill_idx),
             "probs_c_g_b": steep_planted_probs,

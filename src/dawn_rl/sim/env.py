@@ -334,9 +334,9 @@ class SyntheticHcrEnv:
             fc_r = float(g_info.get("front_clearance_radii", 0.0))
             sl_u = float(g_info.get("terrain_slope_under_deg", 0.0))
             pvt_d = a_info.get("pitch_vs_terrain_deg")
-            planted_slow = spd_mps < 2.2 and body_abs < 45.0 and fc_r < 0.85 and (pvt_d is None or float(pvt_d) < 15.0)
+            planted_slow = spd_mps < 2.2 and body_abs < 55.0 and fc_r < 0.85 and (pvt_d is None or float(pvt_d) < 15.0)
             uphill_slow_brake = (
-                spd_mps < 2.6 and sl_u > 12.0 and body_abs < 45.0 and fc_r < 0.85 and (pvt_d is None or float(pvt_d) < 15.0)
+                spd_mps < 2.6 and sl_u > 12.0 and body_abs < 55.0 and fc_r < 0.85 and (pvt_d is None or float(pvt_d) < 15.0)
             )
             if planted_slow or uphill_slow_brake:
                 r_low_speed_brake = -self.grounded_low_speed_brake_cost_per_second * control_dt
@@ -371,10 +371,19 @@ class SyntheticHcrEnv:
                 and fc_r < 0.65
                 and (pvt_d is None or abs(float(pvt_d)) < 10.0)
             )
+            planted_cruise_coast = (
+                sl_u >= -2.0
+                and spd_mps < 9.5
+                and body_abs < 35.0
+                and fc_r < 0.55
+                and (pvt_d is None or abs(float(pvt_d)) < 8.0)
+            )
             if planted_uphill_coast:
                 r_uphill_coast = -self.planted_uphill_coast_cost_per_second * control_dt
             elif planted_slow_crawl_coast:
                 r_uphill_coast = -0.5 * self.planted_uphill_coast_cost_per_second * control_dt
+            elif planted_cruise_coast:
+                r_uphill_coast = -0.35 * self.planted_uphill_coast_cost_per_second * control_dt
 
         # Penalize COAST/BRAKE during active recoverable forward nosedives so the
         # telemetry encoder breaks pose_cos / single_wheel_contact symmetry and
@@ -407,12 +416,20 @@ class SyntheticHcrEnv:
             and not meas["terminated"]
             and self._no_progress_seconds > self.low_progress_stall_grace_seconds
         ):
+            stagnation_hit = True
+            body_abs_lp = abs(float(meas["body_angle_deg"]))
+            fc_lp = float(g_info.get("front_clearance_radii", 0.0))
+            planted_stagnant = (not bool(g_info.get("airborne"))) and fc_lp < 0.85 and body_abs_lp < 55.0
+            if planted_stagnant:
+                # Action-aware stagnation shaping: GAS escapes planted stalls; COAST/BRAKE sustain them.
+                lp_mult = 0.0 if action_int == 1 else (1.5 if action_int == 2 else 1.0)
+            else:
+                lp_mult = 0.25
             rem_lp = max(0.0, self.low_progress_stall_episode_cap - self._low_progress_paid)
-            lp_cost = min(rem_lp, self.low_progress_stall_cost_per_second * control_dt)
+            lp_cost = min(rem_lp, lp_mult * self.low_progress_stall_cost_per_second * control_dt)
             if lp_cost > 0.0:
                 self._low_progress_paid += lp_cost
                 r_low_progress = -lp_cost
-            stagnation_hit = True
 
         # 6) Terminal penalty (-20.0 on flip or fuel-out)
         terminated = bool(meas["terminated"])

@@ -612,8 +612,8 @@ def calibrate_physics_with_scipy(
     tgt_flat_g = float(np.clip(live_targets.get("flat_pitch_gas_deg_s", 11.2), 8.0, 18.0))
     tgt_flat_b = float(np.clip(live_targets.get("flat_pitch_brake_deg_s", -24.4), -42.0, -18.0))
     tgt_v_max = float(live_targets.get("flat_v_max_mps", 16.0))
-    tgt_v_flat_p50 = float(max(9.5, live_targets.get("flat_v_p50_mps", 10.0)))
-    tgt_v_up_p50 = float(max(6.5, live_targets.get("uphill_v_p50_mps", 7.5)))
+    tgt_v_flat_p50 = float(max(11.5, live_targets.get("flat_v_p50_mps", 11.5)))
+    tgt_v_up_p50 = float(max(10.0, live_targets.get("uphill_v_p50_mps", 10.0)))
     tgt_fuel_burn = float(live_targets.get("fuel_burn_per_second", 0.0415))
 
     # Parameters to optimize:
@@ -659,15 +659,15 @@ def calibrate_physics_with_scipy(
             + 1.5 * ((p["air_brake_ang_accel_deg_s2"] - tgt_air_b) / 35.0) ** 2
             + 1.2 * ((p["flat_pitch_gas_deg_s"] - tgt_flat_g) / 5.0) ** 2
             + 1.2 * ((p["flat_pitch_brake_deg_s"] - tgt_flat_b) / 8.0) ** 2
-            + 1.0 * ((p["flat_v_max_mps"] - tgt_v_max) / 2.0) ** 2
-            + 1.4 * ((p["flat_v_p50_mps"] - tgt_v_flat_p50) / 2.5) ** 2
-            + 1.6 * ((p["uphill_v_p50_mps"] - tgt_v_up_p50) / 2.5) ** 2
+            + 2.0 * ((p["flat_v_max_mps"] - tgt_v_max) / 1.5) ** 2
+            + 1.0 * ((p["flat_v_p50_mps"] - tgt_v_flat_p50) / 2.5) ** 2
+            + 1.0 * ((p["uphill_v_p50_mps"] - tgt_v_up_p50) / 2.5) ** 2
         )
         # Hard physical constraints: flat full-GAS must still lift front wheel within 1.5s,
         # 101 deg must flip, 70 deg must recover, and 18 deg uphill full-GAS should climb safely!
         if p["full_gas_lift_s"] is None or p["full_gas_lift_s"] > 1.6:
             loss += 25.0
-        if p["flat_v_max_mps"] < 14.5:
+        if p["flat_v_max_mps"] < 15.2:
             loss += 15.0
         if not p["coast_70_recovers"] or not p["coast_101_flips"]:
             loss += 20.0

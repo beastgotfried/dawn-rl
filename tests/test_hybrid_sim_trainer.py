@@ -368,3 +368,49 @@ def test_nosedive_non_gas_shaping_penalizes_coast_and_brake_not_gas() -> None:
     assert info_c["reward_nosedive_non_gas"] < 0.0
     assert info_b["reward_nosedive_non_gas"] < info_c["reward_nosedive_non_gas"]
     assert info_g["reward_nosedive_non_gas"] == 0.0
+
+
+def test_action_aware_stagnation_penalizes_planted_coast_and_brake_not_gas() -> None:
+    """When stagnant and planted, BRAKE > COAST > GAS (0.0) so no_progress_seconds pushes GAS."""
+    phys = load_physics_config(BLUE_PHYSICS_PATH)
+    env = SyntheticHcrEnv(
+        physics_config=phys,
+        reward_config_path=BLUE_REWARD_PATH,
+        telemetry_dim=TELEMETRY_V9_DIM,
+        engine="box2d",
+        mode="countryside_full",
+        domain_randomization=False,
+        action_delay=False,
+        telemetry_noise=False,
+        monotone_odometer=True,
+        low_progress_stall_cost_per_second=0.40,
+        low_progress_stall_grace_seconds=0.5,
+        seed=9,
+    )
+    env.reset()
+    # Hold planted at spawn until past stagnation grace
+    for _ in range(15):
+        env.step(0)
+    assert env._no_progress_seconds > env.low_progress_stall_grace_seconds
+    saved_max = env._max_hud_distance_m
+    saved_np = env._no_progress_seconds
+    saved_paid = env._low_progress_paid
+
+    def _restore_stagnant() -> None:
+        env.sim.chassis.position = (0.0, env.terrain.height(0.0) + 1.0)
+        env.sim.chassis.angle = 0.0
+        env.sim.chassis.linearVelocity = (0.0, 0.0)
+        env.sim.chassis.angularVelocity = 0.0
+        env._max_hud_distance_m = saved_max + 5.0
+        env._no_progress_seconds = saved_np
+        env._low_progress_paid = saved_paid
+
+    _restore_stagnant()
+    _, _, _, _, info_c = env.step(0)
+    _restore_stagnant()
+    _, _, _, _, info_b = env.step(2)
+    _restore_stagnant()
+    _, _, _, _, info_g = env.step(1)
+    assert info_c["reward_low_progress_stall"] < 0.0
+    assert info_b["reward_low_progress_stall"] < info_c["reward_low_progress_stall"]
+    assert info_g["reward_low_progress_stall"] == 0.0

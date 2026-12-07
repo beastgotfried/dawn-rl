@@ -170,6 +170,31 @@
       ],
       "ratchet_accepted": false,
       "policy_version": 1634
+    },
+    {
+      "cycle": 8,
+      "timestamp_utc": "2026-12-07T00:31:40Z",
+      "sim_updates": 400,
+      "sim_steps_per_update": 2048,
+      "calibration_before_loss": 36.7922,
+      "calibration_after_loss": 26.7791,
+      "gates_all_passed": true,
+      "completed_races": 5,
+      "median_m": 653.0,
+      "mean_m": 618.0,
+      "max_m": 690.0,
+      "flip_rate": 0.2,
+      "fuel_out_rate": 0.8,
+      "stagnation_episodes": 4,
+      "wheel_lift_nonzero_rate": 0.0657,
+      "bad_landing_ratio": 0.0577,
+      "planted_uphill_c_g_b": [
+        0.2427,
+        0.6977,
+        0.0597
+      ],
+      "ratchet_accepted": true,
+      "policy_version": 1634
     }
   ]
 }

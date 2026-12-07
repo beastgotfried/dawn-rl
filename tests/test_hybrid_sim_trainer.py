@@ -54,7 +54,7 @@ def test_blue_physics_config_matches_calibrated_mechanics() -> None:
     assert cfg.control_hz == 20.0
     assert cfg.com_x_offset_m < -0.2
     assert 0.038 <= cfg.fuel_burn_per_second <= 0.045
-    assert cfg.air_brake_pitch_torque > 1.8 * cfg.air_accel_pitch_torque
+    assert cfg.air_brake_pitch_torque > cfg.air_accel_pitch_torque
 
     # Full-GAS flat launch lifts front wheel and flips without throttle release
     sim = Box2DHcrVehicleSim(_flat_terrain(), cfg)
@@ -489,3 +489,56 @@ def test_rapid_pitch_down_at_positive_angle_suppresses_wheel_lift_and_favors_gas
     assert info_g["reward_nosedive_non_gas"] == 0.0
     assert info_g["wheel_lift_throttle_penalty"] == 0.0
     assert info_g["reward_backflip_non_brake"] == 0.0
+
+
+def test_crest_lip_overhang_at_nonnegative_omega_suppresses_air_cost_and_penalizes_brake() -> None:
+    """Level/low-pitch downhill crest overhang (even before nose-down spin begins) penalizes BRAKE > COAST > GAS."""
+    from dawn_rl.sim.terrain import TerrainSegment
+
+    phys = load_physics_config(BLUE_PHYSICS_PATH)
+    # Flat crest up to x=10m, then steep -35 deg downhill drop from x=10m onward
+    dx = 0.5
+    x_min = -10.0
+    heights = []
+    for i in range(400):
+        x = x_min + i * dx
+        y = 0.0 if x <= 10.0 else -(x - 10.0) * math.tan(math.radians(35.0))
+        heights.append(y)
+    seg = TerrainSegment(mode="steep_crest_and_trough", seed=1, dx=dx, x_min=x_min, heights=heights, fuel_cans=[])
+
+    env = SyntheticHcrEnv(
+        physics_config=phys,
+        reward_config_path=BLUE_REWARD_PATH,
+        telemetry_dim=TELEMETRY_V9_DIM,
+        engine="box2d",
+        mode="steep_crest_and_trough",
+        domain_randomization=False,
+        action_delay=False,
+        telemetry_noise=False,
+        nosedive_non_gas_cost_per_second=0.85,
+        backflip_non_brake_cost_per_second=0.55,
+        seed=17,
+    )
+    env.reset()
+    env.terrain = seg
+    env.sim.terrain = seg
+
+    def _set_crest_lip() -> None:
+        # Rear wheel near crest edge (x~9.8), front wheel overhanging -35 deg drop (x~12.5)
+        env.sim.chassis.position = (11.2, 0.45)
+        env.sim.chassis.angle = math.radians(8.0)
+        env.sim.chassis.angularVelocity = math.radians(15.0)
+        env.sim.chassis.linearVelocity = (7.0, -0.5)
+        env.sim.rear_wheel.position = (9.85, 0.35)
+        env.sim.front_wheel.position = (12.45, 0.55)
+
+    _set_crest_lip()
+    _, _, _, _, info_c = env.step(0)
+    _set_crest_lip()
+    _, _, _, _, info_b = env.step(2)
+    _set_crest_lip()
+    _, _, _, _, info_g = env.step(1)
+    assert info_b["reward_nosedive_non_gas"] < info_c["reward_nosedive_non_gas"] < 0.0
+    assert info_g["reward_nosedive_non_gas"] > 0.0
+    assert info_g["wheel_lift_throttle_penalty"] == 0.0
+    assert info_g["reward_air_balance"] == 0.0

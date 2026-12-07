@@ -19,6 +19,7 @@ import argparse
 from dataclasses import asdict, dataclass
 import hashlib
 import json
+import math
 from pathlib import Path
 import random
 import statistics
@@ -893,9 +894,18 @@ class FrozenVisualSyntheticTrainer:
     ) -> dict[str, Any]:
         out_dir = Path(self.config.output_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
-        for _ in range(self.config.updates):
+        base_group_lrs = [float(pg["lr"]) for pg in self.decision_optimizer.param_groups]
+        total_updates = max(1, int(self.config.updates))
+        for upd_idx in range(total_updates):
             if should_stop is not None and should_stop():
                 break
+            # Cosine LR decay (1.0 -> 0.15) so final updates integrate smoothly
+            # across all curriculum modes without single-episode tail oscillation.
+            if total_updates > 1:
+                frac = upd_idx / float(total_updates - 1)
+                lr_scale = 0.15 + 0.85 * 0.5 * (1.0 + math.cos(math.pi * frac))
+                for pg, base_lr in zip(self.decision_optimizer.param_groups, base_group_lrs):
+                    pg["lr"] = base_lr * lr_scale
             row = self.run_one_update()
             if on_update is not None:
                 on_update(row)

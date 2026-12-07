@@ -246,24 +246,24 @@ def generate_terrain(
     # Pre-sample localized hard features (ramps, steep climbs, double crests)
     features: list[tuple[float, float, float, str]] = []
     if chosen_mode == "steep_hill_climb_drills":
-        # Randomized concave dip -> steep +22..+38 deg climb -> crest drills
-        # matching real HCR1 360m / 519m hill geometry across diverse sizes and spacing.
+        # Randomized concave dip -> steep +24..+42 deg climb -> crest drills
+        # matching real HCR1 360m / 519m / 732m hill geometry across diverse sizes and spacing.
         cx = 16.0
         while cx < length_m - 40.0:
-            width = rng.uniform(13.0, 22.0)
-            amp = rng.uniform(7.5, 13.5) * dscale
+            width = rng.uniform(13.5, 21.0)
+            amp = rng.uniform(6.4, 10.5) * dscale
             features.append((cx, width, amp, "concave_steep_climb"))
-            cx += width * rng.uniform(1.8, 2.6) + rng.uniform(8.0, 18.0)
+            cx += width * rng.uniform(1.8, 2.5) + rng.uniform(8.0, 16.0)
     elif chosen_mode == "steep_crest_and_trough":
-        # Randomized steep +22..+38 deg climbs with sharp crest-to-drop V-troughs
-        # (broad procedural variation covering endo hazards; no fixed-distance memorization).
-        cx = 22.0
+        # Randomized steep +22..+40 deg climbs with sharp -24..-42 deg crest-to-drop V-troughs
+        # matching real HCR1 Countryside endo hazards without unclimbable 60 deg cliffs.
+        cx = 24.0
         while cx < length_m - 30.0:
             kind = rng.choice(["crest_drop_trough", "nosedive_trough", "steep_hill", "sharp_crest"])
-            width = rng.uniform(9.5, 18.0)
-            amp = rng.uniform(3.8, 7.2) * dscale
+            width = rng.uniform(12.5, 20.0)
+            amp = rng.uniform(2.6, 4.5) * dscale
             features.append((cx, width, amp, kind))
-            cx += rng.uniform(22.0, 38.0)
+            cx += rng.uniform(26.0, 42.0)
     elif chosen_mode == "hard_hills_500m":
         cx = 28.0
         while cx < length_m - 30.0:
@@ -282,10 +282,10 @@ def generate_terrain(
     elif chosen_mode == "double_crest_traps":
         cx = 26.0
         while cx < length_m - 30.0:
-            width = rng.uniform(7.5, 12.5)
-            amp = rng.uniform(2.2, 4.4) * dscale
+            width = rng.uniform(9.5, 14.5)
+            amp = rng.uniform(2.0, 3.6) * dscale
             features.append((cx, width, amp, "double_crest"))
-            cx += rng.uniform(24.0, 40.0)
+            cx += rng.uniform(26.0, 42.0)
     elif chosen_mode == "low_fuel_climbs":
         cx = 25.0
         while cx < length_m - 30.0:
@@ -529,7 +529,7 @@ def generate_terrain(
                 y += cumulative_grade
             for cx, width, amp, kind in features:
                 u = (x - cx) / width
-                if abs(u) > 2.6:
+                if abs(u) > 3.6:
                     continue
                 if kind == "steep_hill":
                     y += amp * math.exp(-u * u * 1.35)
@@ -538,9 +538,9 @@ def generate_terrain(
                 elif kind == "deep_dip":
                     y -= 0.85 * amp * math.exp(-u * u * 1.9)
                 elif kind == "concave_steep_climb":
-                    # Dip right before a steep sustained +22..+38 deg climb and smooth crest
+                    # Dip right before a steep sustained +24..+40 deg climb and smooth crest
                     dip = -0.18 * amp * math.exp(-((u + 1.05) * 2.2) ** 2)
-                    rise = amp * (0.5 + 0.5 * math.tanh(2.1 * u)) * math.exp(-max(0.0, u - 0.95) ** 2 * 0.45)
+                    rise = amp * (0.5 + 0.5 * math.tanh(2.1 * u)) * math.exp(-max(0.0, u - 0.95) ** 2 * 0.55)
                     y += dip + rise
                 elif kind == "nosedive_trough":
                     # Downhill drop straight into a steep uphill wall (tests mid-air nose-up recovery)

@@ -270,6 +270,36 @@ class SyntheticHcrEnv:
                         ang_pick = math.degrees(float(self.sim.state.theta))
                         wheelie_spawn_meta = (ang_pick, 0.0, spd_pick)
                         self._episode_time_limit_s = min(self.max_episode_seconds, 2.5)
+                elif (
+                    drill_roll < 0.78
+                    and self.terrain.mode in ("steep_crest_and_trough", "double_crest_traps")
+                ):
+                    # Short 2.0s high-angle rapid nose-slam recovery drills right before a
+                    # <= -20 deg drop crest so PPO practices instant GAS arrest and zero BRAKE.
+                    slam_xs: list[float] = []
+                    n_pts = len(self.terrain.heights)
+                    for idx_h in range(40, min(n_pts - 40, 1600), 2):
+                        xh = self.terrain.x_min + idx_h * self.terrain.dx
+                        if xh < 22.0:
+                            continue
+                        sa_h = self.terrain.slope_fit_deg(xh + 1.4, xh + 5.2)
+                        if sa_h <= -20.0:
+                            slam_xs.append(xh)
+                            if len(slam_xs) >= 32:
+                                break
+                    if slam_xs:
+                        x_pick = max(18.0, self._rng.choice(slam_xs) - self._rng.uniform(0.0, 1.5))
+                        ang_pick = self._rng.uniform(42.0, 62.0)
+                        om_pick = self._rng.uniform(-340.0, -180.0)
+                        spd_pick = self._rng.uniform(8.0, 11.5)
+                        self.sim.set_wheelie_pose(
+                            x_hill=x_pick,
+                            angle_deg=ang_pick,
+                            omega_deg_s=om_pick,
+                            speed_mps=spd_pick,
+                        )
+                        wheelie_spawn_meta = (ang_pick, om_pick, spd_pick)
+                        self._episode_time_limit_s = min(self.max_episode_seconds, 2.0)
         else:
             self.sim = HcrVehicleSim(self.terrain, active_physics)
         self._prev_distance_m = 0.0
@@ -485,11 +515,22 @@ class SyntheticHcrEnv:
         r_low_speed_brake = 0.0
         low_speed_brake_hit = False
         g_info = meas.get("ground") or {}
+        sl_u_raw = g_info.get("terrain_slope_under_deg")
+        sl_a_raw = g_info.get("terrain_slope_ahead_deg")
+        sl_u_stall = float(sl_u_raw) if sl_u_raw is not None else 0.0
+        sl_a_stall = float(sl_a_raw) if sl_a_raw is not None else 0.0
+        spd_stall = float(meas.get("speed_mps", 0.0))
+        steep_wall_reverse_escape = (
+            self._no_progress_seconds > 2.0
+            and spd_stall < 2.0
+            and (sl_u_stall >= 28.0 or sl_a_stall >= 32.0)
+        )
         if (
             self.grounded_low_speed_brake_cost_per_second > 0.0
             and action_int == 2
             and not meas["terminated"]
             and not bool(g_info.get("airborne"))
+            and not steep_wall_reverse_escape
         ):
             spd_mps = float(meas.get("speed_mps", 0.0))
             body_abs = abs(float(meas["body_angle_deg"]))
@@ -753,7 +794,9 @@ class SyntheticHcrEnv:
                     or (-20.0 <= body_deg_lp <= 38.0)
                 )
             )
-            if planted_stagnant:
+            if action_int == 2 and steep_wall_reverse_escape:
+                lp_mult = 0.0
+            elif planted_stagnant:
                 # Action-aware stagnation shaping: GAS escapes planted stalls; COAST/BRAKE sustain them.
                 lp_mult = 0.0 if action_int == 1 else (1.8 if action_int == 2 else 1.2)
             else:

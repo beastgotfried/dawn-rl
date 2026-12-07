@@ -1182,3 +1182,166 @@ def test_anchor_kl_mask_covers_steep_crest_lip_and_high_angle_nose_slam() -> Non
     assert float(w[21].item()) == 0.0
     assert float(w[22].item()) == 0.0
     assert float(w[23].item()) == 1.0
+
+
+def test_steep_wall_reverse_escape_unpenalized_after_stall_only() -> None:
+    """After >2.0s stall at <2.0 m/s on a steep wall (sU>=28 or sA>=32), BRAKE pays 0.0."""
+    phys = load_physics_config(BLUE_PHYSICS_PATH)
+    env = SyntheticHcrEnv(
+        physics_config=phys,
+        reward_config_path=BLUE_REWARD_PATH,
+        telemetry_dim=TELEMETRY_V9_DIM,
+        engine="box2d",
+        mode="steep_hill_climb_drills",
+        domain_randomization=False,
+        action_delay=False,
+        telemetry_noise=False,
+        monotone_odometer=True,
+        grounded_low_speed_brake_cost_per_second=0.45,
+        planted_uphill_coast_cost_per_second=1.05,
+        low_progress_stall_cost_per_second=0.55,
+        low_progress_stall_grace_seconds=1.2,
+        seed=51,
+    )
+    env.reset()
+
+    def _eval_stall(
+        *,
+        no_progress_s: float,
+        sl_u: float,
+        sl_a: float,
+        speed_mps: float,
+        action: int,
+        t_s: float,
+    ) -> dict:
+        env._max_hud_distance_m = 200.0
+        env._prev_distance_m = 200.0
+        env._no_progress_seconds = no_progress_s
+        env._low_progress_paid = 0.0
+        meas = {
+            "distance_m": 199.0,
+            "virtual_distance_m": 719.0,
+            "fuel_fraction": 0.80,
+            "body_angle_deg": sl_u,
+            "rpm_norm": 0.3,
+            "speed_mps": speed_mps,
+            "omega_deg_s": 0.0,
+            "rear_wheel_omega": 0.0,
+            "front_wheel_omega": 0.0,
+            "refuel_detected": False,
+            "terminated": False,
+            "termination_cause": None,
+            "outcome_observation_captured_at": t_s,
+            "ground": {
+                "ground_valid": True,
+                "rear_clearance_radii": 0.1,
+                "front_clearance_radii": 0.15,
+                "min_wheel_clearance_radii": 0.1,
+                "max_wheel_clearance_radii": 0.15,
+                "airborne": False,
+                "single_wheel_contact": False,
+                "terrain_slope_under_deg": sl_u,
+                "terrain_slope_ahead_deg": sl_a,
+                "valid_terrain_fraction": 1.0,
+            },
+        }
+        orig_step = env.sim.step_physics
+        env.sim.step_physics = lambda _act, _dt: dict(meas)
+        try:
+            _, _, _, _, info = env.step(action)
+        finally:
+            env.sim.step_physics = orig_step
+        return info
+
+    # 1) Stuck >2.0s on >=28 deg wall at <2.0 m/s: BRAKE pays 0 in both penalties; COAST still pays stall.
+    esc_b = _eval_stall(no_progress_s=2.4, sl_u=30.0, sl_a=36.0, speed_mps=0.1, action=2, t_s=3.0)
+    assert esc_b["reward_low_speed_brake"] == 0.0
+    assert esc_b["reward_low_progress_stall"] == 0.0
+    esc_c = _eval_stall(no_progress_s=2.4, sl_u=30.0, sl_a=36.0, speed_mps=0.1, action=0, t_s=3.05)
+    assert esc_c["reward_low_progress_stall"] < 0.0
+
+    # 2) Triggered via slope_ahead >= 32 deg while slope_under < 28 deg: BRAKE also pays 0.
+    esc_sa = _eval_stall(no_progress_s=2.4, sl_u=22.0, sl_a=34.0, speed_mps=0.2, action=2, t_s=3.10)
+    assert esc_sa["reward_low_speed_brake"] == 0.0
+    assert esc_sa["reward_low_progress_stall"] == 0.0
+
+    # 3) Stall <=2.0s on steep wall: normal brake penalties stay active.
+    early_b = _eval_stall(no_progress_s=1.5, sl_u=30.0, sl_a=36.0, speed_mps=0.1, action=2, t_s=3.15)
+    assert early_b["reward_low_speed_brake"] < 0.0
+    assert early_b["reward_low_progress_stall"] < 0.0
+
+    # 4) Stall >2.0s on gentler slope (<28 deg under and <32 deg ahead): normal brake penalties stay active.
+    gentle_b = _eval_stall(no_progress_s=2.4, sl_u=20.0, sl_a=24.0, speed_mps=0.1, action=2, t_s=3.20)
+    assert gentle_b["reward_low_speed_brake"] < 0.0
+    assert gentle_b["reward_low_progress_stall"] < 0.0
+
+    # 5) Moving >=2.0 m/s on steep wall: normal brake penalty stays active.
+    fast_b = _eval_stall(no_progress_s=2.4, sl_u=30.0, sl_a=36.0, speed_mps=3.0, action=2, t_s=3.25)
+    assert fast_b["reward_low_speed_brake"] < 0.0
+
+
+def test_garage_blue_all_envs_includes_steep_bowl_escape_weight() -> None:
+    """garage_blue_all_envs samples steep_bowl_escape near its 8% weight."""
+    from dawn_rl.sim.terrain import generate_terrain
+
+    counts: dict[str, int] = {}
+    n_samples = 500
+    for seed in range(1, n_samples + 1):
+        seg = generate_terrain("garage_blue_all_envs", seed=seed, length_m=120.0)
+        counts[seg.mode] = counts.get(seg.mode, 0) + 1
+    bowl_frac = counts.get("steep_bowl_escape", 0) / n_samples
+    assert 0.04 <= bowl_frac <= 0.14, f"expected ~0.08 steep_bowl_escape share, got {bowl_frac:.3f}"
+
+
+def test_high_angle_nose_slam_recovery_drill_spawn() -> None:
+    """High-angle crest nose-slam drill spawns with domain_randomization=True and never during eval."""
+    phys = load_physics_config(BLUE_PHYSICS_PATH)
+
+    # Eval mode (domain_randomization=False) must never spawn the 2.0s nose-slam drill.
+    eval_env = SyntheticHcrEnv(
+        physics_config=phys,
+        reward_config_path=BLUE_REWARD_PATH,
+        telemetry_dim=TELEMETRY_V9_DIM,
+        engine="box2d",
+        mode="steep_crest_and_trough",
+        max_episode_seconds=30.0,
+        domain_randomization=False,
+        action_delay=False,
+        telemetry_noise=False,
+        seed=101,
+    )
+    for _ in range(30):
+        _, info = eval_env.reset()
+        assert eval_env._episode_time_limit_s == 30.0
+        assert abs(float(info["body_angle_deg"])) < 15.0
+
+    # Training mode (domain_randomization=True) spawns the 2.0s high-angle nose-slam drill
+    # on both steep_crest_and_trough and double_crest_traps.
+    for drill_mode in ("steep_crest_and_trough", "double_crest_traps"):
+        train_env = SyntheticHcrEnv(
+            physics_config=phys,
+            reward_config_path=BLUE_REWARD_PATH,
+            telemetry_dim=TELEMETRY_V9_DIM,
+            engine="box2d",
+            mode=drill_mode,
+            max_episode_seconds=30.0,
+            domain_randomization=True,
+            action_delay=False,
+            telemetry_noise=False,
+            seed=202,
+        )
+        saw_slam_drill = False
+        for _ in range(120):
+            tel, info = train_env.reset()
+            if math.isclose(train_env._episode_time_limit_s, 2.0, abs_tol=1e-6):
+                saw_slam_drill = True
+                ang = float(info["body_angle_deg"])
+                om = float(info["omega_deg_s"])
+                lin_spd = math.hypot(*train_env.sim.chassis.linearVelocity)
+                assert 42.0 <= ang <= 62.0
+                assert -340.0 <= om <= -180.0
+                assert 8.0 <= lin_spd <= 11.5
+                assert float(tel[2]) <= -0.95  # primed negative angular velocity in telemetry
+                assert not bool(info["terminated"])
+                break
+        assert saw_slam_drill, f"expected high-angle nose-slam drill spawn in {drill_mode}"

@@ -450,3 +450,42 @@ def test_backflip_non_brake_shaping_penalizes_coast_and_gas_not_brake() -> None:
     assert info_c["reward_backflip_non_brake"] < 0.0
     assert info_g["reward_backflip_non_brake"] < info_c["reward_backflip_non_brake"]
     assert info_b["reward_backflip_non_brake"] == 0.0
+
+
+def test_rapid_pitch_down_at_positive_angle_suppresses_wheel_lift_and_favors_gas() -> None:
+    """Rapid forward pitch-over (e.g. +25 deg, -180 deg/s) suppresses GAS wheel-lift penalty and penalizes BRAKE > COAST > GAS."""
+    phys = load_physics_config(BLUE_PHYSICS_PATH)
+    env = SyntheticHcrEnv(
+        physics_config=phys,
+        reward_config_path=BLUE_REWARD_PATH,
+        telemetry_dim=TELEMETRY_V9_DIM,
+        engine="box2d",
+        mode="steep_crest_and_trough",
+        domain_randomization=False,
+        action_delay=False,
+        telemetry_noise=False,
+        nosedive_non_gas_cost_per_second=0.85,
+        backflip_non_brake_cost_per_second=0.55,
+        seed=13,
+    )
+    env.reset()
+
+    def _set_rapid_pitch_down() -> None:
+        env.sim.chassis.position = (5.0, 12.0)
+        env.sim.chassis.angle = math.radians(25.0)
+        env.sim.chassis.angularVelocity = math.radians(-180.0)
+        env.sim.chassis.linearVelocity = (8.0, -0.5)
+        env.sim.rear_wheel.position = (3.9, 11.1)
+        env.sim.front_wheel.position = (6.1, 12.1)
+
+    _set_rapid_pitch_down()
+    _, _, _, _, info_c = env.step(0)
+    _set_rapid_pitch_down()
+    _, _, _, _, info_b = env.step(2)
+    _set_rapid_pitch_down()
+    _, _, _, _, info_g = env.step(1)
+    assert info_c["reward_nosedive_non_gas"] < 0.0
+    assert info_b["reward_nosedive_non_gas"] < info_c["reward_nosedive_non_gas"]
+    assert info_g["reward_nosedive_non_gas"] == 0.0
+    assert info_g["wheel_lift_throttle_penalty"] == 0.0
+    assert info_g["reward_backflip_non_brake"] == 0.0

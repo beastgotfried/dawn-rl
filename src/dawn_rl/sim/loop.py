@@ -607,20 +607,20 @@ def calibrate_physics_with_scipy(
 
     # Clamp live calibration targets to physically plausible Garage Blue ranges so
     # bounce spikes or stall-heavy runs cannot distort Box2D torque / wheelie physics.
-    tgt_air_g = float(np.clip(live_targets.get("air_gas_ang_accel_deg_s2", 81.5), 80.0, 220.0))
+    tgt_air_g = float(np.clip(live_targets.get("air_gas_ang_accel_deg_s2", 81.5), 80.0, 260.0))
     tgt_air_b = float(np.clip(live_targets.get("air_brake_ang_accel_deg_s2", -184.7), -240.0, -130.0))
     tgt_flat_g = float(np.clip(live_targets.get("flat_pitch_gas_deg_s", 11.2), 8.0, 18.0))
     tgt_flat_b = float(np.clip(live_targets.get("flat_pitch_brake_deg_s", -24.4), -42.0, -18.0))
     tgt_v_max = float(live_targets.get("flat_v_max_mps", 16.0))
     tgt_v_flat_p50 = float(max(11.5, live_targets.get("flat_v_p50_mps", 11.5)))
-    tgt_v_up_p50 = float(max(10.0, live_targets.get("uphill_v_p50_mps", 10.0)))
+    tgt_v_up_p50 = float(max(7.5, live_targets.get("uphill_v_p50_mps", 7.5)))
     tgt_fuel_burn = float(live_targets.get("fuel_burn_per_second", 0.0415))
 
     # Parameters to optimize:
     # [air_accel_pitch_torque, air_brake_pitch_torque, ground_drive_pitch_scale,
     #  ground_brake_pitch_scale, base_max_wheel_speed_mps, motor_torque_scale, rolling_resistance]
     bounds = [
-        (1.8, 5.5),     # air_accel_pitch_torque
+        (1.8, 6.5),     # air_accel_pitch_torque
         (7.5, 13.0),    # air_brake_pitch_torque
         (1.4, 2.3),     # ground_drive_pitch_scale
         (0.18, 0.50),   # ground_brake_pitch_scale
@@ -629,7 +629,7 @@ def calibrate_physics_with_scipy(
         (0.50, 1.15),   # rolling_resistance
     ]
     x0 = np.array([
-        min(5.5, max(1.8, base_cfg.air_accel_pitch_torque)),
+        min(6.5, max(1.8, base_cfg.air_accel_pitch_torque)),
         min(13.0, max(7.5, base_cfg.air_brake_pitch_torque)),
         min(2.3, max(1.4, base_cfg.ground_drive_pitch_scale)),
         min(0.50, max(0.18, base_cfg.ground_brake_pitch_scale)),
@@ -721,10 +721,10 @@ def calibrate_physics_with_scipy(
     updated["sim_shaping"] = {
         "monotone_odometer": True,
         "grounded_low_speed_brake_cost_per_second": lsb_cost,
-        "planted_uphill_coast_cost_per_second": 0.55,
-        "nosedive_non_gas_cost_per_second": 0.60,
-        "backflip_non_brake_cost_per_second": 0.70,
-        "low_progress_stall_cost_per_second": stag_cost,
+        "planted_uphill_coast_cost_per_second": 0.70,
+        "nosedive_non_gas_cost_per_second": 0.85,
+        "backflip_non_brake_cost_per_second": 0.55,
+        "low_progress_stall_cost_per_second": max(stag_cost, 0.40),
     }
     updated["scipy_calibration"] = {
         "method": "Powell",
@@ -781,6 +781,7 @@ def verify_sim_checkpoint_gates(
     planted_steep_uphill_idx: list[int] = []
     wheel_lift_idx: list[int] = []
     nosedive_idx: list[int] = []
+    crest_pitchdown_idx: list[int] = []
     critical_backflip_idx: list[int] = []
     flat_grounded_idx: list[int] = []
     stagnation_idx: list[int] = []
@@ -822,6 +823,7 @@ def verify_sim_checkpoint_gates(
                 tt = t.get("decision_observation_captured_at")
                 dd = t.get("distance_m")
                 sl = t.get("terrain_slope_under_deg")
+                sl_a = t.get("terrain_slope_ahead_deg")
                 fc = t.get("front_clearance_radii")
                 pvt = t.get("pitch_vs_terrain_deg")
                 ang = t.get("body_angle_deg")
@@ -857,6 +859,25 @@ def verify_sim_checkpoint_gates(
                     )
                 ):
                     critical_backflip_idx.append(idx)
+                if (
+                    ang is not None
+                    and dang_gate is not None
+                    and (
+                        (
+                            -25.0 <= float(ang) <= 35.0
+                            and dang_gate <= -100.0
+                        )
+                        or (
+                            -22.0 < float(ang) <= 26.0
+                            and dang_gate <= -30.0
+                            and (
+                                (sl_a is not None and float(sl_a) <= -12.0)
+                                or (sl is not None and float(sl) <= -10.0)
+                            )
+                        )
+                    )
+                ):
+                    crest_pitchdown_idx.append(idx)
                 downhill_crest = (
                     ang is not None and float(ang) < 16.0
                     and sl is not None and float(sl) <= -10.0
@@ -922,6 +943,7 @@ def verify_sim_checkpoint_gates(
     stag_probs = _eval_slice(t_sim.model, stagnation_idx)
     wl_probs = _eval_slice(t_sim.model, wheel_lift_idx)
     nd_probs = _eval_slice(t_sim.model, nosedive_idx)
+    cpd_probs = _eval_slice(t_sim.model, crest_pitchdown_idx)
     bf_probs = _eval_slice(t_sim.model, critical_backflip_idx)
     flat_probs = _eval_slice(t_sim.model, flat_grounded_idx)
 
@@ -1002,7 +1024,7 @@ def verify_sim_checkpoint_gates(
             "probs_c_g_b": steep_planted_probs,
         },
         "stagnation_gas_gt_brake": {
-            "passed": bool((not stagnation_idx) or (stag_probs[1] > stag_probs[2])),
+            "passed": bool((not stagnation_idx) or (stag_probs[1] >= 0.58 and stag_probs[1] > stag_probs[2])),
             "count": len(stagnation_idx),
             "probs_c_g_b": stag_probs,
         },
@@ -1019,6 +1041,14 @@ def verify_sim_checkpoint_gates(
             ),
             "count": len(nosedive_idx),
             "probs_c_g_b": nd_probs,
+        },
+        "crest_drop_pitchdown_gas_gt_brake": {
+            "passed": bool(
+                (not crest_pitchdown_idx)
+                or (cpd_probs[1] > cpd_probs[2] and cpd_probs[1] >= 0.42 and cpd_probs[2] <= 0.22)
+            ),
+            "count": len(crest_pitchdown_idx),
+            "probs_c_g_b": cpd_probs,
         },
         "uphill_coast_available": {
             "passed": bool((not wheel_lift_idx) or (wl_probs[0] >= 0.20)),

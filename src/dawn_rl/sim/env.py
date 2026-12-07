@@ -83,7 +83,7 @@ class SyntheticHcrEnv:
         nosedive_non_gas_cost_per_second: float = 0.0,
         backflip_non_brake_cost_per_second: float = 0.0,
         low_progress_stall_cost_per_second: float = 0.0,
-        low_progress_stall_grace_seconds: float = 2.5,
+        low_progress_stall_grace_seconds: float = 1.2,
         low_progress_stall_episode_cap: float = 3.0,
         seed: int = 42,
     ) -> None:
@@ -305,14 +305,32 @@ class SyntheticHcrEnv:
         )
         r_topple = float(t_info.get("reward_topple_risk", 0.0))
 
-        # 5) Exact v8/v9 AirBalanceTracker (mid-air pitch vs terrain + touchdown + wheel-lift throttle gate)
+        # 5) Exact v8/v9 AirBalanceTracker (mid-air pitch vs terrain + touchdown + wheel-lift throttle gate).
+        # Suppress wheel-lift GAS penalty when GAS is actively arresting a rapid
+        # nose-down pitch-over or stabilizing a steep downhill crest drop.
+        g_pre = meas.get("ground") or {}
+        body_deg_pre = float(meas["body_angle_deg"])
+        omega_pre = float(meas.get("omega_deg_s", 0.0))
+        sl_u_pre = g_pre.get("terrain_slope_under_deg")
+        sl_a_pre = g_pre.get("terrain_slope_ahead_deg")
+        gas_pitch_down_recovery = action_int == 1 and (
+            (omega_pre <= -40.0 and body_deg_pre <= 42.0)
+            or (
+                body_deg_pre < 28.0
+                and (
+                    (sl_u_pre is not None and float(sl_u_pre) <= -10.0)
+                    or (sl_a_pre is not None and float(sl_a_pre) <= -14.0)
+                )
+            )
+        )
+        air_action = 0 if gas_pitch_down_recovery else action_int
         a_info = self.air_tracker.observe(
             meas["body_angle_deg"],
             meas["ground"],
             meas["outcome_observation_captured_at"],
             contiguous=True,
             eligible=not meas["terminated"],
-            action=action_int,
+            action=air_action,
         )
         r_air = float(a_info.get("reward_air_balance", 0.0))
         # P0-3 fix: match live_training.py:1347-1350 (phase == "touchdown" and penalty > 0.0)
@@ -363,24 +381,24 @@ class SyntheticHcrEnv:
                 sl_u >= 10.0
                 and spd_mps < 7.5
                 and body_abs < 55.0
-                and fc_r < 0.75
-                and (pvt_d is None or abs(float(pvt_d)) < 12.0)
+                and fc_r < 0.85
+                and (pvt_d is None or abs(float(pvt_d)) < 15.0)
             )
             planted_slow_crawl_coast = (
                 sl_u >= 0.0
                 and spd_mps < 4.5
                 and body_abs < 45.0
-                and fc_r < 0.65
-                and (pvt_d is None or abs(float(pvt_d)) < 10.0)
+                and fc_r < 0.70
+                and (pvt_d is None or abs(float(pvt_d)) < 12.0)
             )
             if planted_uphill_coast:
                 r_uphill_coast = -self.planted_uphill_coast_cost_per_second * control_dt
             elif planted_slow_crawl_coast:
                 r_uphill_coast = -0.5 * self.planted_uphill_coast_cost_per_second * control_dt
 
-        # Penalize COAST/BRAKE during active recoverable forward nosedives so the
-        # telemetry encoder breaks pose_cos / single_wheel_contact symmetry and
-        # reliably pulls the nose up with GAS before trough endo flips build.
+        # Penalize COAST/BRAKE during active recoverable forward nosedives,
+        # rapid nose-down spins (even while body angle is still positive), and
+        # downhill crest-drop pitch-overs so GAS arrests forward endo flips early.
         r_nosedive_non_gas = 0.0
         if (
             self.nosedive_non_gas_cost_per_second > 0.0
@@ -388,8 +406,11 @@ class SyntheticHcrEnv:
             and not meas["terminated"]
         ):
             body_deg = float(meas["body_angle_deg"])
+            omega_deg_s = float(meas.get("omega_deg_s", 0.0))
             rc_r = float(g_info.get("rear_clearance_radii", 0.0))
             fc_r = float(g_info.get("front_clearance_radii", 0.0))
+            sl_u_nd = g_info.get("terrain_slope_under_deg")
+            sl_a_nd = g_info.get("terrain_slope_ahead_deg")
             pvt_d = a_info.get("pitch_vs_terrain_deg")
             active_nosedive = (
                 (-85.0 <= body_deg <= -22.0)
@@ -398,13 +419,28 @@ class SyntheticHcrEnv:
                     or (rc_r >= 1.15 and fc_r < 1.2)
                 )
             )
-            if active_nosedive:
+            rapid_pitch_down = (
+                (-85.0 <= body_deg <= 38.0)
+                and omega_deg_s <= -110.0
+            )
+            crest_drop_pitch_down = (
+                (-22.0 < body_deg <= 26.0)
+                and omega_deg_s <= -30.0
+                and (
+                    (sl_a_nd is not None and float(sl_a_nd) <= -12.0)
+                    or (sl_u_nd is not None and float(sl_u_nd) <= -10.0)
+                )
+            )
+            if rapid_pitch_down:
+                mult = 2.5 if action_int == 2 else 1.0
+                r_nosedive_non_gas = -mult * self.nosedive_non_gas_cost_per_second * control_dt
+            elif active_nosedive or crest_drop_pitch_down:
                 mult = 2.0 if action_int == 2 else 1.0
                 r_nosedive_non_gas = -mult * self.nosedive_non_gas_cost_per_second * control_dt
 
         # Symmetric counterpart: penalize passive COAST and pitch-amplifying GAS during
-        # active backflip-onset or airborne nose-up excursions so BRAKE retains decisive
-        # pitch-down authority even when front-wheel clearance is occluded.
+        # true backflip-onset excursions (never overlapping normal +32..+42 deg climbs
+        # or already-recovering nose-down motion).
         r_backflip_non_brake = 0.0
         if (
             self.backflip_non_brake_cost_per_second > 0.0
@@ -415,20 +451,20 @@ class SyntheticHcrEnv:
             omega_deg_s = float(meas.get("omega_deg_s", 0.0))
             pvt_d = a_info.get("pitch_vs_terrain_deg")
             critical_high_pitch = (
-                (60.0 <= body_deg <= 115.0)
-                and omega_deg_s >= -15.0
-                and (body_deg >= 65.0 or pvt_d is None or float(pvt_d) >= 18.0)
+                (62.0 <= body_deg <= 115.0)
+                and omega_deg_s >= 0.0
+                and (body_deg >= 66.0 or pvt_d is None or float(pvt_d) >= 20.0)
             )
             rapid_pitch_up = (
-                (40.0 <= body_deg <= 115.0)
-                and omega_deg_s >= 65.0
-                and (pvt_d is None or float(pvt_d) >= 16.0)
+                (48.0 <= body_deg <= 115.0)
+                and omega_deg_s >= 80.0
+                and (pvt_d is None or float(pvt_d) >= 20.0)
             )
             air_nose_up = (
                 bool(g_info.get("airborne"))
-                and (32.0 <= body_deg <= 115.0)
-                and omega_deg_s >= 20.0
-                and (pvt_d is None or float(pvt_d) >= 18.0)
+                and (42.0 <= body_deg <= 115.0)
+                and omega_deg_s >= 35.0
+                and (pvt_d is None or float(pvt_d) >= 22.0)
             )
             if critical_high_pitch or rapid_pitch_up or air_nose_up:
                 mult = 1.8 if action_int == 1 else 1.0
@@ -442,14 +478,15 @@ class SyntheticHcrEnv:
             and self._no_progress_seconds > self.low_progress_stall_grace_seconds
         ):
             stagnation_hit = True
-            body_abs_lp = abs(float(meas["body_angle_deg"]))
+            body_deg_lp = float(meas["body_angle_deg"])
+            body_abs_lp = abs(body_deg_lp)
             fc_lp = float(g_info.get("front_clearance_radii", 0.0))
-            planted_stagnant = (not bool(g_info.get("airborne"))) and fc_lp < 0.85 and body_abs_lp < 55.0
+            planted_stagnant = (not bool(g_info.get("airborne"))) and fc_lp < 1.0 and body_abs_lp < 58.0
             if planted_stagnant:
                 # Action-aware stagnation shaping: GAS escapes planted stalls; COAST/BRAKE sustain them.
-                lp_mult = 0.0 if action_int == 1 else (1.5 if action_int == 2 else 1.0)
+                lp_mult = 0.0 if action_int == 1 else (1.8 if action_int == 2 else 1.2)
             else:
-                lp_mult = 0.25
+                lp_mult = 0.0 if (action_int == 1 and body_deg_lp < 55.0) else 0.25
             rem_lp = max(0.0, self.low_progress_stall_episode_cap - self._low_progress_paid)
             lp_cost = min(rem_lp, lp_mult * self.low_progress_stall_cost_per_second * control_dt)
             if lp_cost > 0.0:

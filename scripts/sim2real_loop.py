@@ -336,21 +336,21 @@ def run_cycle(
         difficulty_scale=1.0,
         domain_randomization=True,
         domain_randomization_strength=0.16,
-        learning_rate=1.0e-4,
+        learning_rate=1.2e-4,
         gamma=0.996,
         entropy_coef=0.0060,
-        beta_anchor_kl=0.025,
+        beta_anchor_kl=0.015,
         beta_tel_l2=5.0e-4,
-        max_telemetry_norm=14.0,
+        max_telemetry_norm=15.0,
         visual_prior_scale=1.0,
         visual_bank_sample_blend=0.5,
         visual_feature_noise_std=0.06,
         monotone_odometer=bool(shaping.get("monotone_odometer", True)),
         grounded_low_speed_brake_cost_per_second=float(shaping.get("grounded_low_speed_brake_cost_per_second", 0.35)),
-        planted_uphill_coast_cost_per_second=float(shaping.get("planted_uphill_coast_cost_per_second", 0.55)),
-        nosedive_non_gas_cost_per_second=float(shaping.get("nosedive_non_gas_cost_per_second", 0.60)),
-        backflip_non_brake_cost_per_second=float(shaping.get("backflip_non_brake_cost_per_second", 0.70)),
-        low_progress_stall_cost_per_second=float(shaping.get("low_progress_stall_cost_per_second", 0.25)),
+        planted_uphill_coast_cost_per_second=float(shaping.get("planted_uphill_coast_cost_per_second", 0.70)),
+        nosedive_non_gas_cost_per_second=float(shaping.get("nosedive_non_gas_cost_per_second", 0.85)),
+        backflip_non_brake_cost_per_second=float(shaping.get("backflip_non_brake_cost_per_second", 0.55)),
+        low_progress_stall_cost_per_second=float(shaping.get("low_progress_stall_cost_per_second", 0.40)),
         detach_value_from_telemetry=True,
         freeze_policy_head=True,
         policy_head_lr_scale=0.15,
@@ -380,7 +380,7 @@ def run_cycle(
     sim_report = trainer.train(on_update=_log)
     sim_ckpt = Path(sim_report["final_checkpoint"])
 
-    print(f"\n=== CYCLE {cycle_num:03d} | Step 3b: Executable 11-Gate Pre-Deployment Verification ===", flush=True)
+    print(f"\n=== CYCLE {cycle_num:03d} | Step 3b: Executable 12-Gate Pre-Deployment Verification ===", flush=True)
     gate_events = [Path(p) for p in anchor_events.split(",") if p]
     gate_report = verify_sim_checkpoint_gates(
         sim_ckpt,

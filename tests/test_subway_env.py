@@ -260,3 +260,62 @@ def test_sim_env_check_env_and_sim_to_real_dqn_transfer(tmp_path: Path) -> None:
     act, _ = loaded.predict(obs, deterministic=True)
     assert live_env.action_space.contains(int(act))
     live_env.close()
+
+
+def test_option_b_record_bot_and_bc_pretrain_ppo_and_dqn(tmp_path: Path) -> None:
+    from stable_baselines3 import DQN, PPO
+    from dawn_rl.subway import record_demonstrations, train_behavior_cloning
+
+    cfg = _fast_config(grayscale=False)
+    env = SubwaySurfersEnv(
+        config=cfg,
+        backend=FakeSubwayBackend(crash_after_steps=8),
+        sleep_fn=lambda _s: None,
+    )
+    demo_path = tmp_path / "demos.npz"
+    rec = record_demonstrations(
+        cfg,
+        output_path=demo_path,
+        source="bot",
+        episodes=3,
+        min_survival_seconds=0.0,
+        env=env,
+    )
+    assert rec["kept_episodes"] == 3
+    assert rec["total_transitions"] >= 12
+    assert demo_path.is_file()
+
+    # BC into PPO CnnPolicy with horizontal-flip augmentation
+    ppo_out = tmp_path / "bc_ppo.zip"
+    res_ppo = train_behavior_cloning(
+        [demo_path],
+        cfg,
+        output_model_path=ppo_out,
+        algo="ppo",
+        epochs=3,
+        batch_size=8,
+        device="cpu",
+    )
+    assert Path(res_ppo.saved_model).is_file()
+    assert res_ppo.num_augmented_samples == 2 * res_ppo.num_samples
+    reloaded_ppo = PPO.load(res_ppo.saved_model, device="cpu")
+    obs, _ = env.reset()
+    a_ppo, _ = reloaded_ppo.predict(obs, deterministic=True)
+    assert env.action_space.contains(int(a_ppo))
+
+    # BC into DQN CnnPolicy
+    dqn_out = tmp_path / "bc_dqn.zip"
+    res_dqn = train_behavior_cloning(
+        [demo_path],
+        cfg,
+        output_model_path=dqn_out,
+        algo="dqn",
+        epochs=3,
+        batch_size=8,
+        device="cpu",
+    )
+    assert Path(res_dqn.saved_model).is_file()
+    reloaded_dqn = DQN.load(res_dqn.saved_model, device="cpu")
+    a_dqn, _ = reloaded_dqn.predict(obs, deterministic=True)
+    assert env.action_space.contains(int(a_dqn))
+    env.close()

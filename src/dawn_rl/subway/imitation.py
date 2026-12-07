@@ -1,0 +1,476 @@
+"""Option B: Demonstration recording (vision bot or live human) and Behavior Cloning into SB3."""
+from __future__ import annotations
+
+from collections import deque
+from dataclasses import dataclass
+import json
+from pathlib import Path
+import re
+import subprocess
+import threading
+import time
+from typing import Any
+
+import numpy as np
+import torch
+import torch.nn.functional as F
+
+from .config import SubwayEnvConfig
+from .env import ACTION_NAMES, SubwayAction, SubwaySurfersEnv
+from .features import extract_lane_grid
+from .vision import SubwayScreenState, preprocess_observation
+
+# Horizontal flip permutation for Discrete(5): NOOP->NOOP, LEFT<->RIGHT, JUMP->JUMP, ROLL->ROLL
+_HFLIP_ACTION_MAP = np.array([0, 2, 1, 3, 4], dtype=np.int64)
+
+
+class SubwayVisionBot:
+    """Fast heuristic Subway Surfers demonstrator operating directly on live 540x1200 frames."""
+
+    def __init__(self, *, action_cooldown_steps: int = 2) -> None:
+        self._cooldown_steps = max(1, action_cooldown_steps)
+        self._steps_since_move = 99
+        self._tracked_lane = 1
+
+    def reset(self) -> None:
+        self._steps_since_move = 99
+        self._tracked_lane = 1
+
+    def act(self, rgb: np.ndarray) -> int:
+        summary = extract_lane_grid(rgb, fallback_lane=self._tracked_lane)
+        lane = summary.estimated_lane
+        self._tracked_lane = lane
+        grid = summary.grid  # (3, 6, 4): [train, low_bar, high_bar, coin]
+        self._steps_since_move += 1
+
+        # Compute lane danger score weighted toward near/mid depths (d=0..3)
+        near_train = float(max(grid[lane, 0, 0], grid[lane, 1, 0], 0.85 * grid[lane, 2, 0]))
+        near_low_bar = float(max(grid[lane, 0, 1], grid[lane, 1, 1]))
+        near_high_bar = float(max(grid[lane, 0, 2], grid[lane, 1, 2]))
+
+        # 1. Immediate barrier in current lane: jump low barrier, roll under high barrier
+        if near_low_bar >= 0.30 and near_low_bar >= near_high_bar and self._steps_since_move >= self._cooldown_steps:
+            self._steps_since_move = 0
+            return int(SubwayAction.JUMP)
+        if near_high_bar >= 0.30 and near_high_bar > near_low_bar and self._steps_since_move >= self._cooldown_steps:
+            self._steps_since_move = 0
+            return int(SubwayAction.ROLL)
+
+        # 2. Train blocking current lane ahead -> pick safest adjacent lane
+        if near_train >= 0.38 and self._steps_since_move >= self._cooldown_steps:
+            def _lane_cost(l: int) -> float:
+                tr = 1.6 * float(grid[l, 0, 0]) + 1.3 * float(grid[l, 1, 0]) + 0.9 * float(grid[l, 2, 0]) + 0.4 * float(grid[l, 3, 0])
+                bar = 0.8 * float(max(grid[l, 0, 1], grid[l, 0, 2], grid[l, 1, 1], grid[l, 1, 2]))
+                coins = 0.15 * float(grid[l, 1:4, 3].mean())
+                return tr + bar - coins
+
+            candidates: list[tuple[float, int, int]] = []
+            if lane > 0:
+                candidates.append((_lane_cost(lane - 1), lane - 1, int(SubwayAction.LEFT)))
+            if lane < 2:
+                candidates.append((_lane_cost(lane + 1), lane + 1, int(SubwayAction.RIGHT)))
+            candidates.sort(key=lambda item: item[0])
+            if candidates and candidates[0][0] < _lane_cost(lane) - 0.12:
+                self._tracked_lane = candidates[0][1]
+                self._steps_since_move = 0
+                return candidates[0][2]
+            # Fallback if both sides look busy: jump to clear low obstacles or try least bad side
+            if candidates:
+                self._tracked_lane = candidates[0][1]
+                self._steps_since_move = 0
+                return candidates[0][2]
+            self._steps_since_move = 0
+            return int(SubwayAction.JUMP)
+
+        return int(SubwayAction.NOOP)
+
+
+class HumanSwipeListener:
+    """Reads real touch swipes from `adb shell getevent -l` while the user plays live."""
+
+    _RE_ABS = re.compile(r"(ABS_MT_POSITION_X|ABS_MT_POSITION_Y|ABS_MT_TRACKING_ID)\s+([0-9a-fA-F]+)")
+
+    def __init__(self, serial: str = "emulator-5554", min_delta_raw: int = 1200) -> None:
+        self.serial = serial
+        self.min_delta_raw = min_delta_raw
+        self._queue: deque[tuple[float, int]] = deque(maxlen=64)
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._proc: subprocess.Popen[str] | None = None
+        self._thread: threading.Thread | None = None
+
+    def start(self) -> None:
+        self._stop.clear()
+        self._proc = subprocess.Popen(
+            ["adb", "-s", self.serial, "shell", "getevent", "-l"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            bufsize=1,
+        )
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+
+    def _run(self) -> None:
+        assert self._proc is not None and self._proc.stdout is not None
+        active = False
+        x0 = y0 = x1 = y1 = None
+        for line in self._proc.stdout:
+            if self._stop.is_set():
+                break
+            m = self._RE_ABS.search(line)
+            if not m:
+                continue
+            code, val_hex = m.group(1), m.group(2)
+            val = int(val_hex, 16)
+            if code == "ABS_MT_TRACKING_ID":
+                if val == 0xFFFFFFFF:
+                    if active and x0 is not None and y0 is not None and x1 is not None and y1 is not None:
+                        dx = x1 - x0
+                        dy = y1 - y0
+                        if max(abs(dx), abs(dy)) >= self.min_delta_raw:
+                            if abs(dx) >= abs(dy):
+                                act = int(SubwayAction.RIGHT if dx > 0 else SubwayAction.LEFT)
+                            else:
+                                act = int(SubwayAction.ROLL if dy > 0 else SubwayAction.JUMP)
+                            with self._lock:
+                                self._queue.append((time.monotonic(), act))
+                    active = False
+                    x0 = y0 = x1 = y1 = None
+                else:
+                    active = True
+                    x0 = y0 = x1 = y1 = None
+            elif code == "ABS_MT_POSITION_X" and active:
+                if x0 is None:
+                    x0 = val
+                x1 = val
+            elif code == "ABS_MT_POSITION_Y" and active:
+                if y0 is None:
+                    y0 = val
+                y1 = val
+
+    def pop_recent_action(self, max_age_seconds: float = 0.25) -> int:
+        now = time.monotonic()
+        with self._lock:
+            while self._queue and (now - self._queue[0][0]) > max_age_seconds:
+                self._queue.popleft()
+            if self._queue:
+                return self._queue.popleft()[1]
+        return int(SubwayAction.NOOP)
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._proc is not None:
+            try:
+                self._proc.terminate()
+                self._proc.wait(timeout=2.0)
+            except Exception:
+                try:
+                    self._proc.kill()
+                except Exception:
+                    pass
+            self._proc = None
+
+
+@dataclass(frozen=True)
+class BCResult:
+    saved_model: str
+    algo: str
+    obs_mode: str
+    num_samples: int
+    num_augmented_samples: int
+    epochs: int
+    train_loss: float
+    val_loss: float
+    val_accuracy: float
+    val_non_noop_accuracy: float
+    class_counts: dict[str, int]
+    wall_seconds: float
+
+
+def record_demonstrations(
+    config: SubwayEnvConfig,
+    *,
+    output_path: str | Path,
+    source: str = "bot",
+    episodes: int = 10,
+    min_survival_seconds: float = 0.0,
+    max_steps_per_episode: int = 600,
+    serial: str = "emulator-5554",
+    env: SubwaySurfersEnv | None = None,
+) -> dict[str, Any]:
+    """Record live Subway Surfers trajectories (RGB pixel stacks + actions) to an .npz dataset."""
+    out_file = Path(output_path)
+    out_file.parent.mkdir(parents=True, exist_ok=True)
+    owns_env = env is None
+    if env is None:
+        env = SubwaySurfersEnv(config=config)
+
+    all_obs: list[np.ndarray] = []
+    all_actions: list[int] = []
+    all_ep_ids: list[int] = []
+    kept_episodes: list[dict[str, Any]] = []
+    dropped_episodes = 0
+
+    bot = SubwayVisionBot() if source == "bot" else None
+    listener = HumanSwipeListener(serial=serial) if source == "human" else None
+    if listener is not None:
+        listener.start()
+
+    try:
+        ep_idx = 0
+        attempts = 0
+        max_attempts = max(episodes * 3, episodes + 5)
+        while ep_idx < episodes and attempts < max_attempts:
+            attempts += 1
+            if source == "bot":
+                assert bot is not None
+                bot.reset()
+                obs, info = env.reset(seed=attempts)
+                ep_obs: list[np.ndarray] = []
+                ep_acts: list[int] = []
+                done = False
+                steps = 0
+                while not done and steps < max_steps_per_episode:
+                    assert env._last_rgb is not None
+                    act = bot.act(env._last_rgb)
+                    ep_obs.append(obs.copy())
+                    ep_acts.append(act)
+                    obs, _, terminated, truncated, info = env.step(act)
+                    steps += 1
+                    done = terminated or truncated
+                surv = float(info.get("survival_seconds", 0.0))
+            else:
+                # Human mode: observe live gameplay frames directly without sending synthetic swipes,
+                # aligning each real swipe with the frame stack immediately preceding it.
+                assert listener is not None
+                backend = env._get_backend()
+                obs, info = env.reset(seed=attempts)
+                ep_obs = []
+                ep_acts = []
+                start_t = time.monotonic()
+                steps = 0
+                frame_stack = deque(
+                    [preprocess_observation(env._last_rgb, config.observation)] * config.observation.frame_stack,
+                    maxlen=config.observation.frame_stack,
+                )
+                while steps < max_steps_per_episode:
+                    prev_stack = np.concatenate(list(frame_stack), axis=0).astype(np.uint8)
+                    time.sleep(config.control.step_interval_seconds)
+                    rgb, _ = backend.capture_frame()
+                    reading = env._detector.classify(rgb)
+                    act = listener.pop_recent_action(max_age_seconds=max(0.25, config.control.step_interval_seconds * 1.8))
+                    if reading.state != SubwayScreenState.GAMEPLAY:
+                        break
+                    ep_obs.append(prev_stack)
+                    ep_acts.append(act)
+                    frame_stack.append(preprocess_observation(rgb, config.observation))
+                    steps += 1
+                surv = time.monotonic() - start_t
+
+            # Trim the final 2 fatal steps before crash so BC does not clone the fatal mistake!
+            if len(ep_obs) > 4:
+                ep_obs = ep_obs[:-2]
+                ep_acts = ep_acts[:-2]
+
+            if surv < min_survival_seconds or not ep_obs:
+                dropped_episodes += 1
+                print(
+                    f"[record attempt {attempts}] DROPPED surv={surv:.2f}s (< {min_survival_seconds:.2f}s)",
+                    flush=True,
+                )
+                continue
+
+            ep_idx += 1
+            all_obs.extend(ep_obs)
+            all_actions.extend(ep_acts)
+            all_ep_ids.extend([ep_idx] * len(ep_acts))
+            counts = {ACTION_NAMES[a]: int(sum(1 for x in ep_acts if x == a)) for a in range(5)}
+            kept_episodes.append({
+                "episode": ep_idx,
+                "steps": len(ep_acts),
+                "survival_seconds": round(surv, 2),
+                "action_counts": counts,
+            })
+            print(
+                f"[record ep {ep_idx:2d}/{episodes}] steps={len(ep_acts):3d} surv={surv:5.2f}s actions={counts}",
+                flush=True,
+            )
+    finally:
+        if listener is not None:
+            listener.stop()
+        if owns_env:
+            env.close()
+
+    if not all_obs:
+        raise RuntimeError("No demonstration transitions were recorded.")
+
+    obs_arr = np.stack(all_obs, axis=0)
+    act_arr = np.asarray(all_actions, dtype=np.int64)
+    ep_arr = np.asarray(all_ep_ids, dtype=np.int32)
+    np.savez_compressed(
+        out_file,
+        obs=obs_arr,
+        actions=act_arr,
+        episode_ids=ep_arr,
+        obs_mode=np.array(config.observation.obs_mode),
+    )
+
+    total_counts = {ACTION_NAMES[a]: int((act_arr == a).sum()) for a in range(5)}
+    summary = {
+        "dataset_path": str(out_file),
+        "source": source,
+        "obs_mode": config.observation.obs_mode,
+        "obs_shape": list(obs_arr.shape),
+        "kept_episodes": len(kept_episodes),
+        "dropped_episodes": dropped_episodes,
+        "total_transitions": int(len(act_arr)),
+        "action_counts": total_counts,
+        "episodes": kept_episodes,
+    }
+    out_file.with_suffix(".json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    return summary
+
+
+def _augment_horizontal_flip(obs: np.ndarray, actions: np.ndarray, obs_mode: str) -> tuple[np.ndarray, np.ndarray]:
+    """Mirror pixel observations left-to-right and swap LEFT <-> RIGHT actions to double dataset size."""
+    if obs_mode != "pixels" or obs.ndim != 4:
+        return obs, actions
+    flipped_obs = np.ascontiguousarray(obs[:, :, :, ::-1])
+    flipped_actions = _HFLIP_ACTION_MAP[actions]
+    return np.concatenate([obs, flipped_obs], axis=0), np.concatenate([actions, flipped_actions], axis=0)
+
+
+def train_behavior_cloning(
+    dataset_paths: list[str | Path],
+    config: SubwayEnvConfig,
+    *,
+    output_model_path: str | Path,
+    algo: str = "ppo",
+    epochs: int = 25,
+    batch_size: int = 64,
+    learning_rate: float = 3e-4,
+    horizontal_flip_aug: bool = True,
+    device: str = "cpu",
+    seed: int = 0,
+) -> BCResult:
+    """Pretrain a Stable-Baselines3 PPO or DQN policy directly from recorded demonstrations."""
+    from stable_baselines3 import DQN, PPO
+    from .backend import FakeSubwayBackend
+
+    t0 = time.perf_counter()
+    torch.manual_seed(seed)
+    rng = np.random.default_rng(seed)
+
+    obs_parts: list[np.ndarray] = []
+    act_parts: list[np.ndarray] = []
+    for p in dataset_paths:
+        data = np.load(p, allow_pickle=False)
+        obs_parts.append(data["obs"])
+        act_parts.append(data["actions"].astype(np.int64))
+    obs_raw = np.concatenate(obs_parts, axis=0)
+    act_raw = np.concatenate(act_parts, axis=0)
+    num_raw = int(len(act_raw))
+    class_counts = {ACTION_NAMES[a]: int((act_raw == a).sum()) for a in range(5)}
+
+    obs_mode = config.observation.obs_mode
+    if horizontal_flip_aug and obs_mode == "pixels":
+        obs_all, act_all = _augment_horizontal_flip(obs_raw, act_raw, obs_mode)
+    else:
+        obs_all, act_all = obs_raw, act_raw
+    num_aug = int(len(act_all))
+
+    # Train/val split (85% / 15%)
+    perm = rng.permutation(num_aug)
+    val_n = max(1, int(round(0.15 * num_aug))) if num_aug >= 10 else 0
+    val_idx = perm[:val_n]
+    tr_idx = perm[val_n:] if val_n > 0 else perm
+
+    # Inverse-sqrt class weights so LEFT/RIGHT/JUMP/ROLL are not drowned out by NOOP
+    n_actions = 5
+    counts_vec = np.bincount(act_all[tr_idx], minlength=n_actions).astype(np.float32)
+    weights = np.where(counts_vec > 0, 1.0 / np.sqrt(np.maximum(counts_vec, 1.0)), 0.0)
+    if weights.sum() > 0:
+        weights = weights * (n_actions / weights.sum())
+    class_weights_t = torch.tensor(weights, dtype=torch.float32, device=device)
+
+    # Instantiate matching SB3 model on a lightweight dummy env (zero live I/O)
+    dummy_env = SubwaySurfersEnv(
+        config=config,
+        backend=FakeSubwayBackend(crash_after_steps=8),
+        sleep_fn=lambda _s: None,
+    )
+    policy_name = "MlpPolicy" if obs_mode == "features" else "CnnPolicy"
+    policy_kwargs = {"net_arch": [256, 256]} if policy_name == "MlpPolicy" else None
+    algo_l = algo.lower()
+    if algo_l == "ppo":
+        model = PPO(policy_name, dummy_env, policy_kwargs=policy_kwargs, device=device, verbose=0)
+        net_params = list(model.policy.parameters())
+    else:
+        model = DQN(policy_name, dummy_env, policy_kwargs=policy_kwargs, device=device, verbose=0)
+        net_params = list(model.q_net.parameters())
+
+    optimizer = torch.optim.Adam(net_params, lr=learning_rate, weight_decay=1e-4)
+
+    def _forward_logits(obs_batch_np: np.ndarray) -> torch.Tensor:
+        if obs_mode == "pixels":
+            x = torch.as_tensor(obs_batch_np, dtype=torch.float32, device=device) / 255.0
+        else:
+            x = torch.as_tensor(obs_batch_np, dtype=torch.float32, device=device)
+        if algo_l == "ppo":
+            dist = model.policy.get_distribution(x)
+            return dist.distribution.logits
+        return model.q_net(x)
+
+    train_loss = 0.0
+    for _epoch in range(epochs):
+        ep_perm = rng.permutation(tr_idx)
+        batch_losses: list[float] = []
+        for start in range(0, len(ep_perm), batch_size):
+            idx = ep_perm[start : start + batch_size]
+            logits = _forward_logits(obs_all[idx])
+            targets = torch.as_tensor(act_all[idx], dtype=torch.long, device=device)
+            loss = F.cross_entropy(logits, targets, weight=class_weights_t)
+            optimizer.zero_grad()
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(net_params, 1.0)
+            optimizer.step()
+            batch_losses.append(float(loss.item()))
+        train_loss = float(np.mean(batch_losses)) if batch_losses else 0.0
+
+    # Sync DQN target network with freshly trained online q_net!
+    if algo_l == "dqn":
+        model.q_net_target.load_state_dict(model.q_net.state_dict())
+
+    # Evaluate on held-out validation split
+    eval_idx = val_idx if len(val_idx) > 0 else tr_idx
+    with torch.no_grad():
+        val_logits = _forward_logits(obs_all[eval_idx])
+        val_targets = torch.as_tensor(act_all[eval_idx], dtype=torch.long, device=device)
+        val_loss = float(F.cross_entropy(val_logits, val_targets, weight=class_weights_t).item())
+        preds = val_logits.argmax(dim=-1).cpu().numpy()
+        y_true = act_all[eval_idx]
+        val_acc = float((preds == y_true).mean())
+        non_noop = y_true != 0
+        val_non_noop_acc = float((preds[non_noop] == y_true[non_noop]).mean()) if non_noop.any() else val_acc
+
+    out_path = Path(output_model_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    save_stem = str(out_path.with_suffix("")) if out_path.suffix == ".zip" else str(out_path)
+    model.save(save_stem)
+    dummy_env.close()
+
+    return BCResult(
+        saved_model=save_stem + ".zip",
+        algo=algo_l,
+        obs_mode=obs_mode,
+        num_samples=num_raw,
+        num_augmented_samples=num_aug,
+        epochs=epochs,
+        train_loss=round(train_loss, 4),
+        val_loss=round(val_loss, 4),
+        val_accuracy=round(val_acc, 4),
+        val_non_noop_accuracy=round(val_non_noop_acc, 4),
+        class_counts=class_counts,
+        wall_seconds=round(time.perf_counter() - t0, 2),
+    )

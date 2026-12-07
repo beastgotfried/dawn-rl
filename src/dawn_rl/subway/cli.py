@@ -11,6 +11,7 @@ from typing import Any
 from .backend import FakeSubwayBackend, SubwayGrpcBackend
 from .config import SubwayEnvConfig
 from .env import SubwaySurfersEnv, register_subway_env
+from .imitation import record_demonstrations, train_behavior_cloning
 from .sim_env import SubwaySimConfig, SubwaySimEnv, register_subway_sim_env
 
 
@@ -106,6 +107,41 @@ def _cmd_smoke(args: argparse.Namespace) -> int:
         env.close()
 
     print(json.dumps({"episodes": summaries}, indent=2))
+    return 0
+
+
+def _cmd_record(args: argparse.Namespace) -> int:
+    cfg = _load_config(args.config)
+    summary = record_demonstrations(
+        cfg,
+        output_path=args.output,
+        source=args.source,
+        episodes=args.episodes,
+        min_survival_seconds=args.min_survival,
+        max_steps_per_episode=args.max_steps,
+        serial=args.serial,
+    )
+    print(json.dumps(summary, indent=2))
+    return 0
+
+
+def _cmd_bc_pretrain(args: argparse.Namespace) -> int:
+    from dataclasses import asdict
+
+    cfg = _load_config(args.config)
+    res = train_behavior_cloning(
+        args.datasets,
+        cfg,
+        output_model_path=args.output,
+        algo=args.algo,
+        epochs=args.epochs,
+        batch_size=args.batch_size,
+        learning_rate=args.learning_rate,
+        horizontal_flip_aug=not args.no_hflip,
+        device=args.device,
+        seed=args.seed,
+    )
+    print(json.dumps(asdict(res), indent=2))
     return 0
 
 
@@ -416,6 +452,29 @@ def build_parser() -> argparse.ArgumentParser:
     p_smoke.add_argument("--max-steps", type=int, default=200)
     p_smoke.add_argument("--seed", type=int, default=0)
     p_smoke.set_defaults(func=_cmd_smoke)
+
+    p_rec = sub.add_parser("record", help="Record live bot or human demonstrations for Option B BC warm-start.")
+    p_rec.add_argument("--config", default=None)
+    p_rec.add_argument("--source", choices=["bot", "human"], default="bot")
+    p_rec.add_argument("--output", default="artifacts/subway-demos/demos.npz")
+    p_rec.add_argument("--episodes", type=int, default=12)
+    p_rec.add_argument("--min-survival", type=float, default=0.0)
+    p_rec.add_argument("--max-steps", type=int, default=600)
+    p_rec.add_argument("--serial", default="emulator-5554")
+    p_rec.set_defaults(func=_cmd_record)
+
+    p_bc = sub.add_parser("bc-pretrain", help="Behavior-clone a Stable-Baselines3 PPO or DQN policy from .npz demos.")
+    p_bc.add_argument("--config", default=None)
+    p_bc.add_argument("--datasets", nargs="+", required=True)
+    p_bc.add_argument("--algo", choices=["ppo", "dqn"], default="ppo")
+    p_bc.add_argument("--output", default="artifacts/subway-bc/subway_bc_ppo.zip")
+    p_bc.add_argument("--epochs", type=int, default=30)
+    p_bc.add_argument("--batch-size", type=int, default=64)
+    p_bc.add_argument("--learning-rate", type=float, default=3e-4)
+    p_bc.add_argument("--no-hflip", action="store_true")
+    p_bc.add_argument("--device", default="cpu")
+    p_bc.add_argument("--seed", type=int, default=0)
+    p_bc.set_defaults(func=_cmd_bc_pretrain)
 
     p_pre = sub.add_parser("pretrain", help="Pretrain PPO or DQN rapidly in the 3-lane SubwaySimEnv.")
     p_pre.add_argument("--algo", choices=["ppo", "dqn"], default="dqn")

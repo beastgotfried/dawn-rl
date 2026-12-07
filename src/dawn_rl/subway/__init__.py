@@ -33,6 +33,13 @@ from .features import (
     extract_lane_grid,
     pack_feature_vector,
 )
+from .imitation import (
+    BCResult,
+    HumanSwipeListener,
+    SubwayVisionBot,
+    record_demonstrations,
+    train_behavior_cloning,
+)
 from .sim_env import SubwaySimConfig, SubwaySimEnv, register_subway_sim_env
 from .vision import (
     ScreenReading,
@@ -44,7 +51,9 @@ from .vision import (
 
 __all__ = [
     "ACTION_NAMES",
+    "BCResult",
     "FakeSubwayBackend",
+    "HumanSwipeListener",
     "LaneFeatureSummary",
     "SINGLE_STEP_FEATURE_DIM",
     "ScreenReading",
@@ -65,6 +74,7 @@ __all__ = [
     "SubwaySurfersEnv",
     "SubwayTransportConfig",
     "SubwayUIConfig",
+    "SubwayVisionBot",
     "compute_frame_motion",
     "discover_emulator_grpc_token",
     "estimate_player_lane_and_guard",
@@ -72,7 +82,9 @@ __all__ = [
     "make_subway_env",
     "pack_feature_vector",
     "preprocess_observation",
+    "record_demonstrations",
     "register_subway_env",
     "register_subway_sim_env",
     "resolve_grpc_authorization",
+    "train_behavior_cloning",
 ]

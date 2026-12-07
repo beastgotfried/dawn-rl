@@ -6,7 +6,8 @@
     "rotate_quarter_turns": 0,
     "touch_rotation_quarter_turns": 1,
     "expected_rotation": 1,
-    "source_uncertainty_seconds": 0.005,
+    "source_uncertainty_seconds": 0.002,
+    "max_offset_change_seconds": 0.008,
     "width": 1200,
     "height": 540,
     "display_width": 2400,
@@ -20,7 +21,8 @@
       880
     ],
     "max_action_age_seconds": 0.2,
-    "diagnostic_trace": true
+    "diagnostic_trace": true,
+    "guardian_timeout_seconds": 0.17
   },
   "timing": {
     "capture_hz": 60.0,

@@ -26,6 +26,7 @@ dawn-rl-policy-check = "dawn_rl.policy_check:main"
 dawn-rl-realtime-check = "dawn_rl.realtime_check:main"
 dawn-rl-dashboard = "dawn_rl.dashboard:main"
 dawn-rl-live = "dawn_rl.live_cli:main"
+dawn-rl-subway = "dawn_rl.subway.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

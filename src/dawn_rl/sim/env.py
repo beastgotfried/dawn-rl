@@ -240,8 +240,15 @@ class SyntheticHcrEnv:
                             if len(lip_xs) >= 32:
                                 break
                     if lip_xs:
-                        x_pick = max(18.0, self._rng.choice(lip_xs) - self._rng.uniform(0.0, 0.4))
-                        spd_pick = self._rng.uniform(0.2, 1.6)
+                        # Prefer ultra-steep crest lips (sU >= 38 deg) half the time so PPO learns
+                        # planted GAS on +45..+55 deg walls (body_abs up to 62 deg, |pvt| < 16 deg).
+                        ultra_lips = [
+                            x for x in lip_xs
+                            if self.terrain.slope_fit_deg(x - 1.5, x + 1.5) >= 38.0
+                        ]
+                        pool = ultra_lips if (ultra_lips and self._rng.random() < 0.55) else lip_xs
+                        x_pick = max(18.0, self._rng.choice(pool) - self._rng.uniform(0.0, 0.4))
+                        spd_pick = self._rng.uniform(0.4, 3.2)
                         self.sim.set_planted_pose(x_hill=x_pick, speed_mps=spd_pick)
                         ang_pick = math.degrees(float(self.sim.state.theta))
                         wheelie_spawn_meta = (ang_pick, 0.0, spd_pick)
@@ -538,16 +545,16 @@ class SyntheticHcrEnv:
             sl_u = float(g_info.get("terrain_slope_under_deg", 0.0))
             sl_a = float(g_info.get("terrain_slope_ahead_deg", 0.0))
             pvt_d = a_info.get("pitch_vs_terrain_deg")
-            planted_slow = spd_mps < 2.2 and body_abs < 48.0 and fc_r < 0.85 and (pvt_d is None or float(pvt_d) < 15.0)
+            planted_slow = spd_mps < 2.2 and body_abs < 62.0 and fc_r < 0.85 and (pvt_d is None or abs(float(pvt_d)) < 15.0)
             uphill_slow_brake = (
-                spd_mps < 2.6 and sl_u > 12.0 and body_abs < 48.0 and fc_r < 0.85 and (pvt_d is None or float(pvt_d) < 15.0)
+                spd_mps < 2.6 and sl_u > 12.0 and body_abs < 62.0 and fc_r < 0.85 and (pvt_d is None or abs(float(pvt_d)) < 15.0)
             )
             steep_crest_lip_brake = (
-                spd_mps < 12.0 and sl_u >= 16.0 and sl_a <= -4.0 and body_abs < 48.0 and fc_r < 0.95
+                spd_mps < 12.0 and sl_u >= 16.0 and sl_a <= -4.0 and body_abs < 62.0 and fc_r < 0.95
                 and (pvt_d is None or abs(float(pvt_d)) < 16.0)
             )
             steep_wall_planted_brake = (
-                spd_mps < 14.5 and sl_u >= 18.0 and body_abs < 46.0 and fc_r < 0.90
+                spd_mps < 14.5 and sl_u >= 18.0 and body_abs < 62.0 and fc_r < 0.90
                 and (pvt_d is None or abs(float(pvt_d)) < 16.0)
             )
             brake_base = max(self.grounded_low_speed_brake_cost_per_second, self.planted_uphill_coast_cost_per_second)
@@ -583,7 +590,7 @@ class SyntheticHcrEnv:
                 sl_u >= 16.0
                 and sl_a <= -4.0
                 and spd_mps < 12.0
-                and body_abs < 48.0
+                and body_abs < 62.0
                 and omega_uc < 90.0
                 and fc_r < 0.95
                 and (pvt_d is None or abs(float(pvt_d)) < 16.0)
@@ -595,7 +602,7 @@ class SyntheticHcrEnv:
                 steep_wall_planted_coast = (
                     sl_u >= 18.0
                     and spd_mps < 14.5
-                    and body_abs < 46.0
+                    and body_abs < 62.0
                     and omega_uc < 90.0
                     and fc_r < 0.90
                     and (pvt_d is None or abs(float(pvt_d)) < 16.0)

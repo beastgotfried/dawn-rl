@@ -546,11 +546,12 @@ def generate_terrain(
                     rise = amp * (0.5 + 0.5 * math.tanh(2.1 * u)) * math.exp(-max(0.0, u - 0.95) ** 2 * 0.55)
                     y += dip + rise
                 elif kind == "sharp_steep_crest":
-                    # Steep +24..+40 deg climb peaking into a sharp -18..-34 deg backside crest lip
-                    # so the agent practices holding uninterrupted GAS over steep crests (sU>=20, sA<=-10).
-                    dip = -0.22 * amp * math.exp(-((u + 0.95) * 2.3) ** 2)
-                    crest_peak = 0.88 * amp * math.exp(-((u - 0.15) * (1.85 if u < 0.15 else 2.65)) ** 2)
-                    back_trough = -0.30 * amp * math.exp(-((u - 0.95) * 2.2) ** 2)
+                    # Steep +28..+54 deg climb peaking into a sharp -22..-38 deg backside crest lip
+                    # so the agent practices holding uninterrupted GAS over ultra-steep crests
+                    # (sU up to +52 deg, sA <= -20 deg, body_angle up to +55 deg with |pvt| < 10 deg).
+                    dip = -0.25 * amp * math.exp(-((u + 0.95) * 2.3) ** 2)
+                    crest_peak = 1.05 * amp * math.exp(-((u - 0.15) * (1.95 if u < 0.15 else 2.85)) ** 2)
+                    back_trough = -0.35 * amp * math.exp(-((u - 0.95) * 2.2) ** 2)
                     y += dip + crest_peak + back_trough
                 elif kind == "nosedive_trough":
                     # Downhill drop straight into a steep uphill wall (tests mid-air nose-up recovery)

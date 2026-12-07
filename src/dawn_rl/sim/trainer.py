@@ -349,7 +349,7 @@ def _anchor_kl_row_weights(tel: Tensor) -> Tensor:
                 (sl_u >= 18.0)
                 | ((sl_u >= 16.0) & (sl_a <= -4.0))
             )
-            & (ang_deg >= 10.0) & (ang_deg <= 48.0)
+            & (ang_deg >= 10.0) & (ang_deg <= 62.0)
             & (omega_deg_s < 90.0)
             & (fc < 0.95)
             & (pvt_deg.abs() < 16.0)

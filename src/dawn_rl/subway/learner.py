@@ -287,7 +287,11 @@ def train_dawn_bc(
     tr_idx = perm[val_n:] if val_n > 0 else perm
 
     counts_vec = np.bincount(act_all[tr_idx], minlength=5).astype(np.float32)
-    weights = np.where(counts_vec > 0, 1.0 / np.power(np.maximum(counts_vec, 1.0), 0.75), 0.0)
+    # Mild inverse-sqrt weighting capped at 4.0x so rare actions (e.g. ROLL/JUMP) get signal
+    # without overpowering NOOP and causing spastic over-firing on live gameplay.
+    raw_w = np.where(counts_vec > 0, 1.0 / np.sqrt(np.maximum(counts_vec, 1.0)), 0.0)
+    min_pos = float(raw_w[raw_w > 0].min()) if np.any(raw_w > 0) else 1.0
+    weights = np.minimum(raw_w, 4.0 * min_pos)
     if weights.sum() > 0:
         weights = weights * (5.0 / weights.sum())
     dev = torch.device(device)

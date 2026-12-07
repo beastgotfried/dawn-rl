@@ -349,7 +349,7 @@ def run_cycle(
         grounded_low_speed_brake_cost_per_second=float(shaping.get("grounded_low_speed_brake_cost_per_second", 0.35)),
         planted_uphill_coast_cost_per_second=float(shaping.get("planted_uphill_coast_cost_per_second", 0.95)),
         nosedive_non_gas_cost_per_second=float(shaping.get("nosedive_non_gas_cost_per_second", 0.95)),
-        backflip_non_brake_cost_per_second=float(shaping.get("backflip_non_brake_cost_per_second", 0.55)),
+        backflip_non_brake_cost_per_second=float(shaping.get("backflip_non_brake_cost_per_second", 1.15)),
         low_progress_stall_cost_per_second=float(shaping.get("low_progress_stall_cost_per_second", 0.55)),
         detach_value_from_telemetry=True,
         freeze_policy_head=True,
@@ -380,7 +380,7 @@ def run_cycle(
     sim_report = trainer.train(on_update=_log)
     sim_ckpt = Path(sim_report["final_checkpoint"])
 
-    print(f"\n=== CYCLE {cycle_num:03d} | Step 3b: Executable 14-Gate Pre-Deployment Verification ===", flush=True)
+    print(f"\n=== CYCLE {cycle_num:03d} | Step 3b: Executable 16-Gate Pre-Deployment Verification ===", flush=True)
     gate_events = [Path(p) for p in anchor_events.split(",") if p]
     gate_report = verify_sim_checkpoint_gates(
         sim_ckpt,

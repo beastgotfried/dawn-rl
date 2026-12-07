@@ -840,3 +840,161 @@ def test_anchor_kl_masks_steep_planted_uphill_and_steep_drop_crest() -> None:
     assert float(w[21].item()) == 0.0
     assert float(w[22].item()) == 1.0
     assert float(w[23].item()) == 1.0
+
+
+def test_backflip_shaping_covers_steep_wheelie_explosive_kick_and_high_pitch_gas() -> None:
+    """Backflip shaping arrests steep-hill wheelies, explosive valley kicks, and high-pitch GAS while leaving planted climbs free."""
+    from dawn_rl.sim.terrain import TerrainSegment
+
+    phys = load_physics_config(BLUE_PHYSICS_PATH)
+    s_tan = math.tan(math.radians(36.0))
+    heights = [0.0 if (i * 0.5 - 20.0) < 10.0 else ((i * 0.5 - 20.0) - 10.0) * s_tan for i in range(400)]
+    seg = TerrainSegment(mode="steep_hill_climb_drills", seed=11, dx=0.5, x_min=-20.0, heights=heights, fuel_cans=[])
+    env = SyntheticHcrEnv(
+        physics_config=phys,
+        reward_config_path=BLUE_REWARD_PATH,
+        telemetry_dim=TELEMETRY_V9_DIM,
+        engine="box2d",
+        mode="steep_hill_climb_drills",
+        domain_randomization=False,
+        action_delay=False,
+        telemetry_noise=False,
+        nosedive_non_gas_cost_per_second=0.95,
+        backflip_non_brake_cost_per_second=0.85,
+        seed=31,
+    )
+    env.reset()
+    env.terrain = seg
+    env.sim.terrain = seg
+
+    def _place(x: float, y_above_ground: float, ang_deg: float, omega_deg_s: float) -> None:
+        th = math.radians(ang_deg)
+        ct, st = math.cos(th), math.sin(th)
+        gy = seg.height(x)
+        cy = gy + phys.wheel_radius_m + 0.58 + y_above_ground
+        env.sim.chassis.position = (x, cy)
+        env.sim.chassis.angle = th
+        env.sim.chassis.angularVelocity = math.radians(omega_deg_s)
+        env.sim.chassis.linearVelocity = (2.0, 0.0)
+        for body, lx, ly in (
+            (env.sim.rear_wheel, phys.rear_wheel_x_m, -0.58),
+            (env.sim.front_wheel, phys.front_wheel_x_m, -0.58),
+            (env.sim.torso, phys.head_local_x_m, 0.42),
+            (env.sim.head, phys.head_local_x_m, phys.head_local_y_m),
+        ):
+            body.position = (x + lx * ct - ly * st, cy + lx * st + ly * ct)
+            body.angle = th
+            body.linearVelocity = (2.0, 0.0)
+            body.angularVelocity = math.radians(omega_deg_s)
+        env.sim.listener.rear_contacts = 0
+        env.sim.listener.front_contacts = 0
+        env.sim.listener.head_hit_ground = False
+        env.sim.state.terminated = False
+        env.sim.state.termination_cause = None
+
+    # 1) Explosive pitch-up kick (ang=30 deg, omega=+260 deg/s) penalizes GAS and COAST, never BRAKE
+    _place(22.0, 0.8, 30.0, 260.0)
+    _, _, _, _, info_kick_g = env.step(1)
+    _place(22.0, 0.8, 30.0, 260.0)
+    _, _, _, _, info_kick_b = env.step(2)
+    assert info_kick_g["reward_backflip_non_brake"] < 0.0
+    assert info_kick_b["reward_backflip_non_brake"] == 0.0
+
+    # 2) Steep-uphill wheelie rise (ang=56 deg on 36 deg slope, fc>1.35, omega=+45 deg/s) penalizes GAS
+    _place(24.0, 1.4, 56.0, 45.0)
+    _, _, _, _, info_sw_g = env.step(1)
+    assert info_sw_g["reward_backflip_non_brake"] < 0.0
+
+    # 3) High-pitch GAS re-application during slow recovery (ang=66 deg, omega=-30 deg/s) penalizes GAS, allows COAST
+    _place(24.0, 1.8, 66.0, -30.0)
+    _, _, _, _, info_rec_g = env.step(1)
+    _place(24.0, 1.8, 66.0, -30.0)
+    _, _, _, _, info_rec_c = env.step(0)
+    assert info_rec_g["reward_backflip_non_brake"] < 0.0
+    assert info_rec_c["reward_backflip_non_brake"] == 0.0
+
+    # 4) Extreme backflip angle (ang=82 deg, omega=-15 deg/s) penalizes BOTH GAS and COAST
+    _place(24.0, 2.2, 82.0, -15.0)
+    _, _, _, _, info_ext_c = env.step(0)
+    _place(24.0, 2.2, 82.0, -15.0)
+    _, _, _, _, info_ext_g = env.step(1)
+    assert info_ext_c["reward_backflip_non_brake"] < 0.0
+    assert info_ext_g["reward_backflip_non_brake"] < info_ext_c["reward_backflip_non_brake"]
+
+
+def test_anchor_kl_masks_steep_wheelie_explosive_pitch_up_and_extreme_backflip() -> None:
+    """_anchor_kl_row_weights masks steep-uphill wheelies, explosive kicks, and >=72 deg backflips while keeping flat 65 deg anchored."""
+    from dawn_rl.sim.trainer import _anchor_kl_row_weights
+
+    tel = torch.zeros((24, TELEMETRY_V9_DIM), dtype=torch.float32)
+    tel[:20, 1] = 1.0
+    tel[:20, 4] = 1.0
+    tel[:20, 23] = 1.0
+    # Row 20: steep-uphill wheelie (+58 deg, sl_a=+32 deg, fc=3.0, omega=+40 deg/s)
+    tel[20, 0] = math.sin(math.radians(58.0))
+    tel[20, 1] = math.cos(math.radians(58.0))
+    tel[20, 2] = 40.0 / 180.0
+    tel[20, 4] = 1.0
+    tel[20, 21] = 32.0 / 45.0
+    tel[20, 23] = 1.0
+    tel[20, 24] = 3.0 / 4.0
+    # Row 21: explosive valley pitch-up (+26 deg, omega=+280 deg/s)
+    tel[21, 0] = math.sin(math.radians(26.0))
+    tel[21, 1] = math.cos(math.radians(26.0))
+    tel[21, 2] = 280.0 / 180.0
+    tel[21, 4] = 1.0
+    tel[21, 23] = 1.0
+    # Row 22: extreme backflip angle (+80 deg, omega=-20 deg/s)
+    tel[22, 0] = math.sin(math.radians(80.0))
+    tel[22, 1] = math.cos(math.radians(80.0))
+    tel[22, 2] = -20.0 / 180.0
+    tel[22, 4] = 1.0
+    tel[22, 23] = 1.0
+    # Row 23: flat-ground backflip onset (+65 deg, sl_a=0, omega=+90 deg/s) -> MUST remain anchored
+    tel[23, 0] = math.sin(math.radians(65.0))
+    tel[23, 1] = math.cos(math.radians(65.0))
+    tel[23, 2] = 90.0 / 180.0
+    tel[23, 4] = 1.0
+    tel[23, 23] = 1.0
+    tel[23, 24] = 3.5 / 4.0
+
+    w = _anchor_kl_row_weights(tel)
+    assert float(w[:20].sum().item()) == 20.0
+    assert float(w[20].item()) == 0.0
+    assert float(w[21].item()) == 0.0
+    assert float(w[22].item()) == 0.0
+    assert float(w[23].item()) == 1.0
+
+
+def test_box2d_wheelie_pose_perturbation_separates_brake_recovery_from_gas_flip() -> None:
+    """Steep-uphill wheelie/kick recovery pose flips on GAS and recovers cleanly on BRAKE."""
+    from dawn_rl.sim.box2d_physics import Box2DHcrVehicleSim
+    from dawn_rl.sim.terrain import generate_terrain
+
+    phys = load_physics_config(BLUE_PHYSICS_PATH)
+    terr = generate_terrain("steep_hill_climb_drills", seed=123, length_m=600.0)
+    x_hill = next(
+        terr.x_min + i * terr.dx
+        for i in range(40, 1000)
+        if (terr.x_min + i * terr.dx) >= 20.0
+        and terr.slope_fit_deg(terr.x_min + i * terr.dx - 1.5, terr.x_min + i * terr.dx + 1.5) >= 22.0
+        and terr.slope_fit_deg(terr.x_min + i * terr.dx + 1.4, terr.x_min + i * terr.dx + 5.2) >= 20.0
+    )
+
+    def _roll(ang: float, om: float, spd: float, brake_recover: bool) -> str | None:
+        sim = Box2DHcrVehicleSim(terr, phys)
+        sim.set_wheelie_pose(x_hill=x_hill, angle_deg=ang, omega_deg_s=om, speed_mps=spd)
+        for _ in range(40):
+            act = (2 if math.degrees(sim.state.theta) > 35.0 else 1) if brake_recover else 1
+            for _ in range(3):
+                sim.step_physics(act, 1.0 / 60.0)
+                if sim.state.terminated:
+                    break
+            if sim.state.terminated:
+                break
+        return sim.state.termination_cause
+
+    assert _roll(64.0, 60.0, 2.0, brake_recover=False) == "flip"
+    assert _roll(64.0, 60.0, 2.0, brake_recover=True) is None
+    assert _roll(34.0, 260.0, 6.0, brake_recover=False) == "flip"
+    assert _roll(34.0, 260.0, 6.0, brake_recover=True) is None

@@ -322,6 +322,58 @@ class Box2DHcrVehicleSim:
         self.state.max_x = self.state.x
         return self.state
 
+    def set_wheelie_pose(
+        self,
+        *,
+        x_hill: float,
+        angle_deg: float,
+        omega_deg_s: float,
+        speed_mps: float,
+    ) -> VehicleState:
+        """Place the vehicle on a steep uphill in a recoverable wheelie or pitch-up kick pose."""
+        cfg = self.config
+        self.terrain.start_x = float(x_hill)
+        self.reset(initial_speed_mps=0.0)
+        th = math.radians(float(angle_deg))
+        ct, st = math.cos(th), math.sin(th)
+        slope_r = float(self.terrain.slope_rad(x_hill))
+        mount_y = -0.58
+        rwx = float(x_hill) + cfg.rear_wheel_x_m * math.cos(slope_r)
+        rwy = float(self.terrain.height(rwx)) + cfg.wheel_radius_m + 0.08
+        cx = rwx - (cfg.rear_wheel_x_m * ct - mount_y * st)
+        cy = rwy - (cfg.rear_wheel_x_m * st + mount_y * ct)
+        vx = float(speed_mps) * math.cos(slope_r)
+        vy = float(speed_mps) * math.sin(slope_r)
+        om = math.radians(float(omega_deg_s))
+        self.chassis.position = (cx, cy)
+        self.chassis.angle = th
+        self.chassis.linearVelocity = (vx, vy)
+        self.chassis.angularVelocity = om
+        for body, lx, ly in (
+            (self.rear_wheel, cfg.rear_wheel_x_m, mount_y),
+            (self.front_wheel, cfg.front_wheel_x_m, mount_y),
+            (self.torso, cfg.head_local_x_m, 0.42),
+            (self.head, cfg.head_local_x_m, cfg.head_local_y_m),
+        ):
+            rx = lx * ct - ly * st
+            ry = lx * st + ly * ct
+            body.position = (cx + rx, cy + ry)
+            body.angle = th
+            body.linearVelocity = (vx - om * ry, vy + om * rx)
+            body.angularVelocity = om
+        w0 = -float(speed_mps) / max(0.2, cfg.wheel_radius_m)
+        self.rear_wheel.angularVelocity = w0
+        self.front_wheel.angularVelocity = w0
+        self.listener.rear_contacts = 0
+        self.listener.front_contacts = 0
+        self.listener.head_hit_ground = False
+        self.state.terminated = False
+        self.state.termination_cause = None
+        self._sync_state(dt=0.0, eff_action=1)
+        self.state.time_s = 0.0
+        self.state.max_x = self.state.x
+        return self.state
+
     def step_physics(self, action: int, dt: float = 1.0 / 60.0) -> dict[str, Any]:
         """Advance Box2D world by dt seconds (default 1/60s, 8 vel / 3 pos iters)."""
         s = self.state
@@ -361,12 +413,12 @@ class Box2DHcrVehicleSim:
             if grounded_count == 0:
                 self.chassis.ApplyTorque(0.58 * cfg.air_accel_pitch_torque * self.chassis.inertia, True)
             elif rear_g and not front_g:
-                # Real Android steep uphill wheel-lift (sl>=20 deg) has +2 deg/s GAS pitch rate,
-                # not an instant backflip; taper artificial rear-wheelie torque on steep climbs
-                # while keeping flat-ground wheelies and large (>24 deg) pitch-up excursions intact.
+                # Real Android steep uphill wheel-lift (sl>=20 deg) stays controllable at small
+                # lift angles, then accelerates rapidly into a backflip once rel_pitch opens
+                # past ~18 deg; keep a modest floor below 18 deg and full torque above 18 deg.
                 rw_uphill_scale = (
-                    max(0.0, 1.0 - 0.0625 * (slope_deg - 10.0))
-                    if (slope_deg > 10.0 and rel_pitch_deg < 24.0)
+                    max(0.12, 1.0 - 0.0625 * (slope_deg - 10.0))
+                    if (slope_deg > 10.0 and rel_pitch_deg < 18.0)
                     else 1.0
                 )
                 pitch_t = (
@@ -379,8 +431,9 @@ class Box2DHcrVehicleSim:
                 # front wheel motor already adds natural Box2D reaction torque.
                 self.chassis.ApplyTorque(0.12 * cfg.air_accel_pitch_torque * self.chassis.inertia, True)
             elif cfg.ground_drive_pitch_scale > 0.0:
-                # Real Android steep planted uphill (sl>=20 deg) has ~0.4 deg/s median GAS pitch rate;
-                # Box2D motor reaction torque + rearward CoM already supply the real uphill pitch.
+                # Real Android steep planted uphill (sl>=20 deg) stays planted at 35..42 deg
+                # under full GAS without artificial flip; Box2D motor reaction torque + rearward
+                # CoM already supply the real planted uphill pitch.
                 uphill_scale = (
                     max(0.0, 1.0 - (slope_deg - 6.0) / 14.0)
                     if (slope_deg > 6.0 and rel_pitch_deg < 14.0)

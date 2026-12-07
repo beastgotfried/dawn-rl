@@ -723,7 +723,7 @@ def calibrate_physics_with_scipy(
         "grounded_low_speed_brake_cost_per_second": lsb_cost,
         "planted_uphill_coast_cost_per_second": 0.95,
         "nosedive_non_gas_cost_per_second": 0.95,
-        "backflip_non_brake_cost_per_second": 0.55,
+        "backflip_non_brake_cost_per_second": 1.15,
         "low_progress_stall_cost_per_second": max(stag_cost, 0.55),
     }
     updated["scipy_calibration"] = {
@@ -785,6 +785,8 @@ def verify_sim_checkpoint_gates(
     crest_lip_overhang_idx: list[int] = []
     steep_drop_crest_idx: list[int] = []
     critical_backflip_idx: list[int] = []
+    steep_uphill_wheelie_idx: list[int] = []
+    explosive_pitch_up_idx: list[int] = []
     flat_grounded_idx: list[int] = []
     stagnation_idx: list[int] = []
 
@@ -858,9 +860,26 @@ def verify_sim_checkpoint_gates(
                     and (
                         (dang_gate is not None and dang_gate > 20.0)
                         or (float(ang) >= 62.0 and (dang_gate is None or dang_gate >= -5.0))
+                        or (float(ang) >= 72.0 and (dang_gate is None or dang_gate >= -40.0))
                     )
                 ):
                     critical_backflip_idx.append(idx)
+                if (
+                    ang is not None
+                    and 48.0 <= float(ang) <= 85.0
+                    and fc is not None and float(fc) >= 1.5
+                    and sl_a is not None and float(sl_a) >= 22.0
+                    and (dang_gate is None or dang_gate >= -100.0)
+                ):
+                    steep_uphill_wheelie_idx.append(idx)
+                if (
+                    ang is not None
+                    and dang_gate is not None
+                    and 18.0 <= float(ang) <= 55.0
+                    and dang_gate >= 160.0
+                    and (float(ang) + 0.12 * dang_gate) >= 58.0
+                ):
+                    explosive_pitch_up_idx.append(idx)
                 if (
                     ang is not None
                     and dang_gate is not None
@@ -975,6 +994,8 @@ def verify_sim_checkpoint_gates(
     clo_probs = _eval_slice(t_sim.model, crest_lip_overhang_idx)
     sdc_probs = _eval_slice(t_sim.model, steep_drop_crest_idx)
     bf_probs = _eval_slice(t_sim.model, critical_backflip_idx)
+    suw_probs = _eval_slice(t_sim.model, steep_uphill_wheelie_idx)
+    epu_probs = _eval_slice(t_sim.model, explosive_pitch_up_idx)
     flat_probs = _eval_slice(t_sim.model, flat_grounded_idx)
 
     # 40-episode matched-seed STOCHASTIC (T=1.0) Box2D eval matching live Android sampling
@@ -1111,10 +1132,26 @@ def verify_sim_checkpoint_gates(
         "backflip_onset_brake_authority": {
             "passed": bool(
                 (not critical_backflip_idx)
-                or (bf_probs[2] >= 0.62 and bf_probs[2] > bf_probs[0] and bf_probs[1] <= 0.12)
+                or (bf_probs[2] >= 0.68 and bf_probs[2] > bf_probs[0] and bf_probs[1] <= 0.08)
             ),
             "count": len(critical_backflip_idx),
             "probs_c_g_b": bf_probs,
+        },
+        "steep_uphill_wheelie_safe": {
+            "passed": bool(
+                (not steep_uphill_wheelie_idx)
+                or (suw_probs[2] >= 0.45 and suw_probs[2] > suw_probs[1] and suw_probs[1] <= 0.14)
+            ),
+            "count": len(steep_uphill_wheelie_idx),
+            "probs_c_g_b": suw_probs,
+        },
+        "explosive_pitch_up_no_gas": {
+            "passed": bool(
+                (not explosive_pitch_up_idx)
+                or (epu_probs[2] > epu_probs[1] and epu_probs[1] <= 0.22)
+            ),
+            "count": len(explosive_pitch_up_idx),
+            "probs_c_g_b": epu_probs,
         },
         "sim_40ep_quality": {
             "passed": bool(sim_med >= 150.0 and sim_flip_rate <= 0.35 and sim_lsb_rate <= 0.08),

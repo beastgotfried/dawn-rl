@@ -287,7 +287,7 @@ def train_dawn_bc(
     tr_idx = perm[val_n:] if val_n > 0 else perm
 
     counts_vec = np.bincount(act_all[tr_idx], minlength=5).astype(np.float32)
-    weights = np.where(counts_vec > 0, 1.0 / np.sqrt(np.maximum(counts_vec, 1.0)), 0.0)
+    weights = np.where(counts_vec > 0, 1.0 / np.power(np.maximum(counts_vec, 1.0), 0.75), 0.0)
     if weights.sum() > 0:
         weights = weights * (5.0 / weights.sum())
     dev = torch.device(device)
@@ -300,11 +300,23 @@ def train_dawn_bc(
         telemetry_dim=int(tel_raw.shape[1]),
     )
     model = SubwayImpalaActorCritic(cfg).to(dev)
-    opt = torch.optim.Adam(model.parameters(), lr=learning_rate, weight_decay=1e-4)
+    opt = torch.optim.Adam(model.parameters(), lr=learning_rate, weight_decay=5e-4)
 
+    eval_idx = val_idx if len(val_idx) > 0 else tr_idx
+    x_val_scr = torch.as_tensor(scr_all[eval_idx], dtype=torch.uint8, device=dev)
+    x_val_tel = torch.as_tensor(tel_all[eval_idx], dtype=torch.float32, device=dev)
+    y_val_t = torch.as_tensor(act_all[eval_idx], dtype=torch.long, device=dev)
+    y_val_np = act_all[eval_idx]
+    non_noop_mask = y_val_np != 0
+
+    best_val_loss = float("inf")
+    best_state: dict[str, Tensor] | None = None
+    best_epoch = 0
+    best_metrics: tuple[float, float, float] = (0.0, 0.0, 0.0)
     train_loss = 0.0
-    model.train()
-    for _ in range(epochs):
+
+    for ep in range(1, epochs + 1):
+        model.train()
         ep_perm = rng.permutation(tr_idx)
         losses: list[float] = []
         for s in range(0, len(ep_perm), batch_size):
@@ -313,7 +325,7 @@ def train_dawn_bc(
             x_tel = torch.as_tensor(tel_all[idx], dtype=torch.float32, device=dev)
             y = torch.as_tensor(act_all[idx], dtype=torch.long, device=dev)
             logits, _ = model(x_scr, x_tel)
-            loss = F.cross_entropy(logits, y, weight=class_weights_t)
+            loss = F.cross_entropy(logits, y, weight=class_weights_t, label_smoothing=0.05)
             opt.zero_grad()
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
@@ -321,19 +333,23 @@ def train_dawn_bc(
             losses.append(float(loss.item()))
         train_loss = float(np.mean(losses)) if losses else 0.0
 
+        model.eval()
+        with torch.no_grad():
+            val_logits, _ = model(x_val_scr, x_val_tel)
+            v_loss = float(F.cross_entropy(val_logits, y_val_t, weight=class_weights_t, label_smoothing=0.05).item())
+            preds = val_logits.argmax(dim=-1).cpu().numpy()
+            v_acc = float((preds == y_val_np).mean())
+            v_nn_acc = float((preds[non_noop_mask] == y_val_np[non_noop_mask]).mean()) if non_noop_mask.any() else v_acc
+        if v_loss < best_val_loss:
+            best_val_loss = v_loss
+            best_epoch = ep
+            best_metrics = (v_loss, v_acc, v_nn_acc)
+            best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
+
+    if best_state is not None:
+        model.load_state_dict({k: v.to(dev) for k, v in best_state.items()})
     model.eval()
-    eval_idx = val_idx if len(val_idx) > 0 else tr_idx
-    with torch.no_grad():
-        x_scr = torch.as_tensor(scr_all[eval_idx], dtype=torch.uint8, device=dev)
-        x_tel = torch.as_tensor(tel_all[eval_idx], dtype=torch.float32, device=dev)
-        y = torch.as_tensor(act_all[eval_idx], dtype=torch.long, device=dev)
-        val_logits, _ = model(x_scr, x_tel)
-        val_loss = float(F.cross_entropy(val_logits, y, weight=class_weights_t).item())
-        preds = val_logits.argmax(dim=-1).cpu().numpy()
-        y_np = act_all[eval_idx]
-        val_acc = float((preds == y_np).mean())
-        non_noop = y_np != 0
-        val_non_noop_acc = float((preds[non_noop] == y_np[non_noop]).mean()) if non_noop.any() else val_acc
+    val_loss, val_acc, val_non_noop_acc = best_metrics
 
     saved = save_subway_checkpoint(
         output_checkpoint,
@@ -352,6 +368,7 @@ def train_dawn_bc(
         "num_samples": num_raw,
         "num_augmented_samples": num_aug,
         "epochs": epochs,
+        "best_epoch": best_epoch,
         "train_loss": round(train_loss, 4),
         "val_loss": round(val_loss, 4),
         "val_accuracy": round(val_acc, 4),

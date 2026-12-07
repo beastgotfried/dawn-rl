@@ -542,3 +542,149 @@ def test_crest_lip_overhang_at_nonnegative_omega_suppresses_air_cost_and_penaliz
     assert info_g["reward_nosedive_non_gas"] > 0.0
     assert info_g["wheel_lift_throttle_penalty"] == 0.0
     assert info_g["reward_air_balance"] == 0.0
+
+
+def test_front_wheel_only_nosedive_brake_pitches_nose_down() -> None:
+    """Front-wheel-only nosedive braking pitches nose down (endo) while GAS pitches nose up."""
+    from dawn_rl.sim.box2d_physics import Box2DHcrVehicleSim
+    from dawn_rl.sim.terrain import TerrainSegment
+
+    phys = load_physics_config(BLUE_PHYSICS_PATH)
+    flat = TerrainSegment(mode="flat", seed=0, dx=0.5, x_min=-20.0, heights=[0.0] * 400, fuel_cans=[])
+
+    def _run_probe(action: int) -> float:
+        sim = Box2DHcrVehicleSim(flat, phys)
+        th = math.radians(-32.0)
+        ct, st = math.cos(th), math.sin(th)
+        cy = 0.45 - (phys.front_wheel_x_m * st + (-0.58) * ct)
+        sim.chassis.position = (10.0, cy)
+        sim.chassis.angle = th
+        for b, lx, ly in (
+            (sim.rear_wheel, phys.rear_wheel_x_m, -0.58),
+            (sim.front_wheel, phys.front_wheel_x_m, -0.58),
+            (sim.torso, phys.head_local_x_m, 0.42),
+            (sim.head, phys.head_local_x_m, phys.head_local_y_m),
+        ):
+            b.position = (10.0 + lx * ct - ly * st, cy + lx * st + ly * ct)
+            b.angle = th
+            b.linearVelocity = (8.0, 0.0)
+            b.angularVelocity = math.radians(-90.0)
+        sim.chassis.linearVelocity = (8.0, 0.0)
+        sim.chassis.angularVelocity = math.radians(-90.0)
+        sim.step_physics(action, 1.0 / 60.0)
+        assert sim.listener.rear_contacts == 0 and sim.listener.front_contacts > 0
+        w0 = math.degrees(sim.chassis.angularVelocity)
+        for _ in range(6):
+            sim.step_physics(action, 1.0 / 60.0)
+        w1 = math.degrees(sim.chassis.angularVelocity)
+        return (w1 - w0) / 0.1
+
+    alpha_g = _run_probe(1)
+    alpha_b = _run_probe(2)
+    assert alpha_b < 0.0, f"expected front-only BRAKE to pitch nose down, got {alpha_b:.1f}"
+    assert alpha_g > 300.0, f"expected front-only GAS to recover nose up, got {alpha_g:.1f}"
+
+
+def test_crest_lip_overhang_extends_to_high_positive_crest_pitch() -> None:
+    """Crest-lip overhang at +28..+35 deg over a steep drop penalizes BRAKE and suppresses wheel-lift GAS cost."""
+    from dawn_rl.sim.terrain import TerrainSegment
+
+    phys = load_physics_config(BLUE_PHYSICS_PATH)
+    dx = 0.5
+    x_min = -10.0
+    heights = [
+        0.0 if (x_min + i * dx) <= 10.0 else -((x_min + i * dx) - 10.0) * math.tan(math.radians(40.0))
+        for i in range(400)
+    ]
+    seg = TerrainSegment(mode="steep_crest_and_trough", seed=2, dx=dx, x_min=x_min, heights=heights, fuel_cans=[])
+    env = SyntheticHcrEnv(
+        physics_config=phys,
+        reward_config_path=BLUE_REWARD_PATH,
+        telemetry_dim=TELEMETRY_V9_DIM,
+        engine="box2d",
+        mode="steep_crest_and_trough",
+        domain_randomization=False,
+        action_delay=False,
+        telemetry_noise=False,
+        nosedive_non_gas_cost_per_second=0.90,
+        backflip_non_brake_cost_per_second=0.55,
+        seed=23,
+    )
+    env.reset()
+    env.terrain = seg
+    env.sim.terrain = seg
+
+    def _set_high_crest_lip() -> None:
+        th = math.radians(30.0)
+        ct, st = math.cos(th), math.sin(th)
+        cx, cy = 11.2, 1.05
+        env.sim.chassis.position = (cx, cy)
+        env.sim.chassis.angle = th
+        env.sim.chassis.angularVelocity = math.radians(10.0)
+        env.sim.chassis.linearVelocity = (6.0, -0.4)
+        for body, lx, ly in (
+            (env.sim.rear_wheel, phys.rear_wheel_x_m, -0.58),
+            (env.sim.front_wheel, phys.front_wheel_x_m, -0.58),
+            (env.sim.torso, phys.head_local_x_m, 0.42),
+            (env.sim.head, phys.head_local_x_m, phys.head_local_y_m),
+        ):
+            body.position = (cx + lx * ct - ly * st, cy + lx * st + ly * ct)
+            body.angle = th
+            body.linearVelocity = (6.0, -0.4)
+            body.angularVelocity = math.radians(10.0)
+        env.sim.listener.head_hit_ground = False
+        env.sim.state.terminated = False
+        env.sim.state.termination_cause = None
+
+    _set_high_crest_lip()
+    _, _, _, _, info_b = env.step(2)
+    _set_high_crest_lip()
+    _, _, _, _, info_g = env.step(1)
+    assert info_b["reward_nosedive_non_gas"] < 0.0
+    assert info_g["reward_nosedive_non_gas"] > 0.0
+    assert info_g["wheel_lift_throttle_penalty"] == 0.0
+    assert info_g["reward_backflip_non_brake"] == 0.0
+
+
+def test_anchor_kl_row_weights_masks_crest_and_stagnation_rows() -> None:
+    """_anchor_kl_row_weights zeros crest-overhang, crest-pitchdown, and stagnation rows while keeping healthy rows."""
+    from dawn_rl.sim.trainer import _anchor_kl_row_weights
+
+    tel = torch.zeros((24, TELEMETRY_V9_DIM), dtype=torch.float32)
+    # Rows 0..19: healthy flat cruise (pose_cos=1, pose_valid=1, ground_valid=1)
+    tel[:20, 1] = 1.0
+    tel[:20, 4] = 1.0
+    tel[:20, 23] = 1.0
+    # Row 20: crest-lip overhang (+20 deg, slA=-35 deg, fC=3.0)
+    tel[20, 0] = math.sin(math.radians(20.0))
+    tel[20, 1] = math.cos(math.radians(20.0))
+    tel[20, 4] = 1.0
+    tel[20, 21] = -35.0 / 45.0
+    tel[20, 23] = 1.0
+    tel[20, 24] = 3.0 / 4.0
+    # Row 21: crest-drop pitch-down (+30 deg, omega=-70 deg/s, slA=-30 deg)
+    tel[21, 0] = math.sin(math.radians(30.0))
+    tel[21, 1] = math.cos(math.radians(30.0))
+    tel[21, 2] = -70.0 / 180.0
+    tel[21, 4] = 1.0
+    tel[21, 21] = -30.0 / 45.0
+    tel[21, 23] = 1.0
+    # Row 22: stagnation (no_progress_s = 4.0s -> slot 10 = 0.8)
+    tel[22, 1] = 1.0
+    tel[22, 4] = 1.0
+    tel[22, 10] = 0.8
+    tel[22, 23] = 1.0
+    # Row 23: true backflip onset (+65 deg, omega=+90 deg/s) -> MUST remain anchored (1.0)
+    tel[23, 0] = math.sin(math.radians(65.0))
+    tel[23, 1] = math.cos(math.radians(65.0))
+    tel[23, 2] = 90.0 / 180.0
+    tel[23, 4] = 1.0
+    tel[23, 23] = 1.0
+    tel[23, 24] = 3.5 / 4.0
+
+    w = _anchor_kl_row_weights(tel)
+    assert float(w[:20].sum().item()) == 20.0
+    assert float(w[20].item()) == 0.0
+    assert float(w[21].item()) == 0.0
+    assert float(w[22].item()) == 0.0
+    assert float(w[23].item()) == 1.0

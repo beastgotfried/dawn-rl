@@ -306,6 +306,50 @@ def load_real_telemetry_anchor_buffer(
     return torch.from_numpy(np.stack(rows, axis=0).astype(np.float32))
 
 
+def _anchor_kl_row_weights(tel: Tensor) -> Tensor:
+    """Return per-row anchor KL weights (0.0 on known-bad crest/stagnation failure states, 1.0 elsewhere).
+
+    Prevents KL(pi_base || pi_theta) from pulling telemetry_encoder back toward
+    the base checkpoint's crest-lip braking or steep-hill stall coasting while
+    keeping full KL anchoring across all healthy driving states.
+    """
+    n = tel.shape[0]
+    if n == 0 or tel.shape[1] < 24:
+        return torch.ones(n, dtype=torch.float32)
+    ang_deg = torch.rad2deg(torch.atan2(tel[:, 0], tel[:, 1]))
+    omega_deg_s = tel[:, 2] * 180.0
+    pose_ok = tel[:, 4] > 0.5
+    no_prog_s = tel[:, 10] * 5.0
+    sl_u = tel[:, 20] * 45.0
+    sl_a = tel[:, 21] * 45.0
+    ground_ok = tel[:, 23] > 0.5
+    downhill_crest = (sl_u <= -8.0) | (sl_a <= -18.0)
+    downhill_drop = (sl_u <= -10.0) | (sl_a <= -12.0)
+
+    crest_drop_pd = (
+        ground_ok & pose_ok & downhill_drop & (
+            ((ang_deg > -22.0) & (ang_deg <= 26.0) & (omega_deg_s <= -30.0))
+            | ((ang_deg > 26.0) & (ang_deg <= 42.0) & (omega_deg_s <= -45.0))
+        )
+    )
+    if tel.shape[1] >= 27:
+        fc = tel[:, 24] * 4.0
+        crest_overhang = (
+            ground_ok & pose_ok & downhill_crest
+            & (ang_deg >= -22.0) & (ang_deg <= 36.0)
+            & (omega_deg_s < 45.0)
+            & (fc >= 1.15)
+        )
+    else:
+        crest_overhang = torch.zeros(n, dtype=torch.bool)
+    stagnation = (no_prog_s >= 3.0) & ((~pose_ok) | (ang_deg.abs() < 55.0))
+    masked = crest_drop_pd | crest_overhang | stagnation
+    weights = (~masked).to(dtype=torch.float32)
+    if float(weights.sum().item()) < 16.0:
+        return torch.ones(n, dtype=torch.float32)
+    return weights
+
+
 def _compute_gae(
     rewards: Tensor, values: Tensor, next_values: Tensor,
     terminated: Tensor, truncated: Tensor,
@@ -422,8 +466,10 @@ class FrozenVisualSyntheticTrainer:
         )
         self.real_anchor_visual: Tensor | None = None
         self.real_anchor_ref_log_probs: Tensor | None = None
+        self.real_anchor_weights: Tensor | None = None
         self.initial_action_prior: dict[str, Any] = {}
         if self.real_anchor_tel is not None and self.real_anchor_tel.shape[0] > 0:
+            self.real_anchor_weights = _anchor_kl_row_weights(self.real_anchor_tel)
             n_anchor = self.real_anchor_tel.shape[0]
             if config.visual_bank_sample_blend > 0.0 and self.visual_bank_scaled.shape[0] > 1:
                 bank_n = self.visual_bank_scaled.shape[0]
@@ -638,6 +684,7 @@ class FrozenVisualSyntheticTrainer:
         anchor_tel_dev = self.real_anchor_tel.to(self.device) if self.real_anchor_tel is not None else None
         anchor_vis_dev = self.real_anchor_visual.to(self.device) if self.real_anchor_visual is not None else None
         anchor_ref_dev = self.real_anchor_ref_log_probs.to(self.device) if self.real_anchor_ref_log_probs is not None else None
+        anchor_w_dev = self.real_anchor_weights.to(self.device) if self.real_anchor_weights is not None else None
 
         for _epoch in range(cfg.epochs):
             order = torch.randperm(size, generator=self.shuffle_gen)
@@ -696,7 +743,13 @@ class FrozenVisualSyntheticTrainer:
                     )
                     a_cur_lp = torch.log_softmax(a_logits, dim=-1)
                     a_ref_lp = anchor_ref_dev[a_idx]
-                    anchor_kl_val = (a_ref_lp.exp() * (a_ref_lp - a_cur_lp)).sum(dim=-1).clamp_min(0.0).mean()
+                    per_row_kl = (a_ref_lp.exp() * (a_ref_lp - a_cur_lp)).sum(dim=-1).clamp_min(0.0)
+                    if anchor_w_dev is not None:
+                        w_sub = anchor_w_dev[a_idx]
+                        w_sum = w_sub.sum().clamp_min(1.0)
+                        anchor_kl_val = (per_row_kl * w_sub).sum() / w_sum
+                    else:
+                        anchor_kl_val = per_row_kl.mean()
 
                 # P0-1 L2 anchor on telemetry_encoder weights toward base checkpoint
                 tel_l2_val = torch.tensor(0.0, device=self.device)

@@ -358,12 +358,16 @@ class Box2DHcrVehicleSim:
             # Mid-air & optional grounded wheelie pitch torque (zero for classic Red Jeep default)
             if grounded_count == 0:
                 self.chassis.ApplyTorque(0.58 * cfg.air_accel_pitch_torque * self.chassis.inertia, True)
-            elif grounded_count == 1:
+            elif rear_g and not front_g:
                 pitch_t = (
                     0.10 * cfg.air_accel_pitch_torque
                     + 1.35 * cfg.ground_drive_pitch_scale * cfg.ground_drive_pitch_torque
                 )
                 self.chassis.ApplyTorque(pitch_t * self.chassis.inertia, True)
+            elif front_g and not rear_g:
+                # Front-wheel-only endo/nosedive: no rear-wheelie reaction torque;
+                # front wheel motor already adds natural Box2D reaction torque.
+                self.chassis.ApplyTorque(0.12 * cfg.air_accel_pitch_torque * self.chassis.inertia, True)
             elif cfg.ground_drive_pitch_scale > 0.0:
                 slope_deg = math.degrees(self.terrain.slope_rad(float(self.chassis.position.x)))
                 rel_pitch_deg = _wrap_deg(math.degrees(float(self.chassis.angle)) - slope_deg)
@@ -385,11 +389,27 @@ class Box2DHcrVehicleSim:
             self.front_joint.maxMotorTorque = total_motor_torque * 0.85 * (0.45 + 0.85 * front_share)
             if grounded_count == 0:
                 self.chassis.ApplyTorque(-0.62 * cfg.air_brake_pitch_torque * self.chassis.inertia, True)
-            elif grounded_count == 1:
+            elif rear_g and not front_g:
                 pitch_t = (
                     0.12 * cfg.air_brake_pitch_torque
                     + cfg.ground_brake_pitch_scale * cfg.ground_drive_pitch_torque
                 )
+                self.chassis.ApplyTorque(-pitch_t * self.chassis.inertia, True)
+            elif front_g and not rear_g:
+                # Front-wheel-only braking while moving forward nose-down vaults the
+                # lifted rear forward (endo pitch-down, matching live Android).
+                vx_now = float(self.chassis.linearVelocity.x)
+                ang_now = float(self.chassis.angle)
+                if vx_now > 1.5 and ang_now < -0.15:
+                    pitch_t = (
+                        1.15 * cfg.air_brake_pitch_torque
+                        + 1.50 * cfg.ground_brake_pitch_scale * cfg.ground_drive_pitch_torque
+                    )
+                else:
+                    pitch_t = (
+                        0.12 * cfg.air_brake_pitch_torque
+                        + cfg.ground_brake_pitch_scale * cfg.ground_drive_pitch_torque
+                    )
                 self.chassis.ApplyTorque(-pitch_t * self.chassis.inertia, True)
             elif cfg.ground_brake_pitch_scale > 0.0:
                 self.chassis.ApplyTorque(

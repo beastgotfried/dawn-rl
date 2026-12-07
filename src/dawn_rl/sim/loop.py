@@ -869,8 +869,10 @@ def verify_sim_checkpoint_gates(
                             and dang_gate <= -100.0
                         )
                         or (
-                            -22.0 < float(ang) <= 26.0
-                            and dang_gate <= -30.0
+                            (
+                                (-22.0 < float(ang) <= 26.0 and dang_gate <= -30.0)
+                                or (26.0 < float(ang) <= 42.0 and dang_gate <= -45.0)
+                            )
                             and (
                                 (sl_a is not None and float(sl_a) <= -12.0)
                                 or (sl is not None and float(sl) <= -10.0)
@@ -880,7 +882,8 @@ def verify_sim_checkpoint_gates(
                 ):
                     crest_pitchdown_idx.append(idx)
                 downhill_crest = (
-                    ang is not None and float(ang) < 22.0
+                    ang is not None and float(ang) < 36.0
+                    and (dang_gate is None or dang_gate < 45.0)
                     and (
                         (sl is not None and float(sl) <= -8.0)
                         or (sl_a is not None and float(sl_a) <= -18.0)
@@ -888,10 +891,10 @@ def verify_sim_checkpoint_gates(
                 )
                 if (
                     bool(t.get("single_wheel_contact"))
-                    and ang is not None and -22.0 <= float(ang) <= 22.0
+                    and ang is not None and -22.0 <= float(ang) <= 36.0
                     and fc is not None and float(fc) >= 2.0
                     and pvt is not None and float(pvt) >= 15.0
-                    and (dang_gate is None or dang_gate < 65.0)
+                    and (dang_gate is None or dang_gate < 45.0)
                     and (
                         (sl is not None and float(sl) <= -8.0)
                         or (sl_a is not None and float(sl_a) <= -18.0)

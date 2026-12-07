@@ -323,8 +323,8 @@ class SyntheticHcrEnv:
         )
         crest_lip_level_overhang = (
             (not bool(g_pre.get("airborne")))
-            and (-18.0 <= body_deg_pre <= 24.0)
-            and omega_pre < 60.0
+            and (-18.0 <= body_deg_pre <= 36.0)
+            and omega_pre < 45.0
             and fc_pre is not None
             and float(fc_pre) >= 1.0
             and downhill_crest_pre
@@ -336,7 +336,7 @@ class SyntheticHcrEnv:
         )
         gas_pitch_down_recovery = action_int == 1 and (
             (omega_pre <= -40.0 and body_deg_pre <= 45.0)
-            or (body_deg_pre < 28.0 and downhill_crest_pre)
+            or (body_deg_pre < 38.0 and omega_pre < 45.0 and downhill_crest_pre)
             or low_pitch_stalled_bridge
         )
         air_action = 0 if gas_pitch_down_recovery else action_int
@@ -408,7 +408,8 @@ class SyntheticHcrEnv:
                 and (pvt_d is None or abs(float(pvt_d)) < 12.0)
             )
             if planted_uphill_coast:
-                r_uphill_coast = -self.planted_uphill_coast_cost_per_second * control_dt
+                steep_mult = 1.5 if (sl_u >= 22.0 and spd_mps < 4.5) else 1.0
+                r_uphill_coast = -steep_mult * self.planted_uphill_coast_cost_per_second * control_dt
             elif planted_slow_crawl_coast:
                 r_uphill_coast = -0.5 * self.planted_uphill_coast_cost_per_second * control_dt
 
@@ -443,16 +444,18 @@ class SyntheticHcrEnv:
                 or ((-85.0 <= body_deg <= 35.0) and omega_deg_s <= -80.0)
             )
             crest_drop_pitch_down = (
-                (-22.0 < body_deg <= 26.0)
-                and omega_deg_s <= -30.0
+                (
+                    (-22.0 < body_deg <= 26.0 and omega_deg_s <= -30.0)
+                    or (26.0 < body_deg <= 42.0 and omega_deg_s <= -45.0)
+                )
                 and (
                     (sl_a_nd is not None and float(sl_a_nd) <= -12.0)
                     or (sl_u_nd is not None and float(sl_u_nd) <= -10.0)
                 )
             )
             crest_lip_overhang = (
-                (-22.0 <= body_deg <= 22.0)
-                and omega_deg_s < 65.0
+                (-22.0 <= body_deg <= 36.0)
+                and omega_deg_s < 45.0
                 and fc_r >= 1.15
                 and (
                     (sl_u_nd is not None and float(sl_u_nd) <= -8.0)
@@ -460,19 +463,19 @@ class SyntheticHcrEnv:
                 )
             )
             if action_int in (0, 2) and rapid_pitch_down:
-                mult = 2.5 if action_int == 2 else 1.0
+                mult = 2.8 if action_int == 2 else 1.0
                 r_nosedive_non_gas = -mult * self.nosedive_non_gas_cost_per_second * control_dt
             elif action_int in (0, 2) and (active_nosedive or crest_drop_pitch_down):
-                mult = 2.0 if action_int == 2 else 1.0
+                mult = 2.8 if (action_int == 2 and crest_drop_pitch_down) else (2.0 if action_int == 2 else 1.0)
                 r_nosedive_non_gas = -mult * self.nosedive_non_gas_cost_per_second * control_dt
             elif crest_lip_overhang:
                 if action_int == 1:
                     if spd_nd >= 2.0:
-                        r_nosedive_non_gas = 0.8 * self.nosedive_non_gas_cost_per_second * control_dt
+                        r_nosedive_non_gas = 0.9 * self.nosedive_non_gas_cost_per_second * control_dt
                 elif action_int == 2:
-                    r_nosedive_non_gas = -2.5 * self.nosedive_non_gas_cost_per_second * control_dt
+                    r_nosedive_non_gas = -3.0 * self.nosedive_non_gas_cost_per_second * control_dt
                 else:
-                    coast_mult = 0.3 if spd_nd >= 2.0 else 0.6
+                    coast_mult = 0.35 if spd_nd >= 2.0 else 0.65
                     r_nosedive_non_gas = -coast_mult * self.nosedive_non_gas_cost_per_second * control_dt
 
         # Symmetric counterpart: penalize passive COAST and pitch-amplifying GAS during

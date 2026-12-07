@@ -44,6 +44,16 @@ class SubwayPolicyConfig:
         return cls(**d)
 
 
+def lane_action_mask(lane: int, num_actions: int = 5) -> list[bool]:
+    """Return valid action mask preventing lateral swipes into invisible left/right track walls."""
+    mask = [True] * num_actions
+    if lane <= 0 and num_actions > 1:
+        mask[1] = False  # Cannot swipe LEFT from leftmost lane
+    if lane >= 2 and num_actions > 2:
+        mask[2] = False  # Cannot swipe RIGHT from rightmost lane
+    return mask
+
+
 class SubwayImpalaActorCritic(nn.Module):
     """Dual-branch Dawn-RL policy fusing 4-frame portrait IMPALA CNN with 3-lane telemetry."""
 
@@ -118,15 +128,32 @@ class SubwayImpalaActorCritic(nn.Module):
         telemetry: Tensor | None = None,
         *,
         action: Tensor | None = None,
+        action_mask: Tensor | None = None,
         deterministic: bool = False,
     ) -> tuple[Tensor, Tensor, Tensor, Tensor]:
         logits, values = self.forward(screen, telemetry)
+        if action_mask is not None:
+            logits = logits.masked_fill(~action_mask.bool(), -1e9)
         dist = Categorical(logits=logits)
         if action is None:
             action = logits.argmax(dim=-1) if deterministic else dist.sample()
         log_prob = dist.log_prob(action)
         entropy = dist.entropy()
         return action, log_prob, entropy, values
+
+    def get_action_probs(
+        self,
+        screen: Tensor,
+        telemetry: Tensor | None = None,
+        *,
+        action_mask: Tensor | None = None,
+    ) -> tuple[Tensor, Tensor, Tensor]:
+        """Return (masked_logits, softmax_probs, values) for decision and HUD overlay."""
+        logits, values = self.forward(screen, telemetry)
+        if action_mask is not None:
+            logits = logits.masked_fill(~action_mask.bool(), -1e9)
+        probs = torch.softmax(logits, dim=-1)
+        return logits, probs, values
 
 
 def save_subway_checkpoint(

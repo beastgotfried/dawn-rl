@@ -60,15 +60,16 @@ class SubwayPPOConfig:
 
 @dataclass(frozen=True)
 class SubwayRolloutBatch:
-    screens: Tensor       # [N, 12, 120, 84] uint8 on CPU
-    telemetry: Tensor     # [N, 83] float32 on CPU
-    actions: Tensor       # [N] int64 on CPU
-    old_log_probs: Tensor # [N] float32 on CPU
-    values: Tensor        # [N] float32 on CPU
-    rewards: Tensor       # [N] float32 on CPU
-    terminated: Tensor    # [N] bool on CPU
-    truncated: Tensor     # [N] bool on CPU
-    next_values: Tensor   # [N] float32 on CPU
+    screens: Tensor                # [N, 12, 120, 84] uint8 on CPU
+    telemetry: Tensor              # [N, 83] float32 on CPU
+    actions: Tensor                # [N] int64 on CPU
+    old_log_probs: Tensor          # [N] float32 on CPU
+    values: Tensor                 # [N] float32 on CPU
+    rewards: Tensor                # [N] float32 on CPU
+    terminated: Tensor             # [N] bool on CPU
+    truncated: Tensor              # [N] bool on CPU
+    next_values: Tensor            # [N] float32 on CPU
+    action_masks: Tensor | None = None  # optional [N, 5] bool lane-boundary mask on CPU
 
 
 class SubwayPPOLearner:
@@ -137,7 +138,7 @@ class SubwayPPOLearner:
         if cfg.normalize_advantages and n > 1:
             advantages = (advantages - advantages.mean()) / (advantages.std(unbiased=False) + 1e-8)
 
-        # Freeze pre-update logits for exact epoch categorical KL
+        # Freeze pre-update logits for exact epoch categorical KL (respecting lane action masks)
         self.model.eval()
         pre_logits_list: list[Tensor] = []
         with torch.no_grad():
@@ -145,6 +146,9 @@ class SubwayPPOLearner:
                 scr = batch.screens[s : s + cfg.minibatch_size].to(self.device)
                 tel = batch.telemetry[s : s + cfg.minibatch_size].to(self.device)
                 lg, _ = self.model(scr, tel)
+                if batch.action_masks is not None:
+                    msk = batch.action_masks[s : s + cfg.minibatch_size].to(self.device)
+                    lg = lg.masked_fill(~msk.bool(), -1e9)
                 pre_logits_list.append(lg.detach().cpu())
         pre_logits = torch.cat(pre_logits_list, dim=0)
         pre_dist = Categorical(logits=pre_logits)
@@ -169,8 +173,11 @@ class SubwayPPOLearner:
                 old_lp = batch.old_log_probs[idx].to(self.device)
                 mb_adv = advantages[idx].to(self.device)
                 mb_ret = returns[idx].to(self.device)
+                mb_mask = batch.action_masks[idx].to(self.device) if batch.action_masks is not None else None
 
-                _, new_lp, entropy, new_val = self.model.get_action_and_value(scr, tel, action=act)
+                _, new_lp, entropy, new_val = self.model.get_action_and_value(
+                    scr, tel, action=act, action_mask=mb_mask
+                )
                 log_ratio = new_lp - old_lp
                 ratio = log_ratio.exp()
 
@@ -200,6 +207,9 @@ class SubwayPPOLearner:
                     scr = batch.screens[s : s + cfg.minibatch_size].to(self.device)
                     tel = batch.telemetry[s : s + cfg.minibatch_size].to(self.device)
                     lg, _ = self.model(scr, tel)
+                    if batch.action_masks is not None:
+                        msk = batch.action_masks[s : s + cfg.minibatch_size].to(self.device)
+                        lg = lg.masked_fill(~msk.bool(), -1e9)
                     post_logits_list.append(lg.detach().cpu())
             post_dist = Categorical(logits=torch.cat(post_logits_list, dim=0))
             exact_kl = float(torch.distributions.kl_divergence(pre_dist, post_dist).mean().item())

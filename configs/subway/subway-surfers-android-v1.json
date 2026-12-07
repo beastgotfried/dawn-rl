@@ -17,7 +17,7 @@
     "frame_stack": 4,
     "grayscale": false,
     "crop_top_fraction": 0.05,
-    "crop_bottom_fraction": 0.02
+    "crop_bottom_fraction": 0.185
   },
   "control": {
     "step_interval_seconds": 0.14,
@@ -46,7 +46,7 @@
     "modal_close_tap": [992, 572],
     "high_score_continue_tap": [540, 2200],
     "revive_skip_tap": [540, 260],
-    "resume_button_tap": [540, 1460],
+    "resume_button_tap": [815, 2285],
     "swipe_left": [880, 1200, 180, 1200],
     "swipe_right": [180, 1200, 880, 1200],
     "swipe_up": [540, 1550, 540, 850],

@@ -17,7 +17,8 @@ from .env import ACTION_NAMES, SubwayAction
 from .features import extract_lane_grid, pack_feature_vector
 from .imitation import HumanSwipeListener, SubwayVisionBot
 from .learner import SubwayPPOConfig, SubwayPPOLearner, SubwayRolloutBatch, train_dawn_bc
-from .policy import SubwayImpalaActorCritic, SubwayPolicyConfig, load_subway_checkpoint
+from .overlay import SubwayOverlayClient
+from .policy import SubwayImpalaActorCritic, SubwayPolicyConfig, lane_action_mask, load_subway_checkpoint
 from .stream import SubwayStreamClient
 from .vision import SubwayScreenDetector, SubwayScreenState
 
@@ -63,15 +64,26 @@ class SubwayLiveRuntime:
 
     def _encode_telemetry(self, rgb: np.ndarray) -> np.ndarray:
         summary = extract_lane_grid(rgb, fallback_lane=self._tracked_lane)
-        self._tracked_lane = summary.estimated_lane
+        # Reconcile tracked lane with visual white-hoodie detection only when confident
+        # so fast lateral moves stay exact and never drift into false boundary collisions.
+        if max(summary.lane_probs) >= 0.72:
+            self._tracked_lane = summary.estimated_lane
+        lane_probs = (
+            1.0 if self._tracked_lane == 0 else 0.0,
+            1.0 if self._tracked_lane == 1 else 0.0,
+            1.0 if self._tracked_lane == 2 else 0.0,
+        )
         return pack_feature_vector(
-            summary.lane_probs,
+            lane_probs,
             is_jumping=1.0 if self._jump_timer > 0.0 else 0.0,
             is_rolling=1.0 if self._roll_timer > 0.0 else 0.0,
             guard_close=summary.guard_close,
             grid=summary.grid,
             prev_action=self._prev_action,
         )
+
+    def current_action_mask(self) -> list[bool]:
+        return lane_action_mask(self._tracked_lane, num_actions=5)
 
     def wait_for_gameplay(self, *, timeout_seconds: float = 25.0) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """Navigate results/revive/high-score/title menus into active gameplay and settle intro."""
@@ -356,6 +368,7 @@ def _cmd_train(args: argparse.Namespace) -> int:
 
     rt = SubwayLiveRuntime(cfg, control_hz=args.control_hz)
     rt.start()
+    overlay = SubwayOverlayClient(enabled=not args.no_overlay)
     events_path = run_dir / "events.jsonl"
     survivals: list[float] = []
     ep_num = 0
@@ -371,6 +384,7 @@ def _cmd_train(args: argparse.Namespace) -> int:
             buf_term: list[bool] = []
             buf_trunc: list[bool] = []
             buf_nval: list[float] = []
+            buf_mask: list[list[bool]] = []
 
             learner.model.eval()
             while len(buf_act) < args.rollout_steps:
@@ -383,13 +397,27 @@ def _cmd_train(args: argparse.Namespace) -> int:
 
                 while True:
                     next_tick += rt.control_period
+                    cur_lane = rt._tracked_lane
+                    mask_list = rt.current_action_mask()
                     with torch.no_grad():
                         x_scr = torch.as_tensor(scr, dtype=torch.uint8, device=learner.device).unsqueeze(0)
                         x_tel = torch.as_tensor(tel, dtype=torch.float32, device=learner.device).unsqueeze(0)
-                        a_t, lp_t, _, v_t = learner.model.get_action_and_value(x_scr, x_tel)
+                        x_mask = torch.tensor([mask_list], dtype=torch.bool, device=learner.device)
+                        _, probs_t, _ = learner.model.get_action_probs(x_scr, x_tel, action_mask=x_mask)
+                        a_t, lp_t, _, v_t = learner.model.get_action_and_value(
+                            x_scr, x_tel, action_mask=x_mask
+                        )
                     act = int(a_t.item())
                     lp = float(lp_t.item())
                     val = float(v_t.item())
+                    probs_list = probs_t[0].detach().cpu().tolist()
+                    overlay.publish(
+                        action_probs=probs_list,
+                        current_lane=cur_lane,
+                        chosen_action=act,
+                        value_estimate=val,
+                        tag=f"v{learner.counters['policy_version']:04d}",
+                    )
 
                     rt.stream.dispatch_action(act)
                     rt._apply_local_timers(act, rt.control_period)
@@ -423,6 +451,7 @@ def _cmd_train(args: argparse.Namespace) -> int:
                     buf_term.append(crashed)
                     buf_trunc.append(trunc)
                     buf_nval.append(nval)
+                    buf_mask.append(mask_list)
 
                     scr, tel = next_scr, next_tel
                     if crashed or trunc:
@@ -463,6 +492,7 @@ def _cmd_train(args: argparse.Namespace) -> int:
                 terminated=torch.as_tensor(buf_term, dtype=torch.bool),
                 truncated=torch.as_tensor(buf_trunc, dtype=torch.bool),
                 next_values=torch.as_tensor(buf_nval, dtype=torch.float32),
+                action_masks=torch.tensor(buf_mask, dtype=torch.bool),
             )
             stats = learner.update(batch, seed=args.seed)
             ckpt = learner.save(run_dir / f"checkpoint-policy-{stats['policy_version']:04d}.pt")
@@ -480,16 +510,19 @@ def _cmd_train(args: argparse.Namespace) -> int:
             if paused:
                 rt.resume_if_paused()
     finally:
+        overlay.close()
         rt.close()
     return 0
 
 
 def _cmd_eval(args: argparse.Namespace) -> int:
     cfg = _load_cfg(args.config)
-    model, _ = load_subway_checkpoint(args.checkpoint, device=args.device)
+    model, raw = load_subway_checkpoint(args.checkpoint, device=args.device)
     model.eval()
+    pver = int((raw.get("counters") or {}).get("policy_version", 0))
     rt = SubwayLiveRuntime(cfg, control_hz=args.control_hz)
     rt.start()
+    overlay = SubwayOverlayClient(enabled=not args.no_overlay)
     survivals: list[float] = []
     episodes_out: list[dict[str, Any]] = []
     try:
@@ -501,11 +534,24 @@ def _cmd_eval(args: argparse.Namespace) -> int:
             counts = {ACTION_NAMES[a]: 0 for a in range(5)}
             while True:
                 next_tick += rt.control_period
+                cur_lane = rt._tracked_lane
+                mask_list = rt.current_action_mask()
                 with torch.no_grad():
                     x_scr = torch.as_tensor(scr, dtype=torch.uint8, device=args.device).unsqueeze(0)
                     x_tel = torch.as_tensor(tel, dtype=torch.float32, device=args.device).unsqueeze(0)
-                    a_t, _, _, _ = model.get_action_and_value(x_scr, x_tel, deterministic=args.deterministic)
+                    x_mask = torch.tensor([mask_list], dtype=torch.bool, device=args.device)
+                    _, probs_t, v_t = model.get_action_probs(x_scr, x_tel, action_mask=x_mask)
+                    a_t, _, _, _ = model.get_action_and_value(
+                        x_scr, x_tel, action_mask=x_mask, deterministic=args.deterministic
+                    )
                 act = int(a_t.item())
+                overlay.publish(
+                    action_probs=probs_t[0].detach().cpu().tolist(),
+                    current_lane=cur_lane,
+                    chosen_action=act,
+                    value_estimate=float(v_t.item()),
+                    tag=f"v{pver:04d}",
+                )
                 rt.stream.dispatch_action(act)
                 rt._apply_local_timers(act, rt.control_period)
                 counts[ACTION_NAMES[act]] += 1
@@ -522,6 +568,7 @@ def _cmd_eval(args: argparse.Namespace) -> int:
             episodes_out.append({"episode": ep, "steps": steps, "survival_seconds": round(surv, 2), "actions": counts})
             print(f"[eval ep {ep}/{args.episodes}] steps={steps:4d} surv={surv:5.2f}s actions={counts}", flush=True)
     finally:
+        overlay.close()
         rt.close()
 
     print(json.dumps({
@@ -577,6 +624,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_tr.add_argument("--epochs", type=int, default=4)
     p_tr.add_argument("--minibatch-size", type=int, default=64)
     p_tr.add_argument("--target-kl", type=float, default=0.02)
+    p_tr.add_argument("--no-overlay", action="store_true")
     p_tr.add_argument("--device", default="cpu")
     p_tr.add_argument("--seed", type=int, default=0)
     p_tr.set_defaults(func=_cmd_train)
@@ -587,6 +635,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_ev.add_argument("--episodes", type=int, default=5)
     p_ev.add_argument("--control-hz", type=float, default=20.0)
     p_ev.add_argument("--deterministic", action="store_true")
+    p_ev.add_argument("--no-overlay", action="store_true")
     p_ev.add_argument("--device", default="cpu")
     p_ev.set_defaults(func=_cmd_eval)
 

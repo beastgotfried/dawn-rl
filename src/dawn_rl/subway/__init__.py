@@ -47,9 +47,11 @@ from .learner import (
     flip_telemetry_horizontal,
     train_dawn_bc,
 )
+from .overlay import SubwayOverlayClient, compute_pathway_confidences
 from .policy import (
     SubwayImpalaActorCritic,
     SubwayPolicyConfig,
+    lane_action_mask,
     load_subway_checkpoint,
     save_subway_checkpoint,
 )
@@ -84,6 +86,7 @@ __all__ = [
     "SubwayImpalaActorCritic",
     "SubwayLiveRuntime",
     "SubwayObservationConfig",
+    "SubwayOverlayClient",
     "SubwayPPOConfig",
     "SubwayPPOLearner",
     "SubwayPolicyConfig",
@@ -99,10 +102,12 @@ __all__ = [
     "SubwayUIConfig",
     "SubwayVisionBot",
     "compute_frame_motion",
+    "compute_pathway_confidences",
     "discover_emulator_grpc_token",
     "estimate_player_lane_and_guard",
     "extract_lane_grid",
     "flip_telemetry_horizontal",
+    "lane_action_mask",
     "load_subway_checkpoint",
     "make_subway_env",
     "pack_feature_vector",

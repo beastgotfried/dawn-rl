@@ -246,13 +246,14 @@ def generate_terrain(
     # Pre-sample localized hard features (ramps, steep climbs, double crests)
     features: list[tuple[float, float, float, str]] = []
     if chosen_mode == "steep_hill_climb_drills":
-        # Randomized concave dip -> steep +24..+42 deg climb -> crest drills
-        # matching real HCR1 360m / 519m / 732m hill geometry across diverse sizes and spacing.
+        # Randomized concave dip -> steep +24..+42 deg climb -> smooth or sharp crest drills
+        # matching real HCR1 steep hill and sharp crest-lip geometry across diverse sizes/spacing.
         cx = 16.0
         while cx < length_m - 40.0:
             width = rng.uniform(13.5, 21.0)
             amp = rng.uniform(6.4, 10.5) * dscale
-            features.append((cx, width, amp, "concave_steep_climb"))
+            kind = "concave_steep_climb" if rng.random() < 0.70 else "sharp_steep_crest"
+            features.append((cx, width, amp, kind))
             cx += width * rng.uniform(1.8, 2.5) + rng.uniform(8.0, 16.0)
     elif chosen_mode == "steep_crest_and_trough":
         # Randomized steep +22..+40 deg climbs with sharp -24..-48 deg crest-to-drop V-troughs
@@ -543,6 +544,13 @@ def generate_terrain(
                     dip = -0.18 * amp * math.exp(-((u + 1.05) * 2.2) ** 2)
                     rise = amp * (0.5 + 0.5 * math.tanh(2.1 * u)) * math.exp(-max(0.0, u - 0.95) ** 2 * 0.55)
                     y += dip + rise
+                elif kind == "sharp_steep_crest":
+                    # Steep +24..+40 deg climb peaking into a sharp -18..-34 deg backside crest lip
+                    # so the agent practices holding uninterrupted GAS over steep crests (sU>=20, sA<=-10).
+                    dip = -0.22 * amp * math.exp(-((u + 0.95) * 2.3) ** 2)
+                    crest_peak = 0.88 * amp * math.exp(-((u - 0.15) * (1.85 if u < 0.15 else 2.65)) ** 2)
+                    back_trough = -0.30 * amp * math.exp(-((u - 0.95) * 2.2) ** 2)
+                    y += dip + crest_peak + back_trough
                 elif kind == "nosedive_trough":
                     # Downhill drop straight into a steep uphill wall (tests mid-air nose-up recovery)
                     y -= 1.05 * amp * math.exp(-((u + 0.30) * 2.2) ** 2)

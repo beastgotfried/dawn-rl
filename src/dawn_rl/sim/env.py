@@ -130,6 +130,7 @@ class SyntheticHcrEnv:
         self._prev_action = 0
         self._delay_substeps = 0
         self._pending_refuel_ticks: list[int] = []
+        self._episode_time_limit_s = self.max_episode_seconds
         self._episode_metrics: dict[str, Any] = {}
         self.last_telemetry: np.ndarray = np.zeros(self.telemetry_dim, dtype=np.float32)
         self.last_info: dict[str, Any] = {}
@@ -162,6 +163,7 @@ class SyntheticHcrEnv:
             difficulty_scale=use_diff,
         )
         wheelie_spawn_meta: tuple[float, float, float] | None = None
+        self._episode_time_limit_s = self.max_episode_seconds
         if self.engine == "box2d":
             self.sim = Box2DHcrVehicleSim(self.terrain, active_physics)
             if self.terrain.mode in ("real_hcr1_700_840", "real_hcr1_harder"):
@@ -177,40 +179,97 @@ class SyntheticHcrEnv:
                 self.sim.reset(initial_speed_mps=entry_spd)
             if (
                 self.domain_randomization
-                and self.terrain.mode in ("steep_hill_climb_drills", "steep_crest_and_trough", "real_hcr1_757m_hills")
-                and self._rng.random() < 0.40
+                and self.terrain.mode in (
+                    "steep_hill_climb_drills",
+                    "steep_crest_and_trough",
+                    "double_crest_traps",
+                    "real_hcr1_757m_hills",
+                )
             ):
-                # Randomized steep-uphill wheelie & explosive valley-kick recovery starts so
-                # PPO practices real Box2D backflip arrest on steep slopes (never during eval).
-                cand_xs: list[float] = []
-                n_pts = len(self.terrain.heights)
-                for idx_h in range(40, min(n_pts - 40, 1600), 6):
-                    xh = self.terrain.x_min + idx_h * self.terrain.dx
-                    if xh < 18.0:
-                        continue
-                    su_h = self.terrain.slope_fit_deg(xh - 1.5, xh + 1.5)
-                    sa_h = self.terrain.slope_fit_deg(xh + 1.4, xh + 5.2)
-                    if su_h >= 20.0 and sa_h >= 18.0:
-                        cand_xs.append(xh)
-                        if len(cand_xs) >= 24:
-                            break
-                if cand_xs:
-                    x_pick = self._rng.choice(cand_xs)
-                    if self._rng.random() < 0.65:
-                        ang_pick = self._rng.uniform(50.0, 85.0)
-                        om_pick = self._rng.uniform(20.0, 120.0)
-                        spd_pick = self._rng.uniform(1.0, 4.5)
-                    else:
-                        ang_pick = self._rng.uniform(24.0, 48.0)
-                        om_pick = self._rng.uniform(175.0, 300.0)
-                        spd_pick = self._rng.uniform(4.0, 8.5)
-                    self.sim.set_wheelie_pose(
-                        x_hill=x_pick,
-                        angle_deg=ang_pick,
-                        omega_deg_s=om_pick,
-                        speed_mps=spd_pick,
-                    )
-                    wheelie_spawn_meta = (ang_pick, om_pick, spd_pick)
+                drill_roll = self._rng.random()
+                if (
+                    drill_roll < 0.36
+                    and self.terrain.mode in ("steep_hill_climb_drills", "steep_crest_and_trough", "real_hcr1_757m_hills")
+                ):
+                    # Short 2.5s steep-uphill wheelie & explosive valley-kick recovery drills
+                    # (cleanly truncated with bootstrapping so critical frames get dense step share).
+                    cand_xs: list[float] = []
+                    n_pts = len(self.terrain.heights)
+                    for idx_h in range(40, min(n_pts - 40, 1600), 6):
+                        xh = self.terrain.x_min + idx_h * self.terrain.dx
+                        if xh < 18.0:
+                            continue
+                        su_h = self.terrain.slope_fit_deg(xh - 1.5, xh + 1.5)
+                        sa_h = self.terrain.slope_fit_deg(xh + 1.4, xh + 5.2)
+                        if su_h >= 20.0 and sa_h >= 18.0:
+                            cand_xs.append(xh)
+                            if len(cand_xs) >= 24:
+                                break
+                    if cand_xs:
+                        x_pick = self._rng.choice(cand_xs)
+                        if self._rng.random() < 0.68:
+                            ang_pick = self._rng.uniform(52.0, 85.0)
+                            om_pick = self._rng.uniform(15.0, 120.0)
+                            spd_pick = self._rng.uniform(0.8, 4.5)
+                        else:
+                            ang_pick = self._rng.uniform(24.0, 48.0)
+                            om_pick = self._rng.uniform(175.0, 300.0)
+                            spd_pick = self._rng.uniform(4.0, 8.5)
+                        self.sim.set_wheelie_pose(
+                            x_hill=x_pick,
+                            angle_deg=ang_pick,
+                            omega_deg_s=om_pick,
+                            speed_mps=spd_pick,
+                        )
+                        wheelie_spawn_meta = (ang_pick, om_pick, spd_pick)
+                        self._episode_time_limit_s = min(self.max_episode_seconds, 2.5)
+                elif drill_roll < 0.60:
+                    # Short 1.5s planted steep-uphill crest-lip slow drills (sU>=18, sA<=-5)
+                    # spawned right on the lip so PPO gets dense crest-lip exposure and moves
+                    # uphill GAS weight from slot 21 (slope_ahead) to slot 20 (slope_under).
+                    lip_xs: list[float] = []
+                    n_pts = len(self.terrain.heights)
+                    for idx_h in range(40, min(n_pts - 40, 1600), 2):
+                        xh = self.terrain.x_min + idx_h * self.terrain.dx
+                        if xh < 18.0:
+                            continue
+                        su_h = self.terrain.slope_fit_deg(xh - 1.5, xh + 1.5)
+                        sa_h = self.terrain.slope_fit_deg(xh + 1.4, xh + 5.2)
+                        if su_h >= 18.0 and sa_h <= -5.0:
+                            lip_xs.append(xh)
+                            if len(lip_xs) >= 32:
+                                break
+                    if lip_xs:
+                        x_pick = max(18.0, self._rng.choice(lip_xs) - self._rng.uniform(0.0, 0.4))
+                        spd_pick = self._rng.uniform(0.2, 1.6)
+                        self.sim.set_planted_pose(x_hill=x_pick, speed_mps=spd_pick)
+                        ang_pick = math.degrees(float(self.sim.state.theta))
+                        wheelie_spawn_meta = (ang_pick, 0.0, spd_pick)
+                        self._episode_time_limit_s = min(self.max_episode_seconds, 1.5)
+                elif (
+                    drill_roll < 0.70
+                    and self.terrain.mode in ("steep_crest_and_trough", "double_crest_traps")
+                ):
+                    # Short 2.5s high-speed steep-drop crest approach drills (sA <= -22 deg) so
+                    # PPO practices zero-brake crest overhang and nose-slam GAS recovery.
+                    drop_xs: list[float] = []
+                    n_pts = len(self.terrain.heights)
+                    for idx_h in range(40, min(n_pts - 40, 1600), 2):
+                        xh = self.terrain.x_min + idx_h * self.terrain.dx
+                        if xh < 22.0:
+                            continue
+                        sa_h = self.terrain.slope_fit_deg(xh + 1.4, xh + 5.2)
+                        if sa_h <= -22.0:
+                            drop_xs.append(xh)
+                            if len(drop_xs) >= 32:
+                                break
+                    if drop_xs:
+                        x_pick = max(18.0, self._rng.choice(drop_xs) - self._rng.uniform(1.5, 4.0))
+                        spd_pick = self._rng.uniform(7.5, 11.5)
+                        self.sim.set_planted_pose(x_hill=x_pick, speed_mps=spd_pick)
+                        ang_pick = math.degrees(float(self.sim.state.theta))
+                        wheelie_spawn_meta = (ang_pick, 0.0, spd_pick)
+                        self._episode_time_limit_s = min(self.max_episode_seconds, 2.5)
         else:
             self.sim = HcrVehicleSim(self.terrain, active_physics)
         self._prev_distance_m = 0.0
@@ -391,7 +450,7 @@ class SyntheticHcrEnv:
             low_alt_crest_launch
             and crest_omega_ok_pre
             and fc_pre is not None
-            and float(fc_pre) >= 1.0
+            and float(fc_pre) >= 0.85
             and downhill_crest_pre
         )
         low_pitch_stalled_bridge = (
@@ -401,6 +460,7 @@ class SyntheticHcrEnv:
         )
         gas_pitch_down_recovery = action_int == 1 and (
             (omega_pre <= -40.0 and body_deg_pre <= 45.0)
+            or (omega_pre <= -115.0 and body_deg_pre <= 66.0)
             or (crest_omega_ok_pre and downhill_crest_pre)
             or (body_deg_pre < 38.0 and omega_pre < 45.0 and downhill_crest_pre)
             or low_pitch_stalled_bridge
@@ -435,12 +495,29 @@ class SyntheticHcrEnv:
             body_abs = abs(float(meas["body_angle_deg"]))
             fc_r = float(g_info.get("front_clearance_radii", 0.0))
             sl_u = float(g_info.get("terrain_slope_under_deg", 0.0))
+            sl_a = float(g_info.get("terrain_slope_ahead_deg", 0.0))
             pvt_d = a_info.get("pitch_vs_terrain_deg")
             planted_slow = spd_mps < 2.2 and body_abs < 48.0 and fc_r < 0.85 and (pvt_d is None or float(pvt_d) < 15.0)
             uphill_slow_brake = (
                 spd_mps < 2.6 and sl_u > 12.0 and body_abs < 48.0 and fc_r < 0.85 and (pvt_d is None or float(pvt_d) < 15.0)
             )
-            if planted_slow or uphill_slow_brake:
+            steep_crest_lip_brake = (
+                spd_mps < 12.0 and sl_u >= 16.0 and sl_a <= -4.0 and body_abs < 48.0 and fc_r < 0.95
+                and (pvt_d is None or abs(float(pvt_d)) < 16.0)
+            )
+            steep_wall_planted_brake = (
+                spd_mps < 14.5 and sl_u >= 18.0 and body_abs < 46.0 and fc_r < 0.90
+                and (pvt_d is None or abs(float(pvt_d)) < 16.0)
+            )
+            brake_base = max(self.grounded_low_speed_brake_cost_per_second, self.planted_uphill_coast_cost_per_second)
+            if steep_crest_lip_brake:
+                r_low_speed_brake = -6.0 * brake_base * control_dt
+                low_speed_brake_hit = True
+            elif steep_wall_planted_brake:
+                steep_b_mult = 3.2 if spd_mps < 6.0 else 2.2
+                r_low_speed_brake = -steep_b_mult * brake_base * control_dt
+                low_speed_brake_hit = True
+            elif planted_slow or uphill_slow_brake:
                 r_low_speed_brake = -self.grounded_low_speed_brake_cost_per_second * control_dt
                 low_speed_brake_hit = True
 
@@ -450,7 +527,7 @@ class SyntheticHcrEnv:
         r_uphill_coast = 0.0
         if (
             self.planted_uphill_coast_cost_per_second > 0.0
-            and action_int == 0
+            and action_int in (0, 1)
             and not meas["terminated"]
             and not bool(g_info.get("airborne"))
         ):
@@ -459,37 +536,53 @@ class SyntheticHcrEnv:
             omega_uc = float(meas.get("omega_deg_s", 0.0))
             fc_r = float(g_info.get("front_clearance_radii", 0.0))
             sl_u = float(g_info.get("terrain_slope_under_deg", 0.0))
+            sl_a = float(g_info.get("terrain_slope_ahead_deg", 0.0))
             pvt_d = a_info.get("pitch_vs_terrain_deg")
-            steep_wall_planted_coast = (
-                sl_u >= 18.0
-                and spd_mps < 14.5
-                and body_abs < 46.0
+            steep_crest_lip_planted = (
+                sl_u >= 16.0
+                and sl_a <= -4.0
+                and spd_mps < 12.0
+                and body_abs < 48.0
                 and omega_uc < 90.0
-                and fc_r < 0.90
+                and fc_r < 0.95
                 and (pvt_d is None or abs(float(pvt_d)) < 16.0)
             )
-            planted_uphill_coast = (
-                sl_u >= 10.0
-                and spd_mps < 9.5
-                and body_abs < 50.0
-                and omega_uc < 90.0
-                and fc_r < 0.85
-                and (pvt_d is None or abs(float(pvt_d)) < 15.0)
-            )
-            planted_slow_crawl_coast = (
-                sl_u >= 0.0
-                and spd_mps < 4.5
-                and body_abs < 45.0
-                and fc_r < 0.70
-                and (pvt_d is None or abs(float(pvt_d)) < 12.0)
-            )
-            if steep_wall_planted_coast:
-                steep_mult = 2.2 if spd_mps < 6.0 else 1.4
-                r_uphill_coast = -steep_mult * self.planted_uphill_coast_cost_per_second * control_dt
-            elif planted_uphill_coast:
-                r_uphill_coast = -self.planted_uphill_coast_cost_per_second * control_dt
-            elif planted_slow_crawl_coast:
-                r_uphill_coast = -0.5 * self.planted_uphill_coast_cost_per_second * control_dt
+            if action_int == 1:
+                if steep_crest_lip_planted and spd_mps < 6.0:
+                    r_uphill_coast = 0.55 * self.planted_uphill_coast_cost_per_second * control_dt
+            else:
+                steep_wall_planted_coast = (
+                    sl_u >= 18.0
+                    and spd_mps < 14.5
+                    and body_abs < 46.0
+                    and omega_uc < 90.0
+                    and fc_r < 0.90
+                    and (pvt_d is None or abs(float(pvt_d)) < 16.0)
+                )
+                planted_uphill_coast = (
+                    sl_u >= 10.0
+                    and spd_mps < 9.5
+                    and body_abs < 50.0
+                    and omega_uc < 90.0
+                    and fc_r < 0.85
+                    and (pvt_d is None or abs(float(pvt_d)) < 15.0)
+                )
+                planted_slow_crawl_coast = (
+                    sl_u >= 0.0
+                    and spd_mps < 4.5
+                    and body_abs < 45.0
+                    and fc_r < 0.70
+                    and (pvt_d is None or abs(float(pvt_d)) < 12.0)
+                )
+                if steep_crest_lip_planted:
+                    r_uphill_coast = -3.6 * self.planted_uphill_coast_cost_per_second * control_dt
+                elif steep_wall_planted_coast:
+                    steep_mult = 2.2 if spd_mps < 6.0 else 1.4
+                    r_uphill_coast = -steep_mult * self.planted_uphill_coast_cost_per_second * control_dt
+                elif planted_uphill_coast:
+                    r_uphill_coast = -self.planted_uphill_coast_cost_per_second * control_dt
+                elif planted_slow_crawl_coast:
+                    r_uphill_coast = -0.5 * self.planted_uphill_coast_cost_per_second * control_dt
 
         # Penalize COAST/BRAKE during active recoverable forward nosedives,
         # rapid nose-down spins (even while body angle is still positive), and
@@ -518,7 +611,8 @@ class SyntheticHcrEnv:
                 )
             )
             rapid_pitch_down = (
-                ((-85.0 <= body_deg <= 48.0) and omega_deg_s <= -120.0)
+                ((-85.0 <= body_deg <= 66.0) and omega_deg_s <= -135.0)
+                or ((-85.0 <= body_deg <= 48.0) and omega_deg_s <= -120.0)
                 or ((-85.0 <= body_deg <= 35.0) and omega_deg_s <= -80.0)
             )
             crest_drop_pitch_down = (
@@ -550,7 +644,8 @@ class SyntheticHcrEnv:
                 )
             )
             if action_int in (0, 2) and rapid_pitch_down:
-                mult = 2.8 if action_int == 2 else 1.0
+                high_ang_slam = body_deg >= 35.0 and omega_deg_s <= -135.0
+                mult = (3.8 if high_ang_slam else 2.8) if action_int == 2 else (1.5 if high_ang_slam else 1.0)
                 r_nosedive_non_gas = -mult * self.nosedive_non_gas_cost_per_second * control_dt
             elif action_int in (0, 2) and (active_nosedive or crest_drop_pitch_down):
                 mult = 2.8 if (action_int == 2 and crest_drop_pitch_down) else (2.0 if action_int == 2 else 1.0)
@@ -559,13 +654,13 @@ class SyntheticHcrEnv:
                 air_clo = bool(g_info.get("airborne"))
                 if action_int == 1:
                     if spd_nd >= 2.0:
-                        gas_mult = 0.50 if air_clo else 0.90
+                        gas_mult = (0.80 if steep_drop_nd else 0.60) if air_clo else (1.10 if steep_drop_nd else 0.95)
                         r_nosedive_non_gas = gas_mult * self.nosedive_non_gas_cost_per_second * control_dt
                 elif action_int == 2:
-                    brake_mult = 3.45 if air_clo else 3.65
+                    brake_mult = (5.80 if steep_drop_nd else 5.20) if air_clo else (6.00 if steep_drop_nd else 5.50)
                     r_nosedive_non_gas = -brake_mult * self.nosedive_non_gas_cost_per_second * control_dt
                 else:
-                    coast_mult = 0.30 if air_clo else (0.35 if spd_nd >= 2.0 else 0.65)
+                    coast_mult = (0.25 if steep_drop_nd else 0.20) if air_clo else ((0.25 if steep_drop_nd else 0.20) if spd_nd >= 2.0 else 0.45)
                     r_nosedive_non_gas = -coast_mult * self.nosedive_non_gas_cost_per_second * control_dt
 
         # Symmetric counterpart: penalize passive COAST and pitch-amplifying GAS during
@@ -626,7 +721,7 @@ class SyntheticHcrEnv:
                 action_int == 1
                 and (52.0 <= body_deg <= 115.0)
                 and (fc_bf >= 1.35 or air_bf)
-                and omega_deg_s >= -120.0
+                and omega_deg_s >= (-60.0 if (downhill_crest_bf and body_deg < 68.0) else -120.0)
             )
             if extreme_backflip_hold:
                 mult = 3.0 if action_int == 1 else 1.6
@@ -672,7 +767,7 @@ class SyntheticHcrEnv:
         # 6) Terminal penalty (-20.0 on flip or fuel-out)
         terminated = bool(meas["terminated"])
         truncated = (not terminated) and (
-            self.sim.state.time_s >= self.max_episode_seconds
+            self.sim.state.time_s >= self._episode_time_limit_s
             or dist_m >= (self.terrain.x_max - 25.0)
         )
         r_terminal = self.terminal_penalty if terminated else 0.0
@@ -698,6 +793,7 @@ class SyntheticHcrEnv:
             "reward_topple_risk": r_topple,
             "reward_air_balance": r_air,
             "reward_low_speed_brake": r_low_speed_brake,
+            "reward_uphill_coast": r_uphill_coast,
             "reward_nosedive_non_gas": r_nosedive_non_gas,
             "reward_backflip_non_brake": r_backflip_non_brake,
             "reward_low_progress_stall": r_low_progress,

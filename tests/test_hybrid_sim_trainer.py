@@ -998,3 +998,187 @@ def test_box2d_wheelie_pose_perturbation_separates_brake_recovery_from_gas_flip(
     assert _roll(64.0, 60.0, 2.0, brake_recover=True) is None
     assert _roll(34.0, 260.0, 6.0, brake_recover=False) == "flip"
     assert _roll(34.0, 260.0, 6.0, brake_recover=True) is None
+
+
+def test_box2d_rear_wheel_high_speed_brake_slam_scales_with_speed() -> None:
+    """Rear-wheel-only braking at high forward speed produces stronger nose-slam than at low speed."""
+    from dawn_rl.sim.box2d_physics import Box2DHcrVehicleSim
+    from dawn_rl.sim.terrain import TerrainSegment
+
+    phys = load_physics_config(BLUE_PHYSICS_PATH)
+    xs = [-20.0 + i * 0.5 for i in range(400)]
+    hs = [0.0 if x < 0.0 else -x * math.tan(math.radians(16.0)) for x in xs]
+    terr = TerrainSegment(mode="crest_slam", seed=0, dx=0.5, x_min=-20.0, heights=hs, fuel_cans=[])
+
+    def _brake_omega(speed_mps: float) -> float:
+        sim = Box2DHcrVehicleSim(terr, phys)
+        sim.set_wheelie_pose(x_hill=0.0, angle_deg=60.0, omega_deg_s=0.0, speed_mps=speed_mps)
+        # Settle rear wheel onto ground for 2 substeps before braking
+        for _ in range(2):
+            sim.step_physics(0, 1.0 / 60.0)
+        for _ in range(3):
+            for _ in range(3):
+                sim.step_physics(2, 1.0 / 60.0)
+        return math.degrees(sim.state.omega)
+
+    om_slow = _brake_omega(1.0)
+    om_fast = _brake_omega(11.0)
+    assert om_fast < om_slow - 60.0
+    assert om_fast <= -180.0
+
+
+def test_steep_hill_climb_drills_include_sharp_steep_crest_lips() -> None:
+    """steep_hill_climb_drills exposes planted steep-uphill crest lips (sU>=18, sA<=-5)."""
+    from dawn_rl.sim.terrain import generate_terrain
+
+    found = 0
+    for seed in range(6):
+        terr = generate_terrain("steep_hill_climb_drills", seed=700 + seed, length_m=800.0)
+        for idx in range(40, min(len(terr.heights) - 40, 1400), 2):
+            xh = terr.x_min + idx * terr.dx
+            if xh < 18.0:
+                continue
+            if (
+                terr.slope_fit_deg(xh - 1.5, xh + 1.5) >= 18.0
+                and terr.slope_fit_deg(xh + 1.4, xh + 5.2) <= -5.0
+            ):
+                found += 1
+    assert found >= 10
+
+
+def test_steep_crest_lip_and_high_angle_nose_slam_shaping() -> None:
+    """Planted steep crest lip penalizes COAST/BRAKE; high-angle nose slam favors GAS."""
+    from dawn_rl.sim.env import SyntheticHcrEnv
+
+    phys = load_physics_config(BLUE_PHYSICS_PATH)
+    env = SyntheticHcrEnv(
+        physics_config=phys,
+        telemetry_dim=27,
+        engine="box2d",
+        mode="double_crest_traps",
+        domain_randomization=False,
+        action_delay=False,
+        telemetry_noise=False,
+        grounded_low_speed_brake_cost_per_second=0.40,
+        planted_uphill_coast_cost_per_second=0.95,
+        nosedive_non_gas_cost_per_second=0.95,
+        backflip_non_brake_cost_per_second=1.15,
+        seed=42,
+    )
+    env.reset()
+
+    def _eval_at_meas(meas_override: dict, action: int) -> dict:
+        orig_step = env.sim.step_physics
+        env.sim.step_physics = lambda _act, _dt: dict(meas_override)
+        try:
+            _, _, _, _, info = env.step(action)
+        finally:
+            env.sim.step_physics = orig_step
+        return info
+
+    # 1) Planted steep crest lip (sU=+34, sA=-22, ang=+35, fC=0.2, spd=2.0)
+    lip_meas = {
+        "distance_m": 100.0,
+        "virtual_distance_m": 620.0,
+        "fuel_fraction": 0.70,
+        "body_angle_deg": 35.0,
+        "rpm_norm": 0.4,
+        "speed_mps": 2.0,
+        "omega_deg_s": 5.0,
+        "rear_wheel_omega": -4.0,
+        "front_wheel_omega": -4.0,
+        "refuel_detected": False,
+        "terminated": False,
+        "termination_cause": None,
+        "outcome_observation_captured_at": 1.0,
+        "ground": {
+            "ground_valid": True,
+            "rear_clearance_radii": 0.1,
+            "front_clearance_radii": 0.2,
+            "min_wheel_clearance_radii": 0.1,
+            "max_wheel_clearance_radii": 0.2,
+            "airborne": False,
+            "single_wheel_contact": False,
+            "terrain_slope_under_deg": 34.0,
+            "terrain_slope_ahead_deg": -22.0,
+            "valid_terrain_fraction": 1.0,
+        },
+    }
+    info_c = _eval_at_meas(lip_meas, 0)
+    lip_meas["outcome_observation_captured_at"] = 1.05
+    info_g = _eval_at_meas(lip_meas, 1)
+    lip_meas["outcome_observation_captured_at"] = 1.10
+    info_b = _eval_at_meas(lip_meas, 2)
+    assert info_c["reward_uphill_coast"] < -0.10
+    assert info_b["reward_low_speed_brake"] < info_c["reward_uphill_coast"]
+    assert info_g["reward_uphill_coast"] > 0.0
+    assert info_g["reward_low_speed_brake"] == 0.0
+
+    # 2) High-angle rapid nose-slam (ang=+52, w=-215, sA=-15, fC=2.5)
+    slam_meas = dict(lip_meas)
+    slam_meas["body_angle_deg"] = 52.0
+    slam_meas["omega_deg_s"] = -215.0
+    slam_meas["speed_mps"] = 11.0
+    slam_meas["ground"] = dict(lip_meas["ground"])
+    slam_meas["ground"].update({
+        "front_clearance_radii": 2.5,
+        "max_wheel_clearance_radii": 2.5,
+        "single_wheel_contact": True,
+        "terrain_slope_under_deg": -2.0,
+        "terrain_slope_ahead_deg": -15.0,
+    })
+    slam_meas["outcome_observation_captured_at"] = 1.15
+    s_c = _eval_at_meas(slam_meas, 0)
+    slam_meas["outcome_observation_captured_at"] = 1.20
+    s_g = _eval_at_meas(slam_meas, 1)
+    slam_meas["outcome_observation_captured_at"] = 1.25
+    s_b = _eval_at_meas(slam_meas, 2)
+    assert s_g["reward_nosedive_non_gas"] == 0.0
+    assert s_g["reward_backflip_non_brake"] == 0.0
+    assert s_c["reward_nosedive_non_gas"] < -0.03
+    assert s_b["reward_nosedive_non_gas"] < s_c["reward_nosedive_non_gas"]
+
+
+def test_anchor_kl_mask_covers_steep_crest_lip_and_high_angle_nose_slam() -> None:
+    """Anchor KL masks planted steep crest lips and high-angle rapid nose-slams."""
+    from dawn_rl.sim.trainer import _anchor_kl_row_weights
+
+    tel = torch.zeros((24, 27), dtype=torch.float32)
+    for i in range(20):
+        tel[i, 1] = 1.0
+        tel[i, 4] = 1.0
+        tel[i, 23] = 1.0
+    # Row 20: planted steep crest lip (sU=+32, sA=-22, ang=+34, fC=0.2, pvt=+2) -> masked
+    tel[20, 0] = math.sin(math.radians(34.0))
+    tel[20, 1] = math.cos(math.radians(34.0))
+    tel[20, 4] = 1.0
+    tel[20, 20] = 32.0 / 45.0
+    tel[20, 21] = -22.0 / 45.0
+    tel[20, 22] = 2.0 / 90.0
+    tel[20, 23] = 1.0
+    tel[20, 24] = 0.2 / 4.0
+    # Row 21: high-angle rapid nose-slam (ang=+52, w=-215) -> masked
+    tel[21, 0] = math.sin(math.radians(52.0))
+    tel[21, 1] = math.cos(math.radians(52.0))
+    tel[21, 2] = -215.0 / 180.0
+    tel[21, 4] = 1.0
+    tel[21, 23] = 1.0
+    # Row 22: steep-drop crest lip at fC=0.90 (ang=-1, sU=-24, sA=-28) -> masked
+    tel[22, 0] = math.sin(math.radians(-1.0))
+    tel[22, 1] = math.cos(math.radians(-1.0))
+    tel[22, 4] = 1.0
+    tel[22, 20] = -24.0 / 45.0
+    tel[22, 21] = -28.0 / 45.0
+    tel[22, 23] = 1.0
+    tel[22, 24] = 0.90 / 4.0
+    # Row 23: normal flat cruise -> stays anchored
+    tel[23, 1] = 1.0
+    tel[23, 4] = 1.0
+    tel[23, 23] = 1.0
+
+    w = _anchor_kl_row_weights(tel)
+    assert float(w[:20].sum().item()) == 20.0
+    assert float(w[20].item()) == 0.0
+    assert float(w[21].item()) == 0.0
+    assert float(w[22].item()) == 0.0
+    assert float(w[23].item()) == 1.0

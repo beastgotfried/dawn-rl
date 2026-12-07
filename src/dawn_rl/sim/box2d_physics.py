@@ -374,6 +374,16 @@ class Box2DHcrVehicleSim:
         self.state.max_x = self.state.x
         return self.state
 
+    def set_planted_pose(
+        self,
+        *,
+        x_hill: float,
+        speed_mps: float,
+    ) -> VehicleState:
+        """Place the vehicle planted on both wheels on a terrain slope with given speed."""
+        self.terrain.start_x = float(x_hill)
+        return self.reset(initial_speed_mps=float(speed_mps))
+
     def step_physics(self, action: int, dt: float = 1.0 / 60.0) -> dict[str, Any]:
         """Advance Box2D world by dt seconds (default 1/60s, 8 vel / 3 pos iters)."""
         s = self.state
@@ -453,8 +463,14 @@ class Box2DHcrVehicleSim:
             if grounded_count == 0:
                 self.chassis.ApplyTorque(-0.62 * cfg.air_brake_pitch_torque * self.chassis.inertia, True)
             elif rear_g and not front_g:
+                # Real Android rear-wheel-only braking while moving forward over flat/crest/downhill
+                # slams the nose down hard (-200..-410 deg/s in live runs); keep steep-uphill and
+                # low-speed wheelie arrest unchanged so uphill wheelie braking stays smooth.
+                vx_now = float(self.chassis.linearVelocity.x)
+                slope_now = math.degrees(self.terrain.slope_rad(float(self.chassis.position.x)))
+                fwd_slam = min(1.0, max(0.0, (vx_now - 2.0) / 8.0)) if slope_now <= 6.0 else 0.0
                 pitch_t = (
-                    0.12 * cfg.air_brake_pitch_torque
+                    (0.12 + 0.72 * fwd_slam) * cfg.air_brake_pitch_torque
                     + cfg.ground_brake_pitch_scale * cfg.ground_drive_pitch_torque
                 )
                 self.chassis.ApplyTorque(-pitch_t * self.chassis.inertia, True)

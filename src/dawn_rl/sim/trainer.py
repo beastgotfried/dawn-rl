@@ -338,17 +338,20 @@ def _anchor_kl_row_weights(tel: Tensor) -> Tensor:
     if tel.shape[1] >= 27:
         fc = tel[:, 24] * 4.0
         crest_overhang = (
-            ground_ok & pose_ok & (fc >= 1.15) & (ang_deg >= -22.0) & (ang_deg <= 36.0) & (
+            ground_ok & pose_ok & (fc >= 0.85) & (ang_deg >= -22.0) & (ang_deg <= 36.0) & (
                 (downhill_crest & (omega_deg_s < 100.0))
                 | (steep_drop & (omega_deg_s < 115.0))
             )
         )
         steep_planted_uphill = (
             ground_ok & pose_ok & (~airborne)
-            & (sl_u >= 18.0)
-            & (ang_deg >= 10.0) & (ang_deg <= 46.0)
+            & (
+                (sl_u >= 18.0)
+                | ((sl_u >= 16.0) & (sl_a <= -4.0))
+            )
+            & (ang_deg >= 10.0) & (ang_deg <= 48.0)
             & (omega_deg_s < 90.0)
-            & (fc < 0.90)
+            & (fc < 0.95)
             & (pvt_deg.abs() < 16.0)
         )
         steep_uphill_wheelie = (
@@ -362,6 +365,11 @@ def _anchor_kl_row_weights(tel: Tensor) -> Tensor:
         crest_overhang = torch.zeros(n, dtype=torch.bool)
         steep_planted_uphill = torch.zeros(n, dtype=torch.bool)
         steep_uphill_wheelie = torch.zeros(n, dtype=torch.bool)
+    high_ang_rapid_pd = (
+        pose_ok
+        & (ang_deg >= 35.0) & (ang_deg <= 68.0)
+        & (omega_deg_s <= -135.0)
+    )
     explosive_pitch_up = (
         pose_ok
         & (ang_deg >= 18.0) & (ang_deg <= 115.0)
@@ -376,7 +384,7 @@ def _anchor_kl_row_weights(tel: Tensor) -> Tensor:
     stagnation = (no_prog_s >= 3.0) & ((~pose_ok) | (ang_deg.abs() < 55.0))
     masked = (
         crest_drop_pd | crest_overhang | steep_planted_uphill | stagnation
-        | steep_uphill_wheelie | explosive_pitch_up | extreme_backflip
+        | steep_uphill_wheelie | explosive_pitch_up | extreme_backflip | high_ang_rapid_pd
     )
     weights = (~masked).to(dtype=torch.float32)
     if float(weights.sum().item()) < 16.0:

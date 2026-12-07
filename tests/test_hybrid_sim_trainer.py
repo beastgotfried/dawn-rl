@@ -330,3 +330,41 @@ def test_detached_value_blocks_value_gradient_leakage_into_telemetry() -> None:
     for p in model.telemetry_encoder.parameters():
         assert p.grad is None
     assert model.value_head.weight.grad is not None and float(model.value_head.weight.grad.norm()) > 0.0
+
+
+def test_nosedive_non_gas_shaping_penalizes_coast_and_brake_not_gas() -> None:
+    """Active recoverable nosedive charges COAST (1x) and BRAKE (2x), never GAS."""
+    import math
+
+    phys = load_physics_config(BLUE_PHYSICS_PATH)
+    env = SyntheticHcrEnv(
+        physics_config=phys,
+        reward_config_path=BLUE_REWARD_PATH,
+        telemetry_dim=TELEMETRY_V9_DIM,
+        engine="box2d",
+        mode="steep_crest_and_trough",
+        domain_randomization=False,
+        action_delay=False,
+        telemetry_noise=False,
+        nosedive_non_gas_cost_per_second=0.60,
+        seed=7,
+    )
+    env.reset()
+    # Place chassis airborne in an active -40 deg nosedive over flat ground
+    def _set_nosedive() -> None:
+        env.sim.chassis.position = (5.0, 12.0)
+        env.sim.chassis.angle = math.radians(-40.0)
+        env.sim.chassis.angularVelocity = -0.3
+        env.sim.chassis.linearVelocity = (8.0, -1.0)
+        env.sim.rear_wheel.position = (3.8, 12.6)
+        env.sim.front_wheel.position = (6.0, 10.9)
+
+    _set_nosedive()
+    _, _, _, _, info_c = env.step(0)
+    _set_nosedive()
+    _, _, _, _, info_b = env.step(2)
+    _set_nosedive()
+    _, _, _, _, info_g = env.step(1)
+    assert info_c["reward_nosedive_non_gas"] < 0.0
+    assert info_b["reward_nosedive_non_gas"] < info_c["reward_nosedive_non_gas"]
+    assert info_g["reward_nosedive_non_gas"] == 0.0

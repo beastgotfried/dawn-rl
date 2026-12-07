@@ -80,6 +80,7 @@ class SyntheticHcrEnv:
         monotone_odometer: bool = False,
         grounded_low_speed_brake_cost_per_second: float = 0.0,
         planted_uphill_coast_cost_per_second: float = 0.0,
+        nosedive_non_gas_cost_per_second: float = 0.0,
         low_progress_stall_cost_per_second: float = 0.0,
         low_progress_stall_grace_seconds: float = 2.5,
         low_progress_stall_episode_cap: float = 3.0,
@@ -105,6 +106,7 @@ class SyntheticHcrEnv:
         self.monotone_odometer = bool(monotone_odometer)
         self.grounded_low_speed_brake_cost_per_second = max(0.0, float(grounded_low_speed_brake_cost_per_second))
         self.planted_uphill_coast_cost_per_second = max(0.0, float(planted_uphill_coast_cost_per_second))
+        self.nosedive_non_gas_cost_per_second = max(0.0, float(nosedive_non_gas_cost_per_second))
         self.low_progress_stall_cost_per_second = max(0.0, float(low_progress_stall_cost_per_second))
         self.low_progress_stall_grace_seconds = max(0.5, float(low_progress_stall_grace_seconds))
         self.low_progress_stall_episode_cap = max(0.0, float(low_progress_stall_episode_cap))
@@ -374,6 +376,30 @@ class SyntheticHcrEnv:
             elif planted_slow_crawl_coast:
                 r_uphill_coast = -0.5 * self.planted_uphill_coast_cost_per_second * control_dt
 
+        # Penalize COAST/BRAKE during active recoverable forward nosedives so the
+        # telemetry encoder breaks pose_cos / single_wheel_contact symmetry and
+        # reliably pulls the nose up with GAS before trough endo flips build.
+        r_nosedive_non_gas = 0.0
+        if (
+            self.nosedive_non_gas_cost_per_second > 0.0
+            and action_int in (0, 2)
+            and not meas["terminated"]
+        ):
+            body_deg = float(meas["body_angle_deg"])
+            rc_r = float(g_info.get("rear_clearance_radii", 0.0))
+            fc_r = float(g_info.get("front_clearance_radii", 0.0))
+            pvt_d = a_info.get("pitch_vs_terrain_deg")
+            active_nosedive = (
+                (-85.0 <= body_deg <= -22.0)
+                and (
+                    (pvt_d is not None and float(pvt_d) <= -10.0)
+                    or (rc_r >= 1.15 and fc_r < 1.2)
+                )
+            )
+            if active_nosedive:
+                mult = 2.0 if action_int == 2 else 1.0
+                r_nosedive_non_gas = -mult * self.nosedive_non_gas_cost_per_second * control_dt
+
         r_low_progress = 0.0
         stagnation_hit = False
         if (
@@ -398,7 +424,7 @@ class SyntheticHcrEnv:
 
         total_reward = (
             r_progress + r_refuel + r_stall + r_topple + r_air
-            + r_low_speed_brake + r_uphill_coast + r_low_progress + r_terminal
+            + r_low_speed_brake + r_uphill_coast + r_nosedive_non_gas + r_low_progress + r_terminal
         )
 
         merged_info = {
@@ -416,6 +442,7 @@ class SyntheticHcrEnv:
             "reward_topple_risk": r_topple,
             "reward_air_balance": r_air,
             "reward_low_speed_brake": r_low_speed_brake,
+            "reward_nosedive_non_gas": r_nosedive_non_gas,
             "reward_low_progress_stall": r_low_progress,
             "reward": total_reward,
             "truncated": truncated,

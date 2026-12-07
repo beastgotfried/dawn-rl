@@ -78,6 +78,7 @@ class SyntheticTrainConfig:
     monotone_odometer: bool = False
     grounded_low_speed_brake_cost_per_second: float = 0.0
     planted_uphill_coast_cost_per_second: float = 0.0
+    nosedive_non_gas_cost_per_second: float = 0.0
     low_progress_stall_cost_per_second: float = 0.0
     detach_value_from_telemetry: bool = True
     freeze_policy_head: bool = True
@@ -479,6 +480,7 @@ class FrozenVisualSyntheticTrainer:
             monotone_odometer=config.monotone_odometer,
             grounded_low_speed_brake_cost_per_second=config.grounded_low_speed_brake_cost_per_second,
             planted_uphill_coast_cost_per_second=config.planted_uphill_coast_cost_per_second,
+            nosedive_non_gas_cost_per_second=config.nosedive_non_gas_cost_per_second,
             low_progress_stall_cost_per_second=config.low_progress_stall_cost_per_second,
             seed=config.seed,
         )

@@ -605,13 +605,15 @@ def calibrate_physics_with_scipy(
     base_cfg = load_physics_config(base_physics_path)
     before_probe = probe_box2d_physics(base_cfg)
 
-    tgt_air_g = float(live_targets.get("air_gas_ang_accel_deg_s2", 81.5))
-    tgt_air_b = float(live_targets.get("air_brake_ang_accel_deg_s2", -184.7))
-    tgt_flat_g = float(live_targets.get("flat_pitch_gas_deg_s", 11.2))
-    tgt_flat_b = float(live_targets.get("flat_pitch_brake_deg_s", -24.4))
+    # Clamp live calibration targets to physically plausible Garage Blue ranges so
+    # bounce spikes or stall-heavy runs cannot distort Box2D torque / wheelie physics.
+    tgt_air_g = float(np.clip(live_targets.get("air_gas_ang_accel_deg_s2", 81.5), 80.0, 220.0))
+    tgt_air_b = float(np.clip(live_targets.get("air_brake_ang_accel_deg_s2", -184.7), -240.0, -130.0))
+    tgt_flat_g = float(np.clip(live_targets.get("flat_pitch_gas_deg_s", 11.2), 8.0, 18.0))
+    tgt_flat_b = float(np.clip(live_targets.get("flat_pitch_brake_deg_s", -24.4), -42.0, -18.0))
     tgt_v_max = float(live_targets.get("flat_v_max_mps", 16.0))
-    tgt_v_flat_p50 = float(live_targets.get("flat_v_p50_mps", 10.0))
-    tgt_v_up_p50 = float(live_targets.get("uphill_v_p50_mps", 7.5))
+    tgt_v_flat_p50 = float(max(9.5, live_targets.get("flat_v_p50_mps", 10.0)))
+    tgt_v_up_p50 = float(max(6.5, live_targets.get("uphill_v_p50_mps", 7.5)))
     tgt_fuel_burn = float(live_targets.get("fuel_burn_per_second", 0.0415))
 
     # Parameters to optimize:
@@ -619,20 +621,20 @@ def calibrate_physics_with_scipy(
     #  ground_brake_pitch_scale, base_max_wheel_speed_mps, motor_torque_scale, rolling_resistance]
     bounds = [
         (1.8, 4.5),     # air_accel_pitch_torque
-        (7.5, 13.5),    # air_brake_pitch_torque
-        (1.6, 3.2),     # ground_drive_pitch_scale
+        (7.5, 13.0),    # air_brake_pitch_torque
+        (1.4, 2.3),     # ground_drive_pitch_scale
         (0.18, 0.50),   # ground_brake_pitch_scale
         (8.6, 10.6),    # base_max_wheel_speed_mps
-        (0.24, 0.55),   # motor_torque_scale
+        (0.36, 0.55),   # motor_torque_scale
         (0.50, 1.15),   # rolling_resistance
     ]
     x0 = np.array([
         min(4.5, max(1.8, base_cfg.air_accel_pitch_torque)),
-        min(13.5, max(7.5, base_cfg.air_brake_pitch_torque)),
-        min(3.2, max(1.6, base_cfg.ground_drive_pitch_scale)),
+        min(13.0, max(7.5, base_cfg.air_brake_pitch_torque)),
+        min(2.3, max(1.4, base_cfg.ground_drive_pitch_scale)),
         min(0.50, max(0.18, base_cfg.ground_brake_pitch_scale)),
         min(10.6, max(8.6, base_cfg.base_max_wheel_speed_mps)),
-        min(0.55, max(0.24, base_cfg.motor_torque_scale)),
+        min(0.55, max(0.36, base_cfg.motor_torque_scale)),
         min(1.15, max(0.50, base_cfg.rolling_resistance)),
     ], dtype=np.float64)
 
@@ -707,10 +709,10 @@ def calibrate_physics_with_scipy(
     updated["physics"]["rolling_resistance"] = round(best_cfg.rolling_resistance, 3)
     updated["physics"]["fuel_burn_per_second"] = round(best_cfg.fuel_burn_per_second, 5)
     updated["curriculum_weights"] = {
-        "steep_hill_climb_drills": 0.26,
-        "countryside_full": 0.20,
-        "hard_hills_500m": 0.14,
-        "steep_crest_and_trough": 0.14,
+        "steep_crest_and_trough": 0.24,
+        "steep_hill_climb_drills": 0.20,
+        "countryside_full": 0.18,
+        "hard_hills_500m": 0.12,
         "air_balance_jumps": 0.10,
         "double_crest_traps": 0.08,
         "low_fuel_climbs": 0.04,
@@ -720,6 +722,7 @@ def calibrate_physics_with_scipy(
         "monotone_odometer": True,
         "grounded_low_speed_brake_cost_per_second": lsb_cost,
         "planted_uphill_coast_cost_per_second": 0.55,
+        "nosedive_non_gas_cost_per_second": 0.60,
         "low_progress_stall_cost_per_second": stag_cost,
     }
     updated["scipy_calibration"] = {
@@ -831,10 +834,17 @@ def verify_sim_checkpoint_gates(
                     max_d = float(dd)
                 if tt is not None:
                     prev_t = float(tt)
-                if fc is not None and float(fc) > 1.15:
+                downhill_crest = (
+                    ang is not None and float(ang) < 16.0
+                    and sl is not None and float(sl) <= -10.0
+                )
+                if fc is not None and float(fc) > 1.15 and not downhill_crest:
                     wheel_lift_idx.append(idx)
                 rc = t.get("rear_clearance_radii")
-                if (ang is not None and float(ang) < -18.0) or (rc is not None and float(rc) > 1.5 and (fc is None or float(fc) < 1.0)):
+                if (
+                    (ang is not None and -85.0 <= float(ang) <= -20.0)
+                    or (rc is not None and float(rc) > 1.5 and (fc is None or float(fc) < 1.0) and (ang is None or float(ang) < 5.0))
+                ):
                     nosedive_idx.append(idx)
                 if sl is not None and abs(float(sl)) <= 6.0 and not t.get("airborne") and (fc is None or float(fc) < 0.8):
                     flat_grounded_idx.append(idx)
@@ -915,6 +925,8 @@ def verify_sim_checkpoint_gates(
             telemetry_noise=True,
             monotone_odometer=bool(shaping.get("monotone_odometer", True)),
             grounded_low_speed_brake_cost_per_second=float(shaping.get("grounded_low_speed_brake_cost_per_second", 0.45)),
+            planted_uphill_coast_cost_per_second=float(shaping.get("planted_uphill_coast_cost_per_second", 0.0)),
+            nosedive_non_gas_cost_per_second=float(shaping.get("nosedive_non_gas_cost_per_second", 0.0)),
             low_progress_stall_cost_per_second=float(shaping.get("low_progress_stall_cost_per_second", 0.30)),
             seed=2000 + seed,
         )
@@ -976,7 +988,10 @@ def verify_sim_checkpoint_gates(
             "wheel_lift_probs_c_g_b": wl_probs,
         },
         "nosedive_gas_gt_brake": {
-            "passed": bool((not nosedive_idx) or (nd_probs[1] > nd_probs[2] and nd_probs[2] <= 0.24)),
+            "passed": bool(
+                (not nosedive_idx)
+                or (nd_probs[1] >= 0.65 and nd_probs[1] > nd_probs[2] and nd_probs[2] <= 0.12)
+            ),
             "count": len(nosedive_idx),
             "probs_c_g_b": nd_probs,
         },

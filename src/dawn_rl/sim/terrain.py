@@ -221,10 +221,10 @@ def generate_terrain(
         chosen_mode = rng.choices(names, weights=probs, k=1)[0]
     elif mode == "garage_blue_all_envs":
         weights_map = curriculum_weights or {
-            "steep_hill_climb_drills": 0.26,
-            "countryside_full": 0.20,
-            "hard_hills_500m": 0.14,
-            "steep_crest_and_trough": 0.14,
+            "steep_crest_and_trough": 0.24,
+            "steep_hill_climb_drills": 0.20,
+            "countryside_full": 0.18,
+            "hard_hills_500m": 0.12,
             "air_balance_jumps": 0.10,
             "double_crest_traps": 0.08,
             "low_fuel_climbs": 0.04,
@@ -255,15 +255,15 @@ def generate_terrain(
             features.append((cx, width, amp, "concave_steep_climb"))
             cx += width * rng.uniform(1.8, 2.6) + rng.uniform(8.0, 18.0)
     elif chosen_mode == "steep_crest_and_trough":
-        # Randomized steep +22..+38 deg climbs with sharp crests and downhill-to-uphill
-        # nose-dive troughs (broad procedural variation; no fixed-distance memorization).
-        cx = 24.0
+        # Randomized steep +22..+38 deg climbs with sharp crest-to-drop V-troughs
+        # (broad procedural variation covering endo hazards; no fixed-distance memorization).
+        cx = 22.0
         while cx < length_m - 30.0:
-            kind = rng.choice(["steep_hill", "nosedive_trough", "sharp_crest", "step_climb"])
-            width = rng.uniform(10.0, 20.0)
-            amp = rng.uniform(3.2, 6.4) * dscale
+            kind = rng.choice(["crest_drop_trough", "nosedive_trough", "steep_hill", "sharp_crest"])
+            width = rng.uniform(9.5, 18.0)
+            amp = rng.uniform(3.8, 7.2) * dscale
             features.append((cx, width, amp, kind))
-            cx += rng.uniform(22.0, 40.0)
+            cx += rng.uniform(22.0, 38.0)
     elif chosen_mode == "hard_hills_500m":
         cx = 28.0
         while cx < length_m - 30.0:
@@ -544,8 +544,14 @@ def generate_terrain(
                     y += dip + rise
                 elif kind == "nosedive_trough":
                     # Downhill drop straight into a steep uphill wall (tests mid-air nose-up recovery)
-                    y -= 0.95 * amp * math.exp(-((u + 0.35) * 2.0) ** 2)
-                    y += 0.85 * amp * math.exp(-((u - 0.85) * 1.8) ** 2)
+                    y -= 1.05 * amp * math.exp(-((u + 0.30) * 2.2) ** 2)
+                    y += 0.95 * amp * math.exp(-((u - 0.80) * 1.9) ** 2)
+                elif kind == "crest_drop_trough":
+                    # Sharp crest -> steep -24..-32 deg downhill drop -> tight V-trough -> +24..+38 deg climb
+                    crest = 0.72 * amp * math.exp(-((u + 0.95) * 2.3) ** 2)
+                    trough = -1.10 * amp * math.exp(-((u - 0.05) * 2.6) ** 2)
+                    wall = 0.92 * amp * math.exp(-((u - 1.05) * 1.9) ** 2)
+                    y += crest + trough + wall
                 elif kind == "step_climb":
                     y += amp * (0.5 + 0.5 * math.tanh(2.1 * u)) * math.exp(-max(0.0, u - 0.8) ** 2)
                 elif kind == "launch_ramp":

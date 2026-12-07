@@ -42,7 +42,8 @@
   "ui": {
     "pause_button_tap": [92, 216],
     "play_button_tap": [855, 2285],
-    "title_play_tap": [540, 1600],
+    "title_play_tap": [540, 1100],
+    "modal_close_tap": [992, 572],
     "high_score_continue_tap": [540, 2200],
     "revive_skip_tap": [540, 260],
     "resume_button_tap": [540, 1460],

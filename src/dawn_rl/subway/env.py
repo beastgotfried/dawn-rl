@@ -222,6 +222,7 @@ class SubwaySurfersEnv(gym.Env[np.ndarray, int]):
         deadline = self._clock() + self.config.control.reset_timeout_seconds
         reading: ScreenReading | None = None
         rgb: np.ndarray | None = None
+        fallback_attempt = 0
 
         while True:
             rgb, _ = backend.capture_frame()
@@ -246,7 +247,13 @@ class SubwaySurfersEnv(gym.Env[np.ndarray, int]):
                 backend.tap(*ui.revive_skip_tap)
                 self._sleep(0.45)
             else:
-                backend.tap(*ui.title_play_tap)
+                # Alternate between safe title tap and modal close X so promo modals
+                # (e.g. Play with Friends) dismiss cleanly without touching banners.
+                if fallback_attempt % 2 == 0:
+                    backend.tap(*ui.title_play_tap)
+                else:
+                    backend.tap(*ui.modal_close_tap)
+                fallback_attempt += 1
                 self._sleep(0.55)
 
         assert rgb is not None and reading is not None

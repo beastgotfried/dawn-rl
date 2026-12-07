@@ -112,7 +112,8 @@ class SubwayRewardConfig:
 class SubwayUIConfig:
     pause_button_tap: tuple[int, int] = (92, 216)
     play_button_tap: tuple[int, int] = (855, 2285)
-    title_play_tap: tuple[int, int] = (540, 1600)
+    title_play_tap: tuple[int, int] = (540, 1100)
+    modal_close_tap: tuple[int, int] = (992, 572)
     high_score_continue_tap: tuple[int, int] = (540, 2200)
     revive_skip_tap: tuple[int, int] = (540, 260)
     resume_button_tap: tuple[int, int] = (540, 1460)

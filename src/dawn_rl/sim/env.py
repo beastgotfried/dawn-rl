@@ -81,6 +81,7 @@ class SyntheticHcrEnv:
         grounded_low_speed_brake_cost_per_second: float = 0.0,
         planted_uphill_coast_cost_per_second: float = 0.0,
         nosedive_non_gas_cost_per_second: float = 0.0,
+        backflip_non_brake_cost_per_second: float = 0.0,
         low_progress_stall_cost_per_second: float = 0.0,
         low_progress_stall_grace_seconds: float = 2.5,
         low_progress_stall_episode_cap: float = 3.0,
@@ -107,6 +108,7 @@ class SyntheticHcrEnv:
         self.grounded_low_speed_brake_cost_per_second = max(0.0, float(grounded_low_speed_brake_cost_per_second))
         self.planted_uphill_coast_cost_per_second = max(0.0, float(planted_uphill_coast_cost_per_second))
         self.nosedive_non_gas_cost_per_second = max(0.0, float(nosedive_non_gas_cost_per_second))
+        self.backflip_non_brake_cost_per_second = max(0.0, float(backflip_non_brake_cost_per_second))
         self.low_progress_stall_cost_per_second = max(0.0, float(low_progress_stall_cost_per_second))
         self.low_progress_stall_grace_seconds = max(0.5, float(low_progress_stall_grace_seconds))
         self.low_progress_stall_episode_cap = max(0.0, float(low_progress_stall_episode_cap))
@@ -334,9 +336,9 @@ class SyntheticHcrEnv:
             fc_r = float(g_info.get("front_clearance_radii", 0.0))
             sl_u = float(g_info.get("terrain_slope_under_deg", 0.0))
             pvt_d = a_info.get("pitch_vs_terrain_deg")
-            planted_slow = spd_mps < 2.2 and body_abs < 55.0 and fc_r < 0.85 and (pvt_d is None or float(pvt_d) < 15.0)
+            planted_slow = spd_mps < 2.2 and body_abs < 48.0 and fc_r < 0.85 and (pvt_d is None or float(pvt_d) < 15.0)
             uphill_slow_brake = (
-                spd_mps < 2.6 and sl_u > 12.0 and body_abs < 55.0 and fc_r < 0.85 and (pvt_d is None or float(pvt_d) < 15.0)
+                spd_mps < 2.6 and sl_u > 12.0 and body_abs < 48.0 and fc_r < 0.85 and (pvt_d is None or float(pvt_d) < 15.0)
             )
             if planted_slow or uphill_slow_brake:
                 r_low_speed_brake = -self.grounded_low_speed_brake_cost_per_second * control_dt
@@ -371,19 +373,10 @@ class SyntheticHcrEnv:
                 and fc_r < 0.65
                 and (pvt_d is None or abs(float(pvt_d)) < 10.0)
             )
-            planted_cruise_coast = (
-                sl_u >= -2.0
-                and spd_mps < 9.5
-                and body_abs < 35.0
-                and fc_r < 0.55
-                and (pvt_d is None or abs(float(pvt_d)) < 8.0)
-            )
             if planted_uphill_coast:
                 r_uphill_coast = -self.planted_uphill_coast_cost_per_second * control_dt
             elif planted_slow_crawl_coast:
                 r_uphill_coast = -0.5 * self.planted_uphill_coast_cost_per_second * control_dt
-            elif planted_cruise_coast:
-                r_uphill_coast = -0.35 * self.planted_uphill_coast_cost_per_second * control_dt
 
         # Penalize COAST/BRAKE during active recoverable forward nosedives so the
         # telemetry encoder breaks pose_cos / single_wheel_contact symmetry and
@@ -408,6 +401,38 @@ class SyntheticHcrEnv:
             if active_nosedive:
                 mult = 2.0 if action_int == 2 else 1.0
                 r_nosedive_non_gas = -mult * self.nosedive_non_gas_cost_per_second * control_dt
+
+        # Symmetric counterpart: penalize passive COAST and pitch-amplifying GAS during
+        # active backflip-onset or airborne nose-up excursions so BRAKE retains decisive
+        # pitch-down authority even when front-wheel clearance is occluded.
+        r_backflip_non_brake = 0.0
+        if (
+            self.backflip_non_brake_cost_per_second > 0.0
+            and action_int in (0, 1)
+            and not meas["terminated"]
+        ):
+            body_deg = float(meas["body_angle_deg"])
+            omega_deg_s = float(meas.get("omega_deg_s", 0.0))
+            pvt_d = a_info.get("pitch_vs_terrain_deg")
+            critical_high_pitch = (
+                (60.0 <= body_deg <= 115.0)
+                and omega_deg_s >= -15.0
+                and (body_deg >= 65.0 or pvt_d is None or float(pvt_d) >= 18.0)
+            )
+            rapid_pitch_up = (
+                (40.0 <= body_deg <= 115.0)
+                and omega_deg_s >= 65.0
+                and (pvt_d is None or float(pvt_d) >= 16.0)
+            )
+            air_nose_up = (
+                bool(g_info.get("airborne"))
+                and (32.0 <= body_deg <= 115.0)
+                and omega_deg_s >= 20.0
+                and (pvt_d is None or float(pvt_d) >= 18.0)
+            )
+            if critical_high_pitch or rapid_pitch_up or air_nose_up:
+                mult = 1.8 if action_int == 1 else 1.0
+                r_backflip_non_brake = -mult * self.backflip_non_brake_cost_per_second * control_dt
 
         r_low_progress = 0.0
         stagnation_hit = False
@@ -441,7 +466,8 @@ class SyntheticHcrEnv:
 
         total_reward = (
             r_progress + r_refuel + r_stall + r_topple + r_air
-            + r_low_speed_brake + r_uphill_coast + r_nosedive_non_gas + r_low_progress + r_terminal
+            + r_low_speed_brake + r_uphill_coast + r_nosedive_non_gas
+            + r_backflip_non_brake + r_low_progress + r_terminal
         )
 
         merged_info = {
@@ -460,6 +486,7 @@ class SyntheticHcrEnv:
             "reward_air_balance": r_air,
             "reward_low_speed_brake": r_low_speed_brake,
             "reward_nosedive_non_gas": r_nosedive_non_gas,
+            "reward_backflip_non_brake": r_backflip_non_brake,
             "reward_low_progress_stall": r_low_progress,
             "reward": total_reward,
             "truncated": truncated,

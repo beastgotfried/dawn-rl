@@ -414,3 +414,39 @@ def test_action_aware_stagnation_penalizes_planted_coast_and_brake_not_gas() -> 
     assert info_c["reward_low_progress_stall"] < 0.0
     assert info_b["reward_low_progress_stall"] < info_c["reward_low_progress_stall"]
     assert info_g["reward_low_progress_stall"] == 0.0
+
+
+def test_backflip_non_brake_shaping_penalizes_coast_and_gas_not_brake() -> None:
+    """Active backflip onset penalizes GAS > COAST > BRAKE (0.0) without hurting planted climbs."""
+    phys = load_physics_config(BLUE_PHYSICS_PATH)
+    env = SyntheticHcrEnv(
+        physics_config=phys,
+        reward_config_path=BLUE_REWARD_PATH,
+        telemetry_dim=TELEMETRY_V9_DIM,
+        engine="box2d",
+        mode="steep_crest_and_trough",
+        domain_randomization=False,
+        action_delay=False,
+        telemetry_noise=False,
+        backflip_non_brake_cost_per_second=0.70,
+        seed=11,
+    )
+    env.reset()
+
+    def _set_backflip_onset() -> None:
+        env.sim.chassis.position = (5.0, 12.0)
+        env.sim.chassis.angle = math.radians(65.0)
+        env.sim.chassis.angularVelocity = math.radians(90.0)
+        env.sim.chassis.linearVelocity = (6.0, 0.5)
+        env.sim.rear_wheel.position = (4.4, 10.8)
+        env.sim.front_wheel.position = (5.6, 13.1)
+
+    _set_backflip_onset()
+    _, _, _, _, info_c = env.step(0)
+    _set_backflip_onset()
+    _, _, _, _, info_g = env.step(1)
+    _set_backflip_onset()
+    _, _, _, _, info_b = env.step(2)
+    assert info_c["reward_backflip_non_brake"] < 0.0
+    assert info_g["reward_backflip_non_brake"] < info_c["reward_backflip_non_brake"]
+    assert info_b["reward_backflip_non_brake"] == 0.0

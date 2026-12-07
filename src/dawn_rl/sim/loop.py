@@ -620,7 +620,7 @@ def calibrate_physics_with_scipy(
     # [air_accel_pitch_torque, air_brake_pitch_torque, ground_drive_pitch_scale,
     #  ground_brake_pitch_scale, base_max_wheel_speed_mps, motor_torque_scale, rolling_resistance]
     bounds = [
-        (1.8, 4.5),     # air_accel_pitch_torque
+        (1.8, 5.5),     # air_accel_pitch_torque
         (7.5, 13.0),    # air_brake_pitch_torque
         (1.4, 2.3),     # ground_drive_pitch_scale
         (0.18, 0.50),   # ground_brake_pitch_scale
@@ -629,7 +629,7 @@ def calibrate_physics_with_scipy(
         (0.50, 1.15),   # rolling_resistance
     ]
     x0 = np.array([
-        min(4.5, max(1.8, base_cfg.air_accel_pitch_torque)),
+        min(5.5, max(1.8, base_cfg.air_accel_pitch_torque)),
         min(13.0, max(7.5, base_cfg.air_brake_pitch_torque)),
         min(2.3, max(1.4, base_cfg.ground_drive_pitch_scale)),
         min(0.50, max(0.18, base_cfg.ground_brake_pitch_scale)),
@@ -723,6 +723,7 @@ def calibrate_physics_with_scipy(
         "grounded_low_speed_brake_cost_per_second": lsb_cost,
         "planted_uphill_coast_cost_per_second": 0.55,
         "nosedive_non_gas_cost_per_second": 0.60,
+        "backflip_non_brake_cost_per_second": 0.70,
         "low_progress_stall_cost_per_second": stag_cost,
     }
     updated["scipy_calibration"] = {
@@ -780,6 +781,7 @@ def verify_sim_checkpoint_gates(
     planted_steep_uphill_idx: list[int] = []
     wheel_lift_idx: list[int] = []
     nosedive_idx: list[int] = []
+    critical_backflip_idx: list[int] = []
     flat_grounded_idx: list[int] = []
     stagnation_idx: list[int] = []
 
@@ -803,6 +805,7 @@ def verify_sim_checkpoint_gates(
             max_d = -1.0
             no_prog_s = 0.0
             prev_t: float | None = None
+            prev_ang_gate: float | None = None
             for i, t in enumerate(ts):
                 if i == 0:
                     tracker.reset({
@@ -822,6 +825,16 @@ def verify_sim_checkpoint_gates(
                 fc = t.get("front_clearance_radii")
                 pvt = t.get("pitch_vs_terrain_deg")
                 ang = t.get("body_angle_deg")
+                dang_gate: float | None = None
+                if (
+                    ang is not None
+                    and prev_ang_gate is not None
+                    and tt is not None
+                    and prev_t is not None
+                    and 0.02 <= float(tt) - prev_t <= 0.12
+                ):
+                    da_gate = (float(ang) - prev_ang_gate + 180.0) % 360.0 - 180.0
+                    dang_gate = da_gate / (float(tt) - prev_t)
                 if tt is not None and prev_t is not None and 0.0 < float(tt) - prev_t <= 0.5:
                     if dd is not None and float(dd) > max_d + 0.1:
                         max_d = float(dd)
@@ -834,6 +847,16 @@ def verify_sim_checkpoint_gates(
                     max_d = float(dd)
                 if tt is not None:
                     prev_t = float(tt)
+                prev_ang_gate = float(ang) if ang is not None else None
+                if (
+                    ang is not None
+                    and 55.0 <= float(ang) <= 105.0
+                    and (
+                        (dang_gate is not None and dang_gate > 20.0)
+                        or (float(ang) >= 62.0 and (dang_gate is None or dang_gate >= -5.0))
+                    )
+                ):
+                    critical_backflip_idx.append(idx)
                 downhill_crest = (
                     ang is not None and float(ang) < 16.0
                     and sl is not None and float(sl) <= -10.0
@@ -899,6 +922,7 @@ def verify_sim_checkpoint_gates(
     stag_probs = _eval_slice(t_sim.model, stagnation_idx)
     wl_probs = _eval_slice(t_sim.model, wheel_lift_idx)
     nd_probs = _eval_slice(t_sim.model, nosedive_idx)
+    bf_probs = _eval_slice(t_sim.model, critical_backflip_idx)
     flat_probs = _eval_slice(t_sim.model, flat_grounded_idx)
 
     # 40-episode matched-seed STOCHASTIC (T=1.0) Box2D eval matching live Android sampling
@@ -927,6 +951,7 @@ def verify_sim_checkpoint_gates(
             grounded_low_speed_brake_cost_per_second=float(shaping.get("grounded_low_speed_brake_cost_per_second", 0.45)),
             planted_uphill_coast_cost_per_second=float(shaping.get("planted_uphill_coast_cost_per_second", 0.0)),
             nosedive_non_gas_cost_per_second=float(shaping.get("nosedive_non_gas_cost_per_second", 0.0)),
+            backflip_non_brake_cost_per_second=float(shaping.get("backflip_non_brake_cost_per_second", 0.0)),
             low_progress_stall_cost_per_second=float(shaping.get("low_progress_stall_cost_per_second", 0.30)),
             seed=2000 + seed,
         )
@@ -999,8 +1024,16 @@ def verify_sim_checkpoint_gates(
             "passed": bool((not wheel_lift_idx) or (wl_probs[0] >= 0.20)),
             "wheel_lift_coast": wl_probs[0],
         },
+        "backflip_onset_brake_authority": {
+            "passed": bool(
+                (not critical_backflip_idx)
+                or (bf_probs[2] >= 0.62 and bf_probs[2] > bf_probs[0] and bf_probs[1] <= 0.12)
+            ),
+            "count": len(critical_backflip_idx),
+            "probs_c_g_b": bf_probs,
+        },
         "sim_40ep_quality": {
-            "passed": bool(sim_med >= 150.0 and sim_flip_rate <= 0.45 and sim_lsb_rate <= 0.08),
+            "passed": bool(sim_med >= 150.0 and sim_flip_rate <= 0.35 and sim_lsb_rate <= 0.08),
             "median_distance_m": round(sim_med, 1),
             "mean_distance_m": round(statistics.mean(dists), 1) if dists else 0.0,
             "max_distance_m": round(max(dists), 1) if dists else 0.0,

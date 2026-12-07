@@ -117,15 +117,16 @@ class SubwaySimEnv(gym.Env[np.ndarray, int]):
             return z_start + length + float(rng.uniform(6.5, 11.0))
 
         if pattern == 1:
-            # 1 oncoming fast train in 1 lane + stationary train in another, 1 open lane
+            # 1 oncoming fast train in 1 lane + stationary train in another, 1 guaranteed open lane
             lanes = rng.permutation(3)
             moving_lane, static_lane, open_lane = int(lanes[0]), int(lanes[1]), int(lanes[2])
-            length = float(rng.uniform(7.0, 11.5))
-            self._obstacles.append(_SimObstacle(OBS_TRAIN, moving_lane, z_start + 4.0, z_start + 4.0 + length, 1.65))
+            length = float(rng.uniform(6.5, 10.0))
+            # Start oncoming train far enough ahead so it never overlaps a prior wave into a 3-lane wall
+            self._obstacles.append(_SimObstacle(OBS_TRAIN, moving_lane, z_start + 8.0, z_start + 8.0 + length, 1.50))
             self._obstacles.append(_SimObstacle(OBS_TRAIN, static_lane, z_start, z_start + length, 1.0))
             for k in range(3):
                 self._obstacles.append(_SimObstacle(OBS_COIN, open_lane, z_start + 2.0 * k, z_start + 2.0 * k + 0.8, 1.0))
-            return z_start + length + float(rng.uniform(7.0, 11.5))
+            return z_start + length + float(rng.uniform(10.0, 14.0))
 
         if pattern == 2:
             # Single center/side train + low jump barrier in another lane + open lane
@@ -156,12 +157,12 @@ class SubwaySimEnv(gym.Env[np.ndarray, int]):
         if pattern == 5:
             # Single oncoming train in player's or random lane + coins in adjacent lane
             target = self._lane if float(rng.random()) < 0.6 else int(rng.integers(0, 3))
-            length = float(rng.uniform(7.5, 11.0))
-            self._obstacles.append(_SimObstacle(OBS_TRAIN, target, z_start + 3.0, z_start + 3.0 + length, 1.7))
+            length = float(rng.uniform(6.5, 10.0))
+            self._obstacles.append(_SimObstacle(OBS_TRAIN, target, z_start + 7.0, z_start + 7.0 + length, 1.50))
             alt = (target + (1 if float(rng.random()) < 0.5 else 2)) % 3
             for k in range(3):
                 self._obstacles.append(_SimObstacle(OBS_COIN, alt, z_start + 2.0 * k, z_start + 2.0 * k + 0.8, 1.0))
-            return z_start + length + float(rng.uniform(6.0, 10.0))
+            return z_start + length + float(rng.uniform(9.5, 13.5))
 
         # pattern == 6: Staggered slalom (train in lane A, then train in lane B 7m later)
         lane_a = int(rng.integers(0, 3))

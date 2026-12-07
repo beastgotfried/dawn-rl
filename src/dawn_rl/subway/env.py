@@ -12,6 +12,7 @@ import numpy as np
 
 from .backend import SubwayBackend, SubwayGrpcBackend
 from .config import SubwayEnvConfig
+from .features import extract_lane_grid, pack_feature_vector
 from .vision import (
     ScreenReading,
     SubwayScreenDetector,
@@ -85,16 +86,25 @@ class SubwaySurfersEnv(gym.Env[np.ndarray, int]):
 
         n_actions = 6 if self.config.control.enable_hoverboard else 5
         self.action_space = spaces.Discrete(n_actions)
-        self.observation_space = spaces.Box(
-            low=0,
-            high=255,
-            shape=self.config.observation.observation_shape,
-            dtype=np.uint8,
-        )
+        if self.config.observation.obs_mode == "features":
+            self.observation_space = spaces.Box(
+                low=0.0,
+                high=1.0,
+                shape=self.config.observation.observation_shape,
+                dtype=np.float32,
+            )
+        else:
+            self.observation_space = spaces.Box(
+                low=0,
+                high=255,
+                shape=self.config.observation.observation_shape,
+                dtype=np.uint8,
+            )
 
         self._frame_stack: deque[np.ndarray] = deque(maxlen=self.config.observation.frame_stack)
         self._last_rgb: np.ndarray | None = None
         self._last_single_obs: np.ndarray | None = None
+        self._last_motion_obs: np.ndarray | None = None
         self._last_step_time: float | None = None
         self._episode_start_time: float | None = None
         self._episode_steps: int = 0
@@ -105,6 +115,10 @@ class SubwaySurfersEnv(gym.Env[np.ndarray, int]):
         self._action_counts: dict[str, int] = {}
         self._episode_active: bool = False
         self._paused: bool = False
+        self._tracked_lane: int = 1
+        self._jump_timer: float = 0.0
+        self._roll_timer: float = 0.0
+        self._prev_action: int = int(SubwayAction.NOOP)
 
     def _get_backend(self) -> SubwayBackend:
         if self._backend is None:
@@ -112,7 +126,22 @@ class SubwaySurfersEnv(gym.Env[np.ndarray, int]):
         return self._backend
 
     def _stacked_obs(self) -> np.ndarray:
-        return np.concatenate(list(self._frame_stack), axis=0).astype(np.uint8, copy=False)
+        dtype = np.float32 if self.config.observation.obs_mode == "features" else np.uint8
+        return np.concatenate(list(self._frame_stack), axis=0).astype(dtype, copy=False)
+
+    def _encode_single_obs(self, rgb: np.ndarray) -> np.ndarray:
+        if self.config.observation.obs_mode == "features":
+            summary = extract_lane_grid(rgb, fallback_lane=self._tracked_lane)
+            self._tracked_lane = summary.estimated_lane
+            return pack_feature_vector(
+                summary.lane_probs,
+                is_jumping=1.0 if self._jump_timer > 0.0 else 0.0,
+                is_rolling=1.0 if self._roll_timer > 0.0 else 0.0,
+                guard_close=summary.guard_close,
+                grid=summary.grid,
+                prev_action=self._prev_action,
+            )
+        return preprocess_observation(rgb, self.config.observation)
 
     def _dispatch_action(self, action: int) -> None:
         backend = self._get_backend()
@@ -257,7 +286,22 @@ class SubwaySurfersEnv(gym.Env[np.ndarray, int]):
                 self._sleep(0.55)
 
         assert rgb is not None and reading is not None
-        single = preprocess_observation(rgb, self.config.observation)
+        # Wait past the ~1.0s side-angle intro camera swoop so episode step 1 begins with
+        # the camera locked squarely behind Jake on the 3-lane track.
+        if self.config.control.intro_settle_seconds > 0.0 and not hasattr(backend, "reset_state"):
+            self._sleep(self.config.control.intro_settle_seconds)
+            rgb2, _ = backend.capture_frame()
+            reading2 = self._detector.classify(rgb2)
+            if reading2.state == SubwayScreenState.GAMEPLAY:
+                rgb, reading = rgb2, reading2
+
+        self._tracked_lane = 1
+        self._jump_timer = 0.0
+        self._roll_timer = 0.0
+        self._prev_action = int(SubwayAction.NOOP)
+
+        single = self._encode_single_obs(rgb)
+        motion_obs = preprocess_observation(rgb, self.config.observation)
         self._frame_stack.clear()
         for _ in range(self.config.observation.frame_stack):
             self._frame_stack.append(single)
@@ -265,6 +309,7 @@ class SubwaySurfersEnv(gym.Env[np.ndarray, int]):
         now = self._clock()
         self._last_rgb = rgb
         self._last_single_obs = single
+        self._last_motion_obs = motion_obs
         self._last_step_time = now
         self._episode_start_time = now
         self._episode_steps = 0
@@ -295,7 +340,7 @@ class SubwaySurfersEnv(gym.Env[np.ndarray, int]):
         if self._episode_steps > 0 and step_gap > ctrl.max_step_gap_seconds:
             rgb, _ = self._get_backend().capture_frame()
             reading = self._detector.classify(rgb)
-            single = preprocess_observation(rgb, self.config.observation)
+            single = self._encode_single_obs(rgb)
             self._frame_stack.append(single)
             self._last_rgb = rgb
             self._last_single_obs = single
@@ -309,6 +354,19 @@ class SubwaySurfersEnv(gym.Env[np.ndarray, int]):
             return self._stacked_obs(), 0.0, False, True, info
 
         self._dispatch_action(act)
+        if act == SubwayAction.LEFT:
+            self._tracked_lane = max(0, self._tracked_lane - 1)
+        elif act == SubwayAction.RIGHT:
+            self._tracked_lane = min(2, self._tracked_lane + 1)
+        elif act == SubwayAction.JUMP:
+            self._roll_timer = 0.0
+            if self._jump_timer <= 0.0:
+                self._jump_timer = 0.56
+        elif act == SubwayAction.ROLL:
+            self._jump_timer = 0.0
+            self._roll_timer = 0.56
+        self._prev_action = act
+
         if ctrl.post_action_delay_seconds > 0.0:
             self._sleep(ctrl.post_action_delay_seconds)
 
@@ -319,12 +377,18 @@ class SubwaySurfersEnv(gym.Env[np.ndarray, int]):
 
         rgb, _ = self._get_backend().capture_frame()
         now_end = self._clock()
+        dt_step = max(0.0, now_end - now_start)
+        self._jump_timer = max(0.0, self._jump_timer - dt_step)
+        self._roll_timer = max(0.0, self._roll_timer - dt_step)
+
         reading = self._detector.classify(rgb)
-        single = preprocess_observation(rgb, self.config.observation)
-        motion = 0.0 if self._last_single_obs is None else compute_frame_motion(self._last_single_obs, single)
+        single = self._encode_single_obs(rgb)
+        motion_obs = preprocess_observation(rgb, self.config.observation)
+        motion = 0.0 if self._last_motion_obs is None else compute_frame_motion(self._last_motion_obs, motion_obs)
         self._frame_stack.append(single)
         self._last_rgb = rgb
         self._last_single_obs = single
+        self._last_motion_obs = motion_obs
         self._last_step_time = now_end
 
         self._episode_steps += 1
@@ -355,7 +419,8 @@ class SubwaySurfersEnv(gym.Env[np.ndarray, int]):
             reward = self._alive_reward(self._episode_steps)
         else:
             flapping_penalty = self._compute_flapping_penalty(act)
-            reward = self._alive_reward(self._episode_steps) + flapping_penalty
+            act_cost = float(self.config.reward.action_cost) if act != SubwayAction.NOOP else 0.0
+            reward = self._alive_reward(self._episode_steps) + act_cost + flapping_penalty
 
         self._episode_return += reward
         if terminated or truncated:

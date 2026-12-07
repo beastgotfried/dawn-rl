@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 from dawn_rl.subway import (
+    SINGLE_STEP_FEATURE_DIM,
     FakeSubwayBackend,
     SubwayAction,
     SubwayControlConfig,
@@ -16,8 +17,11 @@ from dawn_rl.subway import (
     SubwayRewardConfig,
     SubwayScreenDetector,
     SubwayScreenState,
+    SubwaySimConfig,
+    SubwaySimEnv,
     SubwaySurfersEnv,
     register_subway_env,
+    register_subway_sim_env,
 )
 
 
@@ -111,7 +115,7 @@ def test_reward_alive_ramp_anti_flapping_and_crash_penalty() -> None:
     _, r3, term3, _, i3 = env.step(SubwayAction.LEFT)
     assert not term3
     assert i3["flapping_penalty"] == pytest.approx(cfg.reward.flapping_penalty)
-    assert r3 == pytest.approx(0.10 + 0.0001 * 3 + cfg.reward.flapping_penalty)
+    assert r3 == pytest.approx(0.10 + 0.0001 * 3 + cfg.reward.action_cost + cfg.reward.flapping_penalty)
 
     # Advance to crash and verify terminal penalty.
     terminated = False
@@ -198,3 +202,61 @@ def test_sb3_ppo_and_dqn_smoke_train_on_subway_env(tmp_path: Path) -> None:
     )
     dqn.learn(total_timesteps=16, progress_bar=False)
     env.close()
+
+
+def test_sim_env_check_env_and_sim_to_real_dqn_transfer(tmp_path: Path) -> None:
+    from stable_baselines3 import DQN
+    from stable_baselines3.common.type_aliases import TrainFreq, TrainFrequencyUnit
+
+    register_subway_sim_env()
+    sim_env = SubwaySimEnv(SubwaySimConfig(frame_stack=3, domain_randomization=False))
+    check_env(sim_env, skip_render_check=True)
+    assert sim_env.observation_space.shape == (3 * SINGLE_STEP_FEATURE_DIM,)
+
+    # Pretrain DQN on SubwaySimEnv and load directly into live feature-mode SubwaySurfersEnv
+    model = DQN(
+        "MlpPolicy",
+        sim_env,
+        policy_kwargs={"net_arch": [64, 64]},
+        buffer_size=128,
+        learning_starts=16,
+        batch_size=16,
+        train_freq=4,
+        verbose=0,
+        device="cpu",
+    )
+    model.learn(total_timesteps=32, progress_bar=False)
+    ckpt = tmp_path / "sim_dqn"
+    model.save(str(ckpt))
+    sim_env.close()
+
+    live_cfg = SubwayEnvConfig.from_file("configs/subway/subway-surfers-android-features-v1.json")
+    live_cfg = SubwayEnvConfig(
+        transport=live_cfg.transport,
+        observation=live_cfg.observation,
+        control=SubwayControlConfig(
+            step_interval_seconds=0.0,
+            post_action_delay_seconds=0.0,
+            swipe_duration_seconds=0.01,
+            swipe_steps=2,
+            intro_settle_seconds=0.0,
+        ),
+        reward=live_cfg.reward,
+        ui=live_cfg.ui,
+        detection=live_cfg.detection,
+    )
+    live_env = SubwaySurfersEnv(
+        config=live_cfg,
+        backend=FakeSubwayBackend(crash_after_steps=6),
+        sleep_fn=lambda _s: None,
+    )
+    assert live_env.observation_space.shape == (3 * SINGLE_STEP_FEATURE_DIM,)
+    loaded = DQN.load(str(ckpt), env=live_env, device="cpu")
+    loaded.learning_starts = 4
+    loaded.train_freq = TrainFreq(1, TrainFrequencyUnit.EPISODE)
+    loaded.gradient_steps = 2
+    loaded.learn(total_timesteps=12, progress_bar=False)
+    obs, _ = live_env.reset()
+    act, _ = loaded.predict(obs, deterministic=True)
+    assert live_env.action_space.contains(int(act))
+    live_env.close()

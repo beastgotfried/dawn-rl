@@ -30,6 +30,7 @@ class SubwayTransportConfig:
 
 @dataclass(frozen=True)
 class SubwayObservationConfig:
+    obs_mode: str = "pixels"  # "pixels" (CHW uint8 CNN) or "features" (3-lane sim-to-real float32 MLP)
     obs_width: int = 84
     obs_height: int = 120
     frame_stack: int = 4
@@ -38,6 +39,8 @@ class SubwayObservationConfig:
     crop_bottom_fraction: float = 0.02
 
     def __post_init__(self) -> None:
+        if self.obs_mode not in ("pixels", "features"):
+            raise ValueError("obs_mode must be 'pixels' or 'features'")
         if self.obs_width < 16 or self.obs_height < 16:
             raise ValueError("obs dimensions must be >= 16")
         if self.frame_stack < 1:
@@ -54,7 +57,10 @@ class SubwayObservationConfig:
         return 1 if self.grayscale else 3
 
     @property
-    def observation_shape(self) -> tuple[int, int, int]:
+    def observation_shape(self) -> tuple[int, ...]:
+        if self.obs_mode == "features":
+            from .features import SINGLE_STEP_FEATURE_DIM
+            return (self.frame_stack * SINGLE_STEP_FEATURE_DIM,)
         return (self.channels_per_frame * self.frame_stack, self.obs_height, self.obs_width)
 
 
@@ -67,6 +73,7 @@ class SubwayControlConfig:
     enable_hoverboard: bool = False
     max_step_gap_seconds: float = 2.0
     reset_timeout_seconds: float = 25.0
+    intro_settle_seconds: float = 1.05
     max_episode_seconds: float = 300.0
     freeze_frame_limit: int = 18
     freeze_mean_abs_diff_threshold: float = 1.2
@@ -96,6 +103,7 @@ class SubwayRewardConfig:
     alive_reward_growth_per_step: float = 0.0001
     alive_reward_cap: float = 0.20
     crash_penalty: float = -10.0
+    action_cost: float = -0.02
     flapping_penalty: float = -0.05
     flapping_window_steps: int = 3
 

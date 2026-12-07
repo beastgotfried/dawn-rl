@@ -1,0 +1,70 @@
+{
+  "schema_version": 1,
+  "transport": {
+    "endpoint": "127.0.0.1:8554",
+    "authorization_file": "artifacts/subway/eval_auth.txt",
+    "auto_discover_token": true,
+    "capture_width": 540,
+    "capture_height": 1200,
+    "display_width": 1080,
+    "display_height": 2400,
+    "display": 0,
+    "rpc_timeout_seconds": 3.0
+  },
+  "observation": {
+    "obs_mode": "features",
+    "obs_width": 84,
+    "obs_height": 120,
+    "frame_stack": 3,
+    "grayscale": false,
+    "crop_top_fraction": 0.05,
+    "crop_bottom_fraction": 0.02
+  },
+  "control": {
+    "step_interval_seconds": 0.14,
+    "post_action_delay_seconds": 0.06,
+    "swipe_duration_seconds": 0.065,
+    "swipe_steps": 8,
+    "enable_hoverboard": false,
+    "max_step_gap_seconds": 2.0,
+    "reset_timeout_seconds": 25.0,
+    "intro_settle_seconds": 1.05,
+    "max_episode_seconds": 300.0,
+    "freeze_frame_limit": 18,
+    "freeze_mean_abs_diff_threshold": 1.2
+  },
+  "reward": {
+    "alive_reward_base": 0.1,
+    "alive_reward_growth_per_step": 0.0001,
+    "alive_reward_cap": 0.2,
+    "crash_penalty": -10.0,
+    "action_cost": -0.02,
+    "flapping_penalty": -0.05,
+    "flapping_window_steps": 3
+  },
+  "ui": {
+    "pause_button_tap": [92, 216],
+    "play_button_tap": [855, 2285],
+    "title_play_tap": [540, 1100],
+    "modal_close_tap": [992, 572],
+    "high_score_continue_tap": [540, 2200],
+    "revive_skip_tap": [540, 260],
+    "resume_button_tap": [540, 1460],
+    "swipe_left": [880, 1200, 180, 1200],
+    "swipe_right": [180, 1200, 880, 1200],
+    "swipe_up": [540, 1550, 540, 850],
+    "swipe_down": [540, 800, 540, 1750],
+    "hoverboard_tap": [540, 1200]
+  },
+  "detection": {
+    "pause_roi": [18, 80, 74, 136],
+    "play_green_roi": [350, 1112, 505, 1172],
+    "revive_card_roi": [45, 510, 495, 740],
+    "high_score_roi": [20, 100, 520, 400],
+    "pause_blue_min": 0.35,
+    "pause_white_min": 0.10,
+    "play_green_min": 0.35,
+    "revive_white_min": 0.45,
+    "high_score_orange_min": 0.55
+  }
+}

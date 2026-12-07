@@ -26,6 +26,14 @@ from .env import (
     make_subway_env,
     register_subway_env,
 )
+from .features import (
+    SINGLE_STEP_FEATURE_DIM,
+    LaneFeatureSummary,
+    estimate_player_lane_and_guard,
+    extract_lane_grid,
+    pack_feature_vector,
+)
+from .sim_env import SubwaySimConfig, SubwaySimEnv, register_subway_sim_env
 from .vision import (
     ScreenReading,
     SubwayScreenDetector,
@@ -37,6 +45,8 @@ from .vision import (
 __all__ = [
     "ACTION_NAMES",
     "FakeSubwayBackend",
+    "LaneFeatureSummary",
+    "SINGLE_STEP_FEATURE_DIM",
     "ScreenReading",
     "SubwayAction",
     "SubwayBackend",
@@ -50,13 +60,19 @@ __all__ = [
     "SubwayRewardConfig",
     "SubwayScreenDetector",
     "SubwayScreenState",
+    "SubwaySimConfig",
+    "SubwaySimEnv",
     "SubwaySurfersEnv",
     "SubwayTransportConfig",
     "SubwayUIConfig",
     "compute_frame_motion",
     "discover_emulator_grpc_token",
+    "estimate_player_lane_and_guard",
+    "extract_lane_grid",
     "make_subway_env",
+    "pack_feature_vector",
     "preprocess_observation",
     "register_subway_env",
+    "register_subway_sim_env",
     "resolve_grpc_authorization",
 ]

@@ -11,6 +11,7 @@ from typing import Any
 from .backend import FakeSubwayBackend, SubwayGrpcBackend
 from .config import SubwayEnvConfig
 from .env import SubwaySurfersEnv, register_subway_env
+from .sim_env import SubwaySimConfig, SubwaySimEnv, register_subway_sim_env
 
 
 def _load_config(path: str | None) -> SubwayEnvConfig:
@@ -108,6 +109,110 @@ def _cmd_smoke(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_pretrain(args: argparse.Namespace) -> int:
+    from stable_baselines3 import DQN, PPO
+    from stable_baselines3.common.monitor import Monitor
+    from stable_baselines3.common.vec_env import DummyVecEnv
+
+    run_dir = Path(args.run_dir)
+    run_dir.mkdir(parents=True, exist_ok=True)
+    sim_cfg = SubwaySimConfig(
+        frame_stack=args.frame_stack,
+        domain_randomization=not args.no_domain_randomization,
+    )
+
+    algo = args.algo.lower()
+    t0 = time.perf_counter()
+    if algo == "ppo":
+        vec_env = DummyVecEnv([
+            (lambda i=i: Monitor(SubwaySimEnv(sim_cfg))) for i in range(max(1, args.n_envs))
+        ])
+        model = PPO(
+            "MlpPolicy",
+            vec_env,
+            policy_kwargs={"net_arch": [256, 256]},
+            learning_rate=args.learning_rate,
+            n_steps=args.n_steps,
+            batch_size=args.batch_size,
+            n_epochs=args.n_epochs,
+            gamma=0.99,
+            gae_lambda=0.95,
+            clip_range=0.2,
+            ent_coef=0.01,
+            tensorboard_log=str(run_dir / "tb"),
+            verbose=1,
+            device=args.device,
+        )
+    else:
+        vec_env = Monitor(SubwaySimEnv(sim_cfg))
+        model = DQN(
+            "MlpPolicy",
+            vec_env,
+            policy_kwargs={"net_arch": [256, 256]},
+            learning_rate=args.learning_rate,
+            buffer_size=args.buffer_size,
+            learning_starts=min(5_000, max(500, args.total_timesteps // 20)),
+            batch_size=args.batch_size,
+            gamma=0.99,
+            train_freq=4,
+            gradient_steps=1,
+            target_update_interval=1_000,
+            exploration_fraction=args.exploration_fraction,
+            exploration_initial_eps=1.0,
+            exploration_final_eps=0.03,
+            tensorboard_log=str(run_dir / "tb"),
+            verbose=1,
+            device=args.device,
+        )
+
+    model.learn(total_timesteps=args.total_timesteps, progress_bar=False)
+    train_s = time.perf_counter() - t0
+    final_path = run_dir / f"subway_sim_{algo}_final"
+    model.save(str(final_path))
+    vec_env.close()
+
+    # Deterministic evaluation in randomized sim to verify pretraining quality before live transfer
+    eval_env = SubwaySimEnv(sim_cfg)
+    survivals: list[float] = []
+    coins: list[int] = []
+    returns: list[float] = []
+    reasons: dict[str, int] = {}
+    for ep in range(args.eval_episodes):
+        obs, _ = eval_env.reset(seed=10_000 + ep)
+        done = False
+        ret = 0.0
+        info: dict[str, Any] = {}
+        while not done:
+            act, _ = model.predict(obs, deterministic=True)
+            obs, r, term, trunc, info = eval_env.step(int(act))
+            ret += float(r)
+            done = term or trunc
+        survivals.append(float(info.get("survival_seconds", 0.0)))
+        coins.append(int(info.get("coins", 0)))
+        returns.append(ret)
+        reason = str(info.get("termination_reason") or "none")
+        reasons[reason] = reasons.get(reason, 0) + 1
+    eval_env.close()
+
+    summary = {
+        "status": "completed",
+        "algo": algo,
+        "total_timesteps": args.total_timesteps,
+        "train_wall_seconds": round(train_s, 1),
+        "saved_model": str(final_path) + ".zip",
+        "eval_episodes": args.eval_episodes,
+        "median_survival_seconds": round(statistics.median(survivals), 2),
+        "mean_survival_seconds": round(statistics.mean(survivals), 2),
+        "max_survival_seconds": round(max(survivals), 2),
+        "mean_coins": round(statistics.mean(coins), 2),
+        "mean_return": round(statistics.mean(returns), 2),
+        "termination_reasons": reasons,
+    }
+    (run_dir / "pretrain_summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    print(json.dumps(summary, indent=2))
+    return 0
+
+
 def _cmd_train(args: argparse.Namespace) -> int:
     from stable_baselines3 import DQN, PPO
     from stable_baselines3.common.callbacks import BaseCallback, CheckpointCallback
@@ -169,13 +274,31 @@ def _cmd_train(args: argparse.Namespace) -> int:
             return True
 
     algo = args.algo.lower()
+    policy_name = "MlpPolicy" if cfg.observation.obs_mode == "features" else "CnnPolicy"
+    policy_kwargs = {"net_arch": [256, 256]} if policy_name == "MlpPolicy" else None
     if args.resume:
         model_cls = PPO if algo == "ppo" else DQN
-        model = model_cls.load(args.resume, env=env, device=args.device)
+        custom_objs: dict[str, Any] = {}
+        if algo == "dqn":
+            custom_objs["learning_rate"] = args.learning_rate
+            custom_objs["exploration_initial_eps"] = args.exploration_initial_eps
+            custom_objs["exploration_final_eps"] = args.exploration_final_eps
+            custom_objs["exploration_fraction"] = args.exploration_fraction
+        model = model_cls.load(args.resume, env=env, device=args.device, custom_objects=custom_objs or None)
+        if algo == "dqn":
+            from stable_baselines3.common.type_aliases import TrainFreq, TrainFrequencyUnit
+            model.learning_starts = args.learning_starts
+            model.train_freq = TrainFreq(1, TrainFrequencyUnit.EPISODE)
+            model.gradient_steps = args.gradient_steps
+            model.exploration_initial_eps = args.exploration_initial_eps
+            model.exploration_final_eps = args.exploration_final_eps
+            model.exploration_fraction = args.exploration_fraction
+            model.exploration_rate = args.exploration_initial_eps
     elif algo == "ppo":
         model = PPO(
-            "CnnPolicy",
+            policy_name,
             env,
+            policy_kwargs=policy_kwargs,
             learning_rate=args.learning_rate,
             n_steps=args.n_steps,
             batch_size=args.batch_size,
@@ -192,8 +315,9 @@ def _cmd_train(args: argparse.Namespace) -> int:
         # Train only at episode end (train_freq=(1, "episode")) so live Android runs suffer
         # zero mid-episode gradient lag while still extracting full off-policy replay updates.
         model = DQN(
-            "CnnPolicy",
+            policy_name,
             env,
+            policy_kwargs=policy_kwargs,
             learning_rate=args.learning_rate,
             buffer_size=args.buffer_size,
             learning_starts=args.learning_starts,
@@ -203,6 +327,7 @@ def _cmd_train(args: argparse.Namespace) -> int:
             gradient_steps=args.gradient_steps,
             target_update_interval=args.target_update_interval,
             exploration_fraction=args.exploration_fraction,
+            exploration_initial_eps=args.exploration_initial_eps,
             exploration_final_eps=args.exploration_final_eps,
             tensorboard_log=str(run_dir / "tb"),
             verbose=1,
@@ -292,6 +417,23 @@ def build_parser() -> argparse.ArgumentParser:
     p_smoke.add_argument("--seed", type=int, default=0)
     p_smoke.set_defaults(func=_cmd_smoke)
 
+    p_pre = sub.add_parser("pretrain", help="Pretrain PPO or DQN rapidly in the 3-lane SubwaySimEnv.")
+    p_pre.add_argument("--algo", choices=["ppo", "dqn"], default="dqn")
+    p_pre.add_argument("--run-dir", default="artifacts/subway-sim-pretrain-dqn")
+    p_pre.add_argument("--total-timesteps", type=int, default=300_000)
+    p_pre.add_argument("--frame-stack", type=int, default=3)
+    p_pre.add_argument("--n-envs", type=int, default=8)
+    p_pre.add_argument("--learning-rate", type=float, default=3e-4)
+    p_pre.add_argument("--n-steps", type=int, default=512)
+    p_pre.add_argument("--batch-size", type=int, default=128)
+    p_pre.add_argument("--n-epochs", type=int, default=4)
+    p_pre.add_argument("--buffer-size", type=int, default=100_000)
+    p_pre.add_argument("--exploration-fraction", type=float, default=0.35)
+    p_pre.add_argument("--eval-episodes", type=int, default=20)
+    p_pre.add_argument("--no-domain-randomization", action="store_true")
+    p_pre.add_argument("--device", default="cpu")
+    p_pre.set_defaults(func=_cmd_pretrain)
+
     p_train = sub.add_parser("train", help="Train a Stable-Baselines3 PPO or DQN agent.")
     p_train.add_argument("--config", default=None)
     p_train.add_argument("--algo", choices=["ppo", "dqn"], default="ppo")
@@ -307,6 +449,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_train.add_argument("--gradient-steps", type=int, default=-1)
     p_train.add_argument("--target-update-interval", type=int, default=500)
     p_train.add_argument("--exploration-fraction", type=float, default=0.35)
+    p_train.add_argument("--exploration-initial-eps", type=float, default=1.0)
     p_train.add_argument("--exploration-final-eps", type=float, default=0.05)
     p_train.add_argument("--save-freq", type=int, default=2_000)
     p_train.add_argument("--device", default="cpu")

@@ -1,7 +1,7 @@
 """Native Dawn-RL IMPALA ResNet + 3-Lane Telemetry Actor-Critic for Subway Surfers."""
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +28,9 @@ class SubwayPolicyConfig:
     telemetry_dim: int = SINGLE_STEP_FEATURE_DIM
     telemetry_hidden_dim: int = 128
     num_actions: int = 5
+    # The critic also reads the raw grid features. The actor embedding alone is trained to
+    # choose actions and keeps too little of what predicts a crash.
+    critic_reads_telemetry: bool = True
 
     @property
     def screen_shape(self) -> tuple[int, int, int]:
@@ -39,6 +42,7 @@ class SubwayPolicyConfig:
     @classmethod
     def from_dict(cls, raw: dict[str, Any]) -> SubwayPolicyConfig:
         d = dict(raw)
+        d.setdefault("critic_reads_telemetry", False)  # checkpoints from before this field
         if "depths" in d:
             d["depths"] = tuple(int(v) for v in d["depths"])
         return cls(**d)
@@ -102,8 +106,9 @@ class SubwayImpalaActorCritic(nn.Module):
         )
         # Dedicated critic trunk reading detached shared features so large value-loss
         # gradients during cold-start PPO can never hijack the actor trunk or collapse entropy.
+        critic_in = cfg.hidden_dim + (cfg.telemetry_dim if cfg.critic_reads_telemetry else 0)
         self.critic_trunk = nn.Sequential(
-            nn.Linear(cfg.hidden_dim, cfg.hidden_dim),
+            nn.Linear(critic_in, cfg.hidden_dim),
             nn.ReLU(),
         )
         self.policy_head = nn.Linear(cfg.hidden_dim, cfg.num_actions)
@@ -127,7 +132,11 @@ class SubwayImpalaActorCritic(nn.Module):
         if self.telemetry_encoder is not None and telemetry is not None:
             shared = shared + self.telemetry_encoder(telemetry.float())
         actor_h = self.trunk(shared)
-        critic_h = self.critic_trunk(shared.detach())
+        critic_x = shared.detach()
+        if self.config.critic_reads_telemetry:
+            grid = telemetry.float() if telemetry is not None else critic_x.new_zeros(critic_x.shape[0], self.config.telemetry_dim)
+            critic_x = torch.cat([critic_x, grid], dim=-1)
+        critic_h = self.critic_trunk(critic_x)
         logits = self.policy_head(actor_h)
         values = self.value_head(critic_h).squeeze(-1)
         return logits, values
@@ -212,15 +221,22 @@ def load_subway_checkpoint(
     path: str | Path,
     *,
     device: str | torch.device = "cpu",
+    fresh_critic: bool = False,
 ) -> tuple[SubwayImpalaActorCritic, dict[str, Any]]:
     raw = torch.load(Path(path), map_location=device, weights_only=False)
     if raw.get("model_type") != SUBWAY_MODEL_TYPE:
         raise ValueError(f"Unsupported checkpoint model_type: {raw.get('model_type')!r}")
     cfg = SubwayPolicyConfig.from_dict(raw["policy_config"])
+    state = dict(raw["model_state"])
+    if fresh_critic:
+        # The stored critic is untrained (BC) or of an older shape: build the current one.
+        cfg = replace(cfg, critic_reads_telemetry=True)
+        state = {k: v for k, v in state.items() if not k.startswith(("critic_trunk.", "value_head."))}
     model = SubwayImpalaActorCritic(cfg).to(device)
-    missing, unexpected = model.load_state_dict(raw["model_state"], strict=False)
+    missing, unexpected = model.load_state_dict(state, strict=False)
     # Allow backward-compatible load of older checkpoints without critic_trunk
-    disallowed_missing = [k for k in missing if not k.startswith("critic_trunk.")]
+    allowed = ("critic_trunk.", "value_head.") if fresh_critic else ("critic_trunk.",)
+    disallowed_missing = [k for k in missing if not k.startswith(allowed)]
     if disallowed_missing or unexpected:
         raise RuntimeError(f"Checkpoint state mismatch: missing={disallowed_missing}, unexpected={unexpected}")
     return model, raw

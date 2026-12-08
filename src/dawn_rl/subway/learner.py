@@ -44,11 +44,13 @@ def flip_telemetry_horizontal(tel: np.ndarray) -> np.ndarray:
 @dataclass(frozen=True)
 class SubwayPPOConfig:
     learning_rate: float = 1.0e-4
-    critic_learning_rate: float = 5.0e-4
-    gamma: float = 0.99
+    critic_learning_rate: float = 2e-3
+    # About 1 s of look-ahead at 10 Hz. Longer horizons made the return unpredictable:
+    # held-out explained variance 0.21 at 0.90, 0.13 at 0.95, 0.00 at 0.99 (offline, bot demos).
+    gamma: float = 0.90
     gae_lambda: float = 0.95
     clip_coef: float = 0.2
-    clip_vloss: bool = True
+    clip_vloss: bool = False
     entropy_coef: float = 0.001
     value_coef: float = 0.5
     max_grad_norm: float = 0.5
@@ -113,8 +115,12 @@ class SubwayPPOLearner:
         *,
         device: str | torch.device = "cpu",
         load_optimizer: bool = True,
+        fresh_critic: bool = False,
     ) -> SubwayPPOLearner:
-        model, raw = load_subway_checkpoint(path, device=device)
+        """Load a checkpoint. A BC checkpoint has no trained critic, so it always gets a new one."""
+        source = (torch.load(Path(path), map_location="cpu", weights_only=False).get("metadata") or {}).get("source")
+        fresh_critic = fresh_critic or source == "dawn_bc"
+        model, raw = load_subway_checkpoint(path, device=device, fresh_critic=fresh_critic)
         learner = cls(model, config=config, device=device, counters=raw.get("counters"))
         checkpoint_metadata = raw.get("metadata") or {}
         observation_metadata = checkpoint_metadata.get("observation")
@@ -122,7 +128,7 @@ class SubwayPPOLearner:
             learner.observation_metadata = dict(observation_metadata)
         is_bc = checkpoint_metadata.get("source") == "dawn_bc"
         # NEVER load BC Adam state (which lacks value_head moments and carries BC weight_decay)
-        if load_optimizer and not is_bc and "optimizer_state" in raw:
+        if load_optimizer and not is_bc and not fresh_critic and "optimizer_state" in raw:
             try:
                 learner.optimizer.load_state_dict(raw["optimizer_state"])
                 learner.optimizer.param_groups[0]["lr"] = learner.config.learning_rate

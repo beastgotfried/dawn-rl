@@ -278,9 +278,9 @@ def test_control_and_ppo_cli_defaults() -> None:
     args = parser.parse_args(["train"])
     assert args.max_episode_steps == 3000
     assert args.crash_backdate_steps == 2
-    assert args.critic_warmup_updates == 2
-    assert args.critic_learning_rate == pytest.approx(5e-4)
-    assert args.gamma == pytest.approx(0.99)
+    assert args.critic_warmup_updates == 3
+    assert args.critic_learning_rate == pytest.approx(2e-3)
+    assert args.gamma == pytest.approx(0.90)
     assert args.entropy_coef == pytest.approx(0.001)
 
 
@@ -410,3 +410,40 @@ def test_dashboard_state_reads_run_files(tmp_path) -> None:
     assert state["baselines"] == [{"label": "do nothing", "median": 4.61, "episodes": 15}]
     assert state["phase"].startswith("gate passed")
     assert state["bc"] == [] and state["vision_age_seconds"] is None
+
+
+def test_bc_checkpoint_gets_a_fresh_critic_that_reads_the_grid(tmp_path) -> None:
+    from dawn_rl.subway.policy import load_subway_checkpoint, save_subway_checkpoint
+
+    small = dict(frame_stack=1, image_height=30, image_width=24, depths=(4, 4, 4), embedding_dim=16, hidden_dim=12, telemetry_hidden_dim=8)
+    legacy = SubwayImpalaActorCritic(SubwayPolicyConfig(**small, critic_reads_telemetry=False))
+    optimizer = torch.optim.Adam(legacy.parameters(), lr=1e-3)
+    path = tmp_path / "bc.pt"
+    save_subway_checkpoint(path, model=legacy, optimizer=optimizer, counters={"policy_version": 1}, metadata={"source": "dawn_bc"})
+    raw = torch.load(path, weights_only=False)
+    raw["policy_config"].pop("critic_reads_telemetry")  # a checkpoint from before the field existed
+    torch.save(raw, path)
+
+    same, _ = load_subway_checkpoint(path)
+    assert same.critic_trunk[0].in_features == 12  # plain load keeps the stored shape
+
+    learner = SubwayPPOLearner.from_checkpoint(path, config=SubwayPPOConfig())
+    assert learner.model.critic_trunk[0].in_features == 12 + SINGLE_STEP_FEATURE_DIM
+    for name, value in legacy.state_dict().items():
+        if not name.startswith(("critic_trunk.", "value_head.")):
+            assert torch.equal(value, learner.model.state_dict()[name]), name
+
+    screen = torch.randint(0, 256, (2, 3, 30, 24), dtype=torch.uint8)
+    grid_a = torch.zeros(2, SINGLE_STEP_FEATURE_DIM)
+    grid_b = torch.ones(2, SINGLE_STEP_FEATURE_DIM)
+    with torch.no_grad():
+        learner.model.telemetry_encoder[0].weight.zero_()  # the actor path now ignores the grid
+        learner.model.telemetry_encoder[0].bias.zero_()
+        logits_a, value_a = learner.model(screen, grid_a)
+        logits_b, value_b = learner.model(screen, grid_b)
+    assert torch.equal(logits_a, logits_b)
+    assert not torch.equal(value_a, value_b)  # the critic reads the grid directly
+
+    resumed = SubwayPPOLearner.from_checkpoint(learner.save(tmp_path / "ppo.pt"), config=SubwayPPOConfig())
+    assert resumed.model.critic_trunk[0].in_features == 12 + SINGLE_STEP_FEATURE_DIM
+    assert torch.equal(resumed.model.value_head.weight, learner.model.value_head.weight)

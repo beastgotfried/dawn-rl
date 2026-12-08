@@ -514,6 +514,7 @@ def _cmd_record(args: argparse.Namespace) -> int:
     bot = SubwayVisionBot(action_cooldown_steps=max(2, int(round(args.control_hz * 0.22)))) if args.source == "bot" else None
     if listener is not None:
         listener.start()
+    overlay = SubwayOverlayClient(enabled=bot is not None and not args.no_overlay)
 
     all_scr: list[np.ndarray] = []
     all_tel: list[np.ndarray] = []
@@ -541,8 +542,15 @@ def _cmd_record(args: argparse.Namespace) -> int:
                 if args.source == "bot":
                     assert bot is not None
                     action = bot.act(rgb, is_jumping=rt._jump_timer > 0.0)
-                    if not rt.current_action_mask()[action]:
+                    action_mask = rt.current_action_mask()
+                    if not action_mask[action]:
                         action = int(SubwayAction.NOOP)
+                    overlay.publish_scripted(
+                        chosen_action=action,
+                        current_lane=rt._tracked_lane,
+                        tag="BOT rules",
+                        action_mask=action_mask,
+                    )
                     rt.stream.dispatch_action(action)
                 else:
                     assert listener is not None
@@ -595,6 +603,7 @@ def _cmd_record(args: argparse.Namespace) -> int:
     finally:
         if listener is not None:
             listener.stop()
+        overlay.close()
         rt.close()
 
     if not all_scr:
@@ -703,7 +712,8 @@ def _cmd_train(args: argparse.Namespace) -> int:
                         current_lane=current_lane,
                         chosen_action=action,
                         value_estimate=value,
-                        tag=f"v{learner.counters['policy_version']:04d}",
+                        tag=f"PPO v{learner.counters['policy_version']:04d}",
+                        action_mask=action_mask,
                     )
 
                     rt.stream.dispatch_action(action)
@@ -860,7 +870,8 @@ def _cmd_eval(args: argparse.Namespace) -> int:
                     current_lane=current_lane,
                     chosen_action=action,
                     value_estimate=value,
-                    tag=f"v{policy_version:04d}",
+                    tag=f"EVAL v{policy_version:04d}",
+                    action_mask=action_mask,
                 )
                 rt.stream.dispatch_action(action)
                 rt._apply_local_timers(action, rt.control_period)
@@ -912,6 +923,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_rec.add_argument("--max-steps", type=int, default=2400)
     p_rec.add_argument("--control-hz", type=float, default=10.0)
     p_rec.add_argument("--serial", default="emulator-5554")
+    p_rec.add_argument("--no-overlay", action="store_true")
     p_rec.set_defaults(func=_cmd_record)
 
     p_bc = sub.add_parser("bc", help="Behavior-clone SubwayImpalaActorCritic from .npz demos.")

@@ -42,9 +42,15 @@ fi
 "$BT/apksigner" sign --ks "$KS" --ks-pass pass:android --key-pass pass:android \
   --out "$BUILD/dawnrl-overlay.apk" "$BUILD/aligned.apk"
 
-# 5. Install on emulator, grant overlay permission, forward TCP 18555, start service
+if [ "${NO_INSTALL:-0}" = "1" ]; then
+  echo "OVERLAY_BUILT $BUILD/dawnrl-overlay.apk (not installed)"
+  exit 0
+fi
+
+# 5. Install on emulator, grant overlay permission, forward TCP 18555, start service.
+# The service is started directly, so the game keeps the foreground.
 adb -s "$SERIAL" install -r "$BUILD/dawnrl-overlay.apk"
 adb -s "$SERIAL" shell appops set com.dawnrl.overlay SYSTEM_ALERT_WINDOW allow
 adb -s "$SERIAL" forward tcp:18555 tcp:18555
-adb -s "$SERIAL" shell am start -n com.dawnrl.overlay/.LaunchActivity
+adb -s "$SERIAL" shell am start-foreground-service -n com.dawnrl.overlay/.OverlayService
 echo "OVERLAY_READY on $SERIAL (tcp:18555)"

@@ -13,7 +13,6 @@ from dawn_rl.subway import (
     SubwayPPOLearner,
     SubwayPolicyConfig,
     SubwayRolloutBatch,
-    compute_pathway_confidences,
     flip_telemetry_horizontal,
     lane_action_mask,
     load_subway_checkpoint,
@@ -138,7 +137,7 @@ def test_dawn_bc_pretrain_and_native_ppo_update_and_resume(tmp_path: Path) -> No
     assert saved_raw["metadata"]["observation"] == observation_meta
 
 
-def test_lane_boundary_masking_and_pathway_confidences() -> None:
+def test_lane_boundary_masking() -> None:
     assert lane_action_mask(0) == [True, False, True, True, True]
     assert lane_action_mask(1) == [True, True, True, True, True]
     assert lane_action_mask(2) == [True, True, False, True, True]
@@ -163,12 +162,3 @@ def test_lane_boundary_masking_and_pathway_confidences() -> None:
         act_l, _, _, _ = model.get_action_and_value(scr, tel, action_mask=m_left, deterministic=True)
         assert float(probs_l[0, 1].item()) == 0.0
         assert int(act_l.item()) != 1
-
-    # Pathway confidence mapping always sums to 1.0
-    for lane in (0, 1, 2):
-        pl, pc, pr = compute_pathway_confidences([0.5, 0.15, 0.2, 0.1, 0.05], lane)
-        assert abs((pl + pc + pr) - 1.0) < 1e-6
-    import pytest
-    assert compute_pathway_confidences([0.5, 0.2, 0.1, 0.1, 0.1], 1) == pytest.approx((0.2, 0.7, 0.1))
-    assert compute_pathway_confidences([0.6, 0.0, 0.2, 0.1, 0.1], 0) == pytest.approx((0.8, 0.2, 0.0))
-    assert compute_pathway_confidences([0.6, 0.2, 0.0, 0.1, 0.1], 2) == pytest.approx((0.0, 0.2, 0.8))

@@ -19,6 +19,7 @@ from dawn_rl.subway.config import SubwayEnvConfig
 from dawn_rl.subway.env import ACTION_NAMES, SubwayAction
 from dawn_rl.subway.features import extract_lane_grid
 from dawn_rl.subway.imitation import SubwayVisionBot
+from dawn_rl.subway.overlay import SubwayOverlayClient
 from dawn_rl.subway.policy import load_subway_checkpoint
 from dawn_rl.subway.runner import SubwayLiveRuntime, _policy_decision
 from dawn_rl.subway.vision import SubwayScreenState
@@ -50,6 +51,8 @@ def main() -> int:
         model, _ = load_subway_checkpoint(args.checkpoint, device="cpu")
         model.eval()
 
+    overlay = SubwayOverlayClient()
+    hud_tag = {"noop": "NO-OP test", "bot": "BOT rules", "ckpt": f"CKPT {Path(args.checkpoint or '').stem[-12:]}"}[args.policy]
     rt.start()
     episodes: list[dict] = []
     try:
@@ -78,11 +81,18 @@ def main() -> int:
                         action = int(SubwayAction.NOOP)
                         masked += 1
                 elif model is not None:
-                    action, _, _, _ = _policy_decision(
+                    action, _, value, probs = _policy_decision(
                         model, screen, telemetry, mask, device="cpu", deterministic=args.deterministic
                     )
                 else:
                     action = int(SubwayAction.NOOP)
+                if model is not None:
+                    overlay.publish(
+                        action_probs=probs, current_lane=lane, chosen_action=action,
+                        value_estimate=value, tag=hud_tag, action_mask=mask,
+                    )
+                else:
+                    overlay.publish_scripted(chosen_action=action, current_lane=lane, tag=hud_tag, action_mask=mask)
 
                 summary = extract_lane_grid(rgb, fallback_lane=lane, is_jumping=rt._jump_timer > 0.0)
                 ring.append({
@@ -133,6 +143,7 @@ def main() -> int:
             episodes.append(record)
             print(json.dumps(record), flush=True)
     finally:
+        overlay.close()
         rt.close()
 
     survivals = [item["survival_seconds"] for item in episodes]

@@ -47,7 +47,7 @@ from .learner import (
     flip_telemetry_horizontal,
     train_dawn_bc,
 )
-from .overlay import SubwayOverlayClient, compute_pathway_confidences
+from .overlay import SubwayOverlayClient, format_overlay_line
 from .policy import (
     SubwayImpalaActorCritic,
     SubwayPolicyConfig,
@@ -102,7 +102,7 @@ __all__ = [
     "SubwayUIConfig",
     "SubwayVisionBot",
     "compute_frame_motion",
-    "compute_pathway_confidences",
+    "format_overlay_line",
     "discover_emulator_grpc_token",
     "estimate_player_lane_and_guard",
     "extract_lane_grid",

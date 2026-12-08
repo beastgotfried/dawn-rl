@@ -332,3 +332,32 @@ def test_shipped_config_parses_coin_reward() -> None:
     config = SubwayEnvConfig.from_file("configs/subway/subway-surfers-android-v1.json")
     assert config.reward.coin_reward == pytest.approx(0.02)
     assert config.reward.coin_reward_max_per_step == pytest.approx(0.10)
+
+
+def test_overlay_line_carries_the_real_action_distribution() -> None:
+    from dawn_rl.subway.overlay import format_overlay_line
+
+    line = format_overlay_line(
+        action_probs=[0.90, 0.0, 0.06, 0.03, 0.01],
+        current_lane=0,
+        chosen_action=2,
+        value_estimate=-0.531,
+        tag="PPO v0021",
+        action_mask=[True, False, True, True, True],
+    )
+    assert line == "v2,0.9000,0.0000,0.0600,0.0300,0.0100,-0.531,0,2,10111,PPO v0021\n"
+
+
+def test_overlay_line_for_a_scripted_choice_has_no_value_and_a_safe_tag() -> None:
+    from dawn_rl.subway.overlay import format_overlay_line
+
+    line = format_overlay_line(
+        action_probs=[0.0, 0.0, 0.0, 1.0, 0.0],
+        current_lane=7,
+        chosen_action=3,
+        value_estimate=None,
+        tag="BOT,rules\n",
+    )
+    assert line == "v2,0.0000,0.0000,0.0000,1.0000,0.0000,nan,2,3,11111,BOTrules\n"
+    with pytest.raises(ValueError):
+        format_overlay_line(action_probs=[1.0], current_lane=1, chosen_action=0, value_estimate=0.0, tag="x")

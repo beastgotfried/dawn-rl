@@ -1,44 +1,44 @@
-"""Live 3-pathway confidence HUD overlay client for Android (TCP 127.0.0.1:18555)."""
+"""Live decision HUD client for the Android overlay app (TCP 127.0.0.1:18555).
+
+The HUD shows the policy's own five action probabilities, the chosen action, the
+blocked actions, the tracked lane, the value estimate and the source of the decision.
+"""
 from __future__ import annotations
 
+import math
 import socket
 from typing import Sequence
 
-from .env import ACTION_NAMES
+NUM_ACTIONS = 5
+PROTOCOL_VERSION = "v2"
 
 
-def compute_pathway_confidences(
+def format_overlay_line(
+    *,
     action_probs: Sequence[float],
     current_lane: int,
-) -> tuple[float, float, float]:
-    """Map 5-action probabilities [NOOP, LEFT, RIGHT, JUMP, ROLL] + current lane (0/1/2)
-    into exact normalized 3-pathway decision confidences (P_left, P_center, P_right).
-    """
-    if len(action_probs) < 5:
-        raise ValueError("action_probs must have at least 5 elements")
-    p_noop = max(0.0, float(action_probs[0]))
-    p_left = max(0.0, float(action_probs[1]))
-    p_right = max(0.0, float(action_probs[2]))
-    p_jump = max(0.0, float(action_probs[3]))
-    p_roll = max(0.0, float(action_probs[4]))
-    stay = p_noop + p_jump + p_roll
-
+    chosen_action: int,
+    value_estimate: float | None,
+    tag: str,
+    action_mask: Sequence[bool] | None = None,
+) -> str:
+    """Return one protocol line: v2,pNoop,pLeft,pRight,pJump,pRoll,value,lane,chosen,mask,tag."""
+    if len(action_probs) != NUM_ACTIONS:
+        raise ValueError(f"action_probs must have {NUM_ACTIONS} elements")
+    if action_mask is not None and len(action_mask) != NUM_ACTIONS:
+        raise ValueError(f"action_mask must have {NUM_ACTIONS} elements")
+    if not 0 <= int(chosen_action) < NUM_ACTIONS:
+        raise ValueError(f"chosen_action out of range: {chosen_action}")
+    probs = ",".join(f"{min(1.0, max(0.0, float(p))):.4f}" for p in action_probs)
+    value = "nan" if value_estimate is None or not math.isfinite(value_estimate) else f"{float(value_estimate):.3f}"
+    mask = "".join("1" if allowed else "0" for allowed in (action_mask or [True] * NUM_ACTIONS))
+    safe_tag = "".join(ch for ch in str(tag) if ch.isascii() and ch.isprintable() and ch != ",")[:24]
     lane = max(0, min(2, int(current_lane)))
-    if lane == 0:
-        pl, pc, pr = stay + p_left, p_right, 0.0
-    elif lane == 1:
-        pl, pc, pr = p_left, stay, p_right
-    else:
-        pl, pc, pr = 0.0, p_left, stay + p_right
-
-    total = pl + pc + pr
-    if total <= 1e-8:
-        return (1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0)
-    return (pl / total, pc / total, pr / total)
+    return f"{PROTOCOL_VERSION},{probs},{value},{lane},{int(chosen_action)},{mask},{safe_tag}\n"
 
 
 class SubwayOverlayClient:
-    """Non-blocking TCP client pushing 20 Hz 3-pathway confidence updates to com.dawnrl.overlay."""
+    """Non-blocking TCP client that pushes one decision line per control tick."""
 
     def __init__(self, host: str = "127.0.0.1", port: int = 18555, *, enabled: bool = True) -> None:
         self.host = host
@@ -66,19 +66,20 @@ class SubwayOverlayClient:
         action_probs: Sequence[float],
         current_lane: int,
         chosen_action: int,
-        value_estimate: float,
+        value_estimate: float | None,
         tag: str = "DAWN-RL",
+        action_mask: Sequence[bool] | None = None,
     ) -> bool:
         if not self._ensure_connected():
             return False
-        p_l, p_c, p_r = compute_pathway_confidences(action_probs, current_lane)
-        p_jump = float(action_probs[3])
-        p_roll = float(action_probs[4])
-        act_name = ACTION_NAMES.get(int(chosen_action), str(chosen_action))
-        line = (
-            f"{p_l:.4f},{p_c:.4f},{p_r:.4f},{p_jump:.4f},{p_roll:.4f},"
-            f"{float(value_estimate):.3f},{int(current_lane)},{act_name},{tag}\n"
-        ).encode("ascii", errors="ignore")
+        line = format_overlay_line(
+            action_probs=action_probs,
+            current_lane=current_lane,
+            chosen_action=chosen_action,
+            value_estimate=value_estimate,
+            tag=tag,
+            action_mask=action_mask,
+        ).encode("ascii")
         assert self._sock is not None
         try:
             self._sock.sendall(line)
@@ -86,6 +87,18 @@ class SubwayOverlayClient:
         except OSError:
             self.close()
             return False
+
+    def publish_scripted(self, *, chosen_action: int, current_lane: int, tag: str, action_mask: Sequence[bool] | None = None) -> bool:
+        """Show a rule-based decision: it has no probabilities, so only the choice is marked."""
+        one_hot = [1.0 if index == int(chosen_action) else 0.0 for index in range(NUM_ACTIONS)]
+        return self.publish(
+            action_probs=one_hot,
+            current_lane=current_lane,
+            chosen_action=chosen_action,
+            value_estimate=None,
+            tag=tag,
+            action_mask=action_mask,
+        )
 
     def close(self) -> None:
         if self._sock is not None:

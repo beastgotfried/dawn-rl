@@ -468,3 +468,50 @@ def test_shipped_config_has_a_stumble_penalty() -> None:
     assert config.reward.stumble_penalty == pytest.approx(-0.5)
     with pytest.raises(ValueError):
         SubwayRewardConfig(stumble_penalty=0.1)
+
+
+def test_unknown_screen_taps_include_the_offer_card_close_button() -> None:
+    from types import SimpleNamespace
+
+    from dawn_rl.subway.vision import ScreenReading, SubwayScreenState
+
+    taps: list[tuple[int, int]] = []
+    frame = SimpleNamespace(rgb=np.zeros((1200, 540, 3), dtype=np.uint8))
+
+    class FakeStream:
+        def latest(self):
+            return frame, np.zeros((12, 120, 84), dtype=np.uint8)
+
+        def tap_sync(self, x: int, y: int) -> None:
+            taps.append((x, y))
+
+        def reset_history(self) -> None:
+            pass
+
+        def close(self) -> None:
+            pass
+
+    def reading(state: SubwayScreenState) -> ScreenReading:
+        return ScreenReading(
+            state=state,
+            pause_blue_fraction=0.4 if state == SubwayScreenState.GAMEPLAY else 0.0,
+            pause_white_fraction=0.2,
+            play_green_fraction=0.0,
+            revive_white_fraction=0.0,
+            high_score_orange_fraction=0.0,
+        )
+
+    config = SubwayEnvConfig(control=SubwayControlConfig(intro_settle_seconds=0.0))
+    runtime = SubwayLiveRuntime(config, stream=FakeStream(), vision_path=None)
+    states = iter([SubwayScreenState.TITLE] * 4 + [SubwayScreenState.GAMEPLAY])
+    runtime.detector = SimpleNamespace(classify=lambda _rgb: reading(next(states)))
+    import dawn_rl.subway.runner as runner_module
+
+    original_sleep = runner_module.time.sleep
+    runner_module.time.sleep = lambda _seconds: None
+    try:
+        runtime.wait_for_gameplay()
+    finally:
+        runner_module.time.sleep = original_sleep
+    assert taps[:3] == [(540, 2320), (320, 1980), (990, 634)]
+    assert taps[3] == tuple(config.ui.modal_close_tap)

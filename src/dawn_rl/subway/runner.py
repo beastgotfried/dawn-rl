@@ -29,6 +29,11 @@ from .vision_debug import render_vision, write_jpeg_atomic
 
 DEFAULT_VISION_PATH = "artifacts/subway-live/vision.jpg"
 
+# Taps tried in turn on a screen that the detector does not know (device pixels):
+# bottom close button, "Tap to Play", and the close X of the "Score Blast" offer card.
+# Each one closes or starts something; none of them accepts an offer or spends an item.
+_UNKNOWN_SCREEN_TAPS: tuple[tuple[int, int], ...] = ((540, 2320), (320, 1980), (990, 634))
+
 _OBSERVATION_METADATA_KEYS = (
     "control_hz",
     "crop_top_fraction",
@@ -431,13 +436,8 @@ class SubwayLiveRuntime:
                 self.stream.tap_sync(*ui.revive_skip_tap)
                 time.sleep(0.40)
             else:
-                step_m = fallback % 3
-                if step_m == 0:
-                    self.stream.tap_sync(540, 2320)
-                elif step_m == 1:
-                    self.stream.tap_sync(320, 1980)
-                else:
-                    self.stream.tap_sync(*ui.modal_close_tap)
+                taps = (*_UNKNOWN_SCREEN_TAPS, tuple(ui.modal_close_tap))
+                self.stream.tap_sync(*taps[fallback % len(taps)])
                 fallback += 1
                 time.sleep(0.55)
 

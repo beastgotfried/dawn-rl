@@ -27,24 +27,41 @@ _HFLIP_ACTION_MAP = np.array([0, 2, 1, 3, 4], dtype=np.int64)
 class SubwayVisionBot:
     """Fast heuristic Subway Surfers demonstrator operating directly on live 540x1200 frames."""
 
-    def __init__(self, *, action_cooldown_steps: int = 2) -> None:
+    _TRAIN_THRESHOLD = 0.42
+
+    def __init__(self, *, action_cooldown_steps: int = 2, lateral_hold_steps: int | None = None) -> None:
         self._cooldown_steps = max(1, action_cooldown_steps)
+        # The camera pans for a few frames after a lane change and the grid is not
+        # reliable until it settles, so a second lateral move must wait.
+        self._lateral_hold_steps = max(1, lateral_hold_steps or 2 * self._cooldown_steps)
         self._steps_since_move = 99
+        self._steps_since_lateral = 99
         self._tracked_lane = 1
 
     def reset(self) -> None:
         self._steps_since_move = 99
+        self._steps_since_lateral = 99
         self._tracked_lane = 1
 
-    def act(self, rgb: np.ndarray, *, is_jumping: bool = False) -> int:
+    @classmethod
+    def _free_depth(cls, grid: np.ndarray, lane: int) -> int:
+        """Index of the first depth cell that reads train in a lane; 6 when the lane is open."""
+        blocked = np.flatnonzero(grid[lane, :, 0] >= cls._TRAIN_THRESHOLD)
+        return int(blocked[0]) if blocked.size else int(grid.shape[1])
+
+    def act(self, rgb: np.ndarray, *, is_jumping: bool = False, lane: int | None = None) -> int:
+        """Choose an action. Pass `lane` to use the caller's lane tracker instead of the private one."""
+        if lane is not None:
+            self._tracked_lane = int(lane)
         summary = extract_lane_grid(rgb, fallback_lane=self._tracked_lane, is_jumping=is_jumping)
-        if summary.visual_confident:
+        if lane is None and summary.visual_confident:
             self._tracked_lane = summary.estimated_lane
         lane = self._tracked_lane
         grid = summary.grid  # (3, 6, 4): [train, low_bar, high_bar, coin]
         self._steps_since_move += 1
+        self._steps_since_lateral += 1
 
-        # 1. Check barriers at d=0..2 BEFORE checking trains so real barriers jump/roll instead of dodging into side trains
+        # 1. Barriers at d=0..2 first, so a real barrier gets a jump or roll, not a dodge into a side train.
         near_low_bar = float(max(grid[lane, 0, 1], grid[lane, 1, 1], 0.85 * grid[lane, 2, 1]))
         near_high_bar = float(max(grid[lane, 0, 2], grid[lane, 1, 2], 0.85 * grid[lane, 2, 2]))
         if near_low_bar >= 0.30 and near_low_bar >= near_high_bar and self._steps_since_move >= self._cooldown_steps:
@@ -54,31 +71,29 @@ class SubwayVisionBot:
             self._steps_since_move = 0
             return int(SubwayAction.ROLL)
 
-        # 2. Train blocking current lane ahead -> pick safest valid adjacent lane (respects lane walls!)
-        near_train = float(max(grid[lane, 0, 0], grid[lane, 1, 0], 0.85 * grid[lane, 2, 0]))
-        if near_train >= 0.42 and self._steps_since_move >= self._cooldown_steps:
-            def _lane_cost(l: int) -> float:
-                tr = 1.6 * float(grid[l, 0, 0]) + 1.3 * float(grid[l, 1, 0]) + 0.9 * float(grid[l, 2, 0]) + 0.4 * float(grid[l, 3, 0])
-                bar = 0.8 * float(max(grid[l, 0, 1], grid[l, 0, 2], grid[l, 1, 1], grid[l, 1, 2]))
-                coins = 0.15 * float(grid[l, 1:4, 3].mean())
-                return tr + bar - coins
-
-            candidates: list[tuple[float, int, int]] = []
-            if lane > 0:
-                candidates.append((_lane_cost(lane - 1), lane - 1, int(SubwayAction.LEFT)))
-            if lane < 2:
-                candidates.append((_lane_cost(lane + 1), lane + 1, int(SubwayAction.RIGHT)))
-            candidates.sort(key=lambda item: item[0])
-            if candidates and candidates[0][0] < _lane_cost(lane) - 0.12:
-                self._tracked_lane = candidates[0][1]
-                self._steps_since_move = 0
-                return candidates[0][2]
+        # 2. Train within d=0..2 of the current lane -> move only to an adjacent lane that is
+        # clear beside the runner and open for longer than the current lane. Otherwise stay:
+        # a swipe into a train side costs a stumble and the next one ends the run.
+        own_free = self._free_depth(grid, lane)
+        if (
+            own_free <= 2
+            and self._steps_since_move >= self._cooldown_steps
+            and self._steps_since_lateral >= self._lateral_hold_steps
+        ):
+            candidates: list[tuple[int, float, int, int]] = []
+            for target, action in ((lane - 1, SubwayAction.LEFT), (lane + 1, SubwayAction.RIGHT)):
+                if not 0 <= target <= 2:
+                    continue
+                target_free = self._free_depth(grid, target)
+                if target_free >= 2 and target_free > own_free:
+                    coins = float(grid[target, 1:4, 3].mean())
+                    candidates.append((target_free, coins, target, int(action)))
             if candidates:
-                self._tracked_lane = candidates[0][1]
+                _, _, target, action = max(candidates)
+                self._tracked_lane = target
                 self._steps_since_move = 0
-                return candidates[0][2]
-            self._steps_since_move = 0
-            return int(SubwayAction.JUMP)
+                self._steps_since_lateral = 0
+                return action
 
         return int(SubwayAction.NOOP)
 

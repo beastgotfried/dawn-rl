@@ -1,0 +1,84 @@
+"""A run-up ramp must read as open track; real trains and wagons must stay obstacles."""
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+import pytest
+
+from dawn_rl.subway.features import (
+    SINGLE_STEP_FEATURE_DIM,
+    _ramp_extent,
+    extract_lane_grid,
+)
+from dawn_rl.subway.imitation import SubwayVisionBot
+from dawn_rl.subway.env import SubwayAction
+
+FIXTURE_DIR = Path(__file__).with_name("fixtures") / "subway_ramp"
+CROP_TOP = 300  # fixtures hold rows 300..670 of a live 1200x540 frame
+BOT_TRAIN_THRESHOLD = 0.42
+
+
+def _load(name: str) -> np.ndarray:
+    crop = np.asarray(Image.open(FIXTURE_DIR / f"{name}.png").convert("RGB"), dtype=np.uint8)
+    frame = np.zeros((1200, 540, 3), dtype=np.uint8)
+    frame[CROP_TOP : CROP_TOP + crop.shape[0]] = crop
+    return frame
+
+
+@pytest.mark.parametrize(
+    ("name", "runner_lane", "ramp_lane"),
+    [
+        ("ramp_centre_far_lane1", 1, 1),
+        ("ramp_centre_near_lane1", 1, 1),
+        ("ramp_centre_seen_from_lane0", 0, 1),
+    ],
+)
+def test_ramp_lane_reads_as_open_track(name: str, runner_lane: int, ramp_lane: int) -> None:
+    grid = extract_lane_grid(_load(name), fallback_lane=runner_lane).grid
+    assert grid.shape == (3, 6, 4)
+    assert float(grid[ramp_lane, :, 0].max()) < BOT_TRAIN_THRESHOLD
+
+
+def test_bot_does_not_swipe_off_a_ramp_in_its_own_lane() -> None:
+    for name in ("ramp_centre_far_lane1", "ramp_centre_near_lane1"):
+        bot = SubwayVisionBot()
+        assert bot.act(_load(name), lane=1) == int(SubwayAction.NOOP), name
+
+
+def test_trains_beside_a_ramp_stay_obstacles() -> None:
+    grid = extract_lane_grid(_load("ramp_centre_far_lane1"), fallback_lane=1).grid
+    assert float(grid[0, :3, 0].max()) >= BOT_TRAIN_THRESHOLD
+    assert float(grid[2, :3, 0].max()) >= BOT_TRAIN_THRESHOLD
+
+
+@pytest.mark.parametrize(
+    ("name", "runner_lane", "blocked_lane"),
+    [
+        ("train_head_on_lane2", 2, 2),
+        ("wagons_lane0", 0, 0),
+        ("wagons_lane0", 0, 2),
+        ("trains_both_sides_lane1", 1, 0),
+        ("trains_both_sides_lane1", 1, 2),
+    ],
+)
+def test_real_trains_are_not_ramps(name: str, runner_lane: int, blocked_lane: int) -> None:
+    frame = _load(name)
+    for lane in range(3):
+        assert _ramp_extent(frame, lane, float(runner_lane - 1), own_lane=lane == runner_lane) is None
+    grid = extract_lane_grid(frame, fallback_lane=runner_lane).grid
+    assert float(grid[blocked_lane, :, 0].max()) >= BOT_TRAIN_THRESHOLD
+
+
+def test_feature_vector_size_is_unchanged() -> None:
+    assert SINGLE_STEP_FEATURE_DIM == 83
+
+
+def test_bot_holds_after_a_lane_change_instead_of_flapping() -> None:
+    frame = _load("wagons_lane0")
+    bot = SubwayVisionBot(action_cooldown_steps=2)
+    assert bot.act(frame, lane=0) == int(SubwayAction.RIGHT)
+    # Same blocked view on the next ticks: the bot must wait for the camera to settle.
+    assert [bot.act(frame, lane=0) for _ in range(3)] == [int(SubwayAction.NOOP)] * 3
+    assert bot.act(frame, lane=0) == int(SubwayAction.RIGHT)

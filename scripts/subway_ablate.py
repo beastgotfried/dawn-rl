@@ -1,0 +1,163 @@
+"""Live A/B harness for Subway Surfers policies: one variant per run, same loop for all.
+
+Measures survival seconds per episode and saves the last frames before each death.
+Variants: `noop` (never acts), `bot` (scripted SubwayVisionBot), `ckpt` (a Dawn-RL checkpoint).
+"""
+from __future__ import annotations
+
+import argparse
+from collections import Counter, deque
+import json
+from pathlib import Path
+import statistics
+import time
+
+import numpy as np
+from PIL import Image
+
+from dawn_rl.subway.config import SubwayEnvConfig
+from dawn_rl.subway.env import ACTION_NAMES, SubwayAction
+from dawn_rl.subway.features import extract_lane_grid
+from dawn_rl.subway.imitation import SubwayVisionBot
+from dawn_rl.subway.policy import load_subway_checkpoint
+from dawn_rl.subway.runner import SubwayLiveRuntime, _policy_decision
+from dawn_rl.subway.vision import SubwayScreenState
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--policy", choices=["noop", "bot", "ckpt"], required=True)
+    parser.add_argument("--checkpoint", default=None)
+    parser.add_argument("--deterministic", action="store_true")
+    parser.add_argument("--bot-lane", choices=["own", "runtime"], default="runtime",
+                        help="own: the bot keeps a private lane estimate; runtime: it uses the runtime LaneTracker")
+    parser.add_argument("--episodes", type=int, default=15)
+    parser.add_argument("--control-hz", type=float, default=10.0)
+    parser.add_argument("--ring", type=int, default=12, help="frames kept before each death")
+    parser.add_argument("--out", required=True)
+    parser.add_argument("--config", default="configs/subway/subway-surfers-android-v1.json")
+    args = parser.parse_args()
+
+    out_dir = Path(args.out)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    cfg = SubwayEnvConfig.from_file(args.config)
+    rt = SubwayLiveRuntime(cfg, control_hz=args.control_hz)
+    bot = SubwayVisionBot(action_cooldown_steps=max(2, int(round(args.control_hz * 0.22)))) if args.policy == "bot" else None
+    model = None
+    if args.policy == "ckpt":
+        if not args.checkpoint:
+            parser.error("--checkpoint is required with --policy ckpt")
+        model, _ = load_subway_checkpoint(args.checkpoint, device="cpu")
+        model.eval()
+
+    rt.start()
+    episodes: list[dict] = []
+    try:
+        for episode in range(1, args.episodes + 1):
+            if bot is not None:
+                bot.reset()
+            screen, telemetry, rgb = rt.wait_for_gameplay()
+            ring: deque[dict] = deque(maxlen=args.ring)
+            counts: Counter[str] = Counter()
+            masked = 0
+            late_ticks = 0
+            start = time.monotonic()
+            next_tick = start
+            steps = 0
+            while True:
+                next_tick += rt.control_period
+                lane = rt._tracked_lane
+                mask = rt.current_action_mask()
+                if bot is not None:
+                    action = bot.act(
+                        rgb,
+                        is_jumping=rt._jump_timer > 0.0,
+                        lane=lane if args.bot_lane == "runtime" else None,
+                    )
+                    if not mask[action]:
+                        action = int(SubwayAction.NOOP)
+                        masked += 1
+                elif model is not None:
+                    action, _, _, _ = _policy_decision(
+                        model, screen, telemetry, mask, device="cpu", deterministic=args.deterministic
+                    )
+                else:
+                    action = int(SubwayAction.NOOP)
+
+                summary = extract_lane_grid(rgb, fallback_lane=lane, is_jumping=rt._jump_timer > 0.0)
+                ring.append({
+                    "step": steps,
+                    "t": round(time.monotonic() - start, 3),
+                    "action": ACTION_NAMES[action],
+                    "tracked_lane": lane,
+                    "estimated_lane": int(summary.estimated_lane),
+                    "visual_confident": bool(summary.visual_confident),
+                    "jumping": rt._jump_timer > 0.0,
+                    "grid_train": np.round(summary.grid[:, :, 0], 2).tolist(),
+                    "grid_low": np.round(summary.grid[:, :, 1], 2).tolist(),
+                    "grid_high": np.round(summary.grid[:, :, 2], 2).tolist(),
+                    "rgb": rgb,
+                })
+                rt.stream.dispatch_action(action)
+                rt._apply_local_timers(action, rt.control_period)
+                counts[ACTION_NAMES[action]] += 1
+
+                sleep_seconds = next_tick - time.monotonic()
+                if sleep_seconds > 0.0:
+                    time.sleep(sleep_seconds)
+                else:
+                    late_ticks += 1
+                frame, screen = rt.stream.latest()
+                rgb = frame.rgb
+                steps += 1
+                if rt.detector.classify(rgb).state != SubwayScreenState.GAMEPLAY:
+                    break
+                telemetry = rt._encode_telemetry(rgb)
+
+            survival = time.monotonic() - start
+            death_dir = out_dir / f"ep_{episode:02d}"
+            death_dir.mkdir(exist_ok=True)
+            sidecar = []
+            for index, item in enumerate(ring):
+                Image.fromarray(item["rgb"]).save(death_dir / f"f{index:02d}.jpg", quality=85)
+                sidecar.append({key: value for key, value in item.items() if key != "rgb"})
+            (death_dir / "sidecar.json").write_text(json.dumps(sidecar) + "\n", encoding="utf-8")
+            record = {
+                "episode": episode,
+                "survival_seconds": round(survival, 2),
+                "steps": steps,
+                "actions": dict(counts),
+                "masked_actions": masked,
+                "late_ticks": late_ticks,
+            }
+            episodes.append(record)
+            print(json.dumps(record), flush=True)
+    finally:
+        rt.close()
+
+    survivals = [item["survival_seconds"] for item in episodes]
+    total_actions: Counter[str] = Counter()
+    for item in episodes:
+        total_actions.update(item["actions"])
+    summary_out = {
+        "policy": args.policy,
+        "checkpoint": args.checkpoint,
+        "deterministic": args.deterministic,
+        "bot_lane": args.bot_lane if args.policy == "bot" else None,
+        "control_hz": args.control_hz,
+        "episodes": len(episodes),
+        "median_survival_seconds": round(statistics.median(survivals), 2) if survivals else None,
+        "mean_survival_seconds": round(statistics.mean(survivals), 2) if survivals else None,
+        "min_survival_seconds": min(survivals) if survivals else None,
+        "max_survival_seconds": max(survivals) if survivals else None,
+        "survivals": survivals,
+        "actions": dict(total_actions),
+        "late_ticks": sum(item["late_ticks"] for item in episodes),
+    }
+    (out_dir / "summary.json").write_text(json.dumps(summary_out, indent=2) + "\n", encoding="utf-8")
+    print("SUMMARY " + json.dumps(summary_out), flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

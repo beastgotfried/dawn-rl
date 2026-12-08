@@ -60,6 +60,76 @@ def _lane_x_bounds(
     return x0, x1
 
 
+_RAMP_SCAN_TOP_Y = 300
+_RAMP_SCAN_BAND_PX = 26
+_RAMP_MIN_PLANK_PX = 16
+_RAMP_MIN_SKIRT_PX = 8
+_RAMP_MAX_GAP_PX = 10
+_RAMP_TRAIN_SCALE = 0.10
+
+
+def _ramp_extent(
+    rgb: np.ndarray,
+    lane_idx: int,
+    cam_offset: float,
+    *,
+    own_lane: bool,
+) -> tuple[int, int] | None:
+    """Return the y span (540x1200 rows) of a run-up ramp in a lane, or None.
+
+    A ramp is safe to run into. Its plank is one flat violet with green near zero
+    (measured RGB about (77, 0, 105)); train bodies measure green >= 13. Two cues must
+    agree: a plank run in the lane centre, plus either the pleated dark-red skirt
+    directly below it (ramp ahead) or, in the runner's own lane only, plank under the
+    near bands (the runner is on the ramp or on a wagon roof).
+    """
+    h, w, _ = rgb.shape
+    scale = h / 1200.0
+    y_start = int(round(_RAMP_SCAN_TOP_Y * scale))
+    y_end = int(round(_DEPTH_BANDS_540x1200[0][1] * scale))
+    plank_parts: list[np.ndarray] = []
+    skirt_parts: list[np.ndarray] = []
+    band = max(2, int(round(_RAMP_SCAN_BAND_PX * scale)))
+    for y0 in range(y_start, y_end, band):
+        y1 = min(y_end, y0 + band)
+        x0, x1 = _lane_x_bounds(lane_idx, 0.5 * (y0 + y1), cam_offset, width=w, height=h)
+        quarter = (x1 - x0) // 4
+        strip = rgb[y0:y1, x0 + quarter : max(x0 + quarter + 1, x1 - quarter)].astype(np.int16)
+        r, g, b = strip[:, :, 0], strip[:, :, 1], strip[:, :, 2]
+        flat = g <= 10
+        plank_parts.append(((r >= 58) & (r <= 98) & flat & (b >= 84) & (b <= 128)).mean(axis=1))
+        skirt_parts.append(((r >= 55) & (r <= 112) & flat & (b >= 22) & (b <= 52)).mean(axis=1))
+    plank = np.concatenate(plank_parts) >= 0.55
+    skirt = np.concatenate(skirt_parts) >= 0.55
+    min_plank = max(2, int(round(_RAMP_MIN_PLANK_PX * scale)))
+    if int(plank.sum()) < min_plank:
+        return None
+
+    # Lowest plank run that is long enough.
+    edges = np.flatnonzero(np.diff(np.concatenate(([False], plank, [False])).astype(np.int8)))
+    runs = [(int(a), int(b)) for a, b in zip(edges[0::2], edges[1::2]) if b - a >= min_plank]
+    if not runs:
+        return None
+    top, bottom = runs[-1]
+
+    below = skirt[bottom : bottom + int(round((_RAMP_MAX_GAP_PX + 3 * _RAMP_MIN_SKIRT_PX) * scale))]
+    skirt_rows = np.flatnonzero(below)
+    if (
+        skirt_rows.size >= max(2, int(round(_RAMP_MIN_SKIRT_PX * scale)))
+        and skirt_rows[0] <= int(round(_RAMP_MAX_GAP_PX * scale))
+    ):
+        skirt_tail = skirt[bottom:]
+        stop = np.flatnonzero(~skirt_tail[skirt_rows[0] :])
+        skirt_end = bottom + skirt_rows[0] + (int(stop[0]) if stop.size else skirt_tail.size - skirt_rows[0])
+        return y_start + top, y_start + skirt_end
+
+    if own_lane:
+        near_top = int(round(_DEPTH_BANDS_540x1200[2][0] * scale)) - y_start
+        if float(plank[near_top:].mean()) >= 0.60:
+            return y_start + top, y_end
+    return None
+
+
 def estimate_player_lane_and_guard(
     rgb: np.ndarray,
     *,
@@ -203,6 +273,15 @@ def extract_lane_grid(
             grid[lane_idx, d_idx, 1] = float(np.clip(low_bar, 0.0, 1.0))
             grid[lane_idx, d_idx, 2] = float(np.clip(high_bar, 0.0, 1.0))
             grid[lane_idx, d_idx, 3] = float(np.clip(coin_frac * 5.0, 0.0, 1.0))
+
+    for lane_idx in range(NUM_LANES):
+        extent = _ramp_extent(rgb, lane_idx, cam_offset, own_lane=lane_idx == proj_lane)
+        if extent is None:
+            continue
+        for d_idx, (ry0, ry1) in enumerate(_DEPTH_BANDS_540x1200):
+            band_mid = 0.5 * (ry0 + ry1) * h / 1200.0
+            if extent[0] <= band_mid <= extent[1]:
+                grid[lane_idx, d_idx, 0] *= _RAMP_TRAIN_SCALE
 
     return LaneFeatureSummary(
         lane_probs=lane_probs,

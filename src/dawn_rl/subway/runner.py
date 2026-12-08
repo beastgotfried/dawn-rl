@@ -140,6 +140,34 @@ def compute_coin_reward(config: SubwayRewardConfig, coin_delta: int) -> float:
     return float(min(config.coin_reward_max_per_step, config.coin_reward * max(0, coin_delta)))
 
 
+class StumbleDetector:
+    """Detect the guard closing in after a stumble, from the guard-proximity feature.
+
+    The guard is also close during the first seconds of a run and the feature flickers, so
+    the detector fires only after the guard was away for `away_steps` steps in a row.
+    This is a heuristic: it was checked by eye on a few recorded stumbles only.
+    """
+
+    def __init__(self, *, away_steps: int = 8, away_below: float = 0.25, close_at: float = 0.5) -> None:
+        self.away_steps = int(away_steps)
+        self.away_below = float(away_below)
+        self.close_at = float(close_at)
+        self._away_run = 0
+
+    def reset(self) -> None:
+        self._away_run = 0
+
+    def update(self, guard_close: float) -> bool:
+        if guard_close < self.away_below:
+            self._away_run += 1
+            return False
+        if guard_close < self.close_at:
+            return False
+        fired = self._away_run >= self.away_steps
+        self._away_run = 0
+        return fired
+
+
 def backdate_crash(
     rewards: list[float],
     terminated: list[bool],
@@ -311,6 +339,8 @@ class SubwayLiveRuntime:
         )
         self.hud = SubwayHudReader()
         self.hud_tracker = HudDeltaTracker()
+        self.stumble = StumbleDetector()
+        self.last_guard_close = 0.0
         self.lane_tracker = LaneTracker()
         self._jump_timer = 0.0
         self._roll_timer = 0.0
@@ -348,6 +378,7 @@ class SubwayLiveRuntime:
             summary.visual_confident,
             time.monotonic() if now is None else now,
         )
+        self.last_guard_close = float(summary.guard_close)
         if self._vision_path is not None:
             # One picture per control tick (about 1.2 ms) for the host dashboard.
             _, stack = self.stream.latest()
@@ -417,6 +448,7 @@ class SubwayLiveRuntime:
             self.stream.reset_history()
             self.lane_tracker.reset()
             self.hud_tracker.reset()
+            self.stumble.reset()
             self._jump_timer = 0.0
             self._roll_timer = 0.0
             self._prev_action = int(SubwayAction.NOOP)
@@ -709,6 +741,7 @@ def _cmd_train(args: argparse.Namespace) -> int:
                 next_tick = episode_start
                 episode_steps = 0
                 episode_counts = {ACTION_NAMES[a]: 0 for a in range(5)}
+                episode_stumbles = 0
 
                 while True:
                     next_tick += rt.control_period
@@ -752,6 +785,9 @@ def _cmd_train(args: argparse.Namespace) -> int:
                     next_value = 0.0
                     if not crashed:
                         next_telemetry = rt._encode_telemetry(frame.rgb)
+                        if rt.stumble.update(rt.last_guard_close):
+                            episode_stumbles += 1
+                            reward += cfg.reward.stumble_penalty
                         if truncated:
                             next_value = _bootstrap_value(
                                 learner.model,
@@ -796,6 +832,7 @@ def _cmd_train(args: argparse.Namespace) -> int:
                             "return": round(float(sum(episode.rewards)), 3),
                             "score": score,
                             "coins": coins,
+                            "stumbles": episode_stumbles,
                             "med10_survival": round(median_10, 2),
                             "best_survival": round(best, 2),
                             "actions": episode_counts,
@@ -806,7 +843,7 @@ def _cmd_train(args: argparse.Namespace) -> int:
                             f"[ep {episode_number:4d} | upd {update_number:2d}] steps={episode_steps:4d} "
                             f"surv={survival:5.2f}s ret={record['return']:6.2f} "
                             f"med10={median_10:5.2f}s best={best:5.2f}s "
-                            f"score={score} coins={coins} actions={episode_counts}",
+                            f"score={score} coins={coins} stumbles={episode_stumbles} actions={episode_counts}",
                             flush=True,
                         )
                         if truncated:

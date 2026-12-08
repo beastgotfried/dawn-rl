@@ -43,7 +43,8 @@
     "flapping_penalty": -0.05,
     "flapping_window_steps": 3,
     "coin_reward": 0.02,
-    "coin_reward_max_per_step": 0.10
+    "coin_reward_max_per_step": 0.10,
+    "stumble_penalty": -0.5
   },
   "ui": {
     "pause_button_tap": [92, 216],

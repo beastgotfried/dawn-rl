@@ -44,3 +44,22 @@ def test_bot_gives_one_swipe_per_barrier() -> None:
     bot = SubwayVisionBot(action_cooldown_steps=2)
     assert bot.act(frame, lane=1) == int(SubwayAction.JUMP)
     assert [bot.act(frame, lane=1) for _ in range(3)] == [int(SubwayAction.NOOP)] * 3
+
+
+def _load_tall(name: str) -> np.ndarray:
+    crop = np.asarray(Image.open(FIXTURE_DIR / f"{name}.png").convert("RGB"), dtype=np.uint8)
+    frame = np.zeros((1200, 540, 3), dtype=np.uint8)
+    frame[300 : 300 + crop.shape[0]] = crop  # these fixtures hold rows 300..692
+    return frame
+
+
+@pytest.mark.parametrize(
+    ("name", "lane", "escape"),
+    [("bar_before_wall_lane0", 0, SubwayAction.RIGHT), ("bar_before_wall_lane1", 1, SubwayAction.LEFT)],
+)
+def test_bar_with_a_wall_behind_it_is_a_blocked_lane(name: str, lane: int, escape: SubwayAction) -> None:
+    frame = _load_tall(name)
+    grid = extract_lane_grid(frame, fallback_lane=lane).grid
+    assert float(grid[lane, :, 1].max()) == 0.0 and float(grid[lane, :, 2].max()) == 0.0
+    assert float(grid[lane, :, 0].max()) == 1.0
+    assert SubwayVisionBot().act(frame, lane=lane) == int(escape)

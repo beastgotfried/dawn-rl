@@ -136,8 +136,8 @@ _BARRIER_MIN_BAR_PX = 6
 _BARRIER_JOIN_GAP_PX = 14
 
 
-def _barrier_in_lane(rgb: np.ndarray, lane_idx: int, cam_offset: float) -> tuple[int, bool] | None:
-    """Return (bar bottom row in 1200-row units, must_jump) for the nearest barrier in a lane.
+def _barrier_in_lane(rgb: np.ndarray, lane_idx: int, cam_offset: float) -> tuple[int, int, bool] | None:
+    """Return (top row, bottom row, must_jump) in 1200-row units for the nearest barrier in a lane.
 
     The striped bar faces the runner in shadow: measured dark red about (140, 3, 10) next to
     lavender about (158, 134, 166), not white. A bar with the bright chevron panel directly
@@ -182,7 +182,40 @@ def _barrier_in_lane(rgb: np.ndarray, lane_idx: int, cam_offset: float) -> tuple
     # a bare bar on posts means open space below it (roll). A coin can hide part of a panel.
     lowest_third = panel[bottom - max(min_bar, (bottom - top) // 3) : bottom]
     must_jump = float(lowest_third.mean()) >= 0.3
-    return int(round((y_start + bottom) / scale)), bool(must_jump)
+    return int(round((y_start + top) / scale)), int(round((y_start + bottom) / scale)), bool(must_jump)
+
+
+def _solid_behind_bar(rgb: np.ndarray, lane_idx: int, cam_offset: float, top: int, bottom: int) -> bool:
+    """True when a wall or wagon stands directly behind a bare bar (rows in 1200-row units).
+
+    A roll passes the bar and then hits the object, so the lane is blocked. The strip just
+    above the bar shows what is behind it: track floor when the lane is open, pale chevron
+    stripes when it is the roll-under panel, and one solid dark colour for a wall or wagon.
+    """
+    h, w, _ = rgb.shape
+    scale = h / 1200.0
+    if top <= _BARRIER_SCAN_TOP_Y + 10 or bottom - top < 20:
+        return False
+    strip_h = max(14, int(0.9 * (bottom - top)))
+    y0 = int(round(max(_RAMP_SCAN_TOP_Y, top - strip_h) * scale))
+    y1 = int(round(top * scale))
+    if y1 - y0 < 4:
+        return False
+    x0, x1 = _lane_x_bounds(lane_idx, 0.5 * (y0 + y1), cam_offset, width=w, height=h)
+    inset = (x1 - x0) // 5
+    patch = rgb[y0:y1, x0 + inset : max(x0 + inset + 1, x1 - inset)].astype(np.int16)
+    r, g, b = patch[:, :, 0], patch[:, :, 1], patch[:, :, 2]
+    mx = np.maximum(np.maximum(r, g), b)
+    sat = mx - np.minimum(np.minimum(r, g), b)
+    floor = ((r >= 68) & (r <= 165) & (g >= 45) & (g <= 145) & (b >= 78) & (b <= 180) & (sat <= 72) & (b + 15 >= r)).mean()
+    solid = (
+        ((r > 70) & (g < 60) & (b < 75) & (r > g + 35))
+        | ((sat > 72) & (b > 112) & (g < 98))
+        | (mx < 64)
+        | ((r > 195) & (g > 165) & (b < 115))
+    ).mean()
+    pale = ((r >= 140) & (g >= 115) & (b >= 145)).mean()
+    return bool(floor < 0.15 and solid >= 0.55 and pale < 0.12)
 
 
 def estimate_player_lane_and_guard(
@@ -315,10 +348,13 @@ def extract_lane_grid(
     # Channels 1 and 2 mean "jump this" and "roll under this" for the nearest bar in the lane.
     for lane_idx in range(NUM_LANES):
         barrier = _barrier_in_lane(rgb, lane_idx, cam_offset)
-        if barrier is None or barrier[0] <= _DEPTH_BANDS_540x1200[-1][0]:
+        if barrier is None or barrier[1] <= _DEPTH_BANDS_540x1200[-1][0]:
             continue
-        bar_bottom, must_jump = barrier
+        bar_top, bar_bottom, must_jump = barrier
         d_bar = next(d for d, (band_top, _) in enumerate(_DEPTH_BANDS_540x1200) if bar_bottom > band_top)
+        if not must_jump and _solid_behind_bar(rgb, lane_idx, cam_offset, bar_top, bar_bottom):
+            grid[lane_idx, d_bar:, 0] = 1.0  # blocked lane: the only safe action is a lane change
+            continue
         grid[lane_idx, d_bar, 1 if must_jump else 2] = 1.0
         # The bar, its posts and its panel are dark red and would also read as a train.
         grid[lane_idx, max(0, d_bar - 2) : d_bar + 1, 0] *= 0.20

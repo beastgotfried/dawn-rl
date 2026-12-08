@@ -447,3 +447,24 @@ def test_bc_checkpoint_gets_a_fresh_critic_that_reads_the_grid(tmp_path) -> None
     resumed = SubwayPPOLearner.from_checkpoint(learner.save(tmp_path / "ppo.pt"), config=SubwayPPOConfig())
     assert resumed.model.critic_trunk[0].in_features == 12 + SINGLE_STEP_FEATURE_DIM
     assert torch.equal(resumed.model.value_head.weight, learner.model.value_head.weight)
+
+
+def test_stumble_detector_ignores_the_run_start_and_flicker() -> None:
+    from dawn_rl.subway.runner import StumbleDetector
+
+    detector = StumbleDetector(away_steps=8)
+    start = [1.0] * 20  # the guard is close when a run starts: no stumble
+    away = [0.0] * 10
+    stumble = [1.0, 0.0, 1.0, 0.1, 1.0, 1.0]  # one stumble with a flickering reading
+    fired = [detector.update(v) for v in start + away + stumble + [0.0] * 5 + [0.9] + [0.0] * 8 + [0.6]]
+    assert [i for i, f in enumerate(fired) if f] == [30, 50]
+
+    detector.reset()
+    assert detector.update(1.0) is False
+
+
+def test_shipped_config_has_a_stumble_penalty() -> None:
+    config = SubwayEnvConfig.from_file("configs/subway/subway-surfers-android-v1.json")
+    assert config.reward.stumble_penalty == pytest.approx(-0.5)
+    with pytest.raises(ValueError):
+        SubwayRewardConfig(stumble_penalty=0.1)

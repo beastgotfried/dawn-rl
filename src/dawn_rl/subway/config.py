@@ -109,6 +109,7 @@ class SubwayRewardConfig:
     flapping_window_steps: int = 3
     coin_reward: float = 0.0
     coin_reward_max_per_step: float = 0.10
+    stumble_penalty: float = 0.0
 
     def __post_init__(self) -> None:
         if self.alive_reward_base < 0.0:
@@ -121,6 +122,8 @@ class SubwayRewardConfig:
             raise ValueError("coin_reward must be >= 0")
         if self.coin_reward_max_per_step < 0.0:
             raise ValueError("coin_reward_max_per_step must be >= 0")
+        if self.stumble_penalty > 0.0:
+            raise ValueError("stumble_penalty must be <= 0")
 
 
 @dataclass(frozen=True)

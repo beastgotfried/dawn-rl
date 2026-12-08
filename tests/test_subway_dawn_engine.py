@@ -1,6 +1,7 @@
-"""Unit tests for the native 60 Hz / 20 Hz Dawn-RL Subway Surfers engine (zero SB3)."""
+"""Unit tests for the native 60 Hz stream / 10 Hz control Dawn-RL Subway Surfers engine (zero SB3)."""
 from __future__ import annotations
 
+import json
 from pathlib import Path
 import numpy as np
 import torch
@@ -60,22 +61,36 @@ def test_dawn_bc_pretrain_and_native_ppo_update_and_resume(tmp_path: Path) -> No
     n = 48
     screens = rng.integers(0, 256, size=(n, 12, 120, 84), dtype=np.uint8)
     telemetry = rng.random((n, SINGLE_STEP_FEATURE_DIM), dtype=np.float32)
-    # Create clean separable pattern so BC quickly beats random chance
-    actions = np.zeros(n, dtype=np.int64)
-    for i in range(n):
-        a = i % 5
-        actions[i] = a
+    # Keep labels consistent when augmentation mirrors telemetry lanes 0 and 2.
+    actions = np.arange(n, dtype=np.int64) % 5
+    feature_for_action = (1, 0, 2, 3, 4)  # NOOP, LEFT, RIGHT, JUMP, ROLL
+    for i, action in enumerate(actions):
         telemetry[i, :] = 0.0
-        telemetry[i, a] = 1.0
+        telemetry[i, feature_for_action[action]] = 1.0
 
+    observation_meta = {
+        "control_hz": 10.0,
+        "crop_top_fraction": 0.05,
+        "crop_bottom_fraction": 0.02,
+        "mask_overlay_band": [0.818, 0.922],
+        "obs_width": 84,
+        "obs_height": 120,
+        "frame_stack": 4,
+    }
     ds_path = tmp_path / "demos_20hz.npz"
-    np.savez_compressed(ds_path, screens=screens, telemetry=telemetry, actions=actions)
+    np.savez_compressed(
+        ds_path,
+        screens=screens,
+        telemetry=telemetry,
+        actions=actions,
+        observation_meta=np.asarray(json.dumps(observation_meta)),
+    )
 
     bc_ckpt = tmp_path / "checkpoint-bc.pt"
     bc_res = train_dawn_bc(
         [ds_path],
         output_checkpoint=bc_ckpt,
-        epochs=6,
+        epochs=15,
         batch_size=16,
         learning_rate=1e-3,
         horizontal_flip_aug=True,
@@ -84,7 +99,7 @@ def test_dawn_bc_pretrain_and_native_ppo_update_and_resume(tmp_path: Path) -> No
     )
     assert Path(bc_res["saved_checkpoint"]).is_file()
     assert bc_res["num_augmented_samples"] == 2 * n
-    assert bc_res["val_accuracy"] >= 0.4
+    assert bc_res["val_accuracy"] >= 0.9
 
     # Resume native Dawn-RL PPO learner directly from the BC checkpoint
     learner = SubwayPPOLearner.from_checkpoint(
@@ -119,6 +134,8 @@ def test_dawn_bc_pretrain_and_native_ppo_update_and_resume(tmp_path: Path) -> No
 
     saved_ppo = learner.save(tmp_path / "checkpoint-ppo-0002.pt")
     assert saved_ppo.is_file()
+    _, saved_raw = load_subway_checkpoint(saved_ppo, device="cpu")
+    assert saved_raw["metadata"]["observation"] == observation_meta
 
 
 def test_lane_boundary_masking_and_pathway_confidences() -> None:

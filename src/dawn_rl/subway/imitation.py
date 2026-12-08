@@ -36,19 +36,17 @@ class SubwayVisionBot:
         self._steps_since_move = 99
         self._tracked_lane = 1
 
-    def act(self, rgb: np.ndarray) -> int:
-        summary = extract_lane_grid(rgb, fallback_lane=self._tracked_lane)
-        lane = summary.estimated_lane
-        self._tracked_lane = lane
+    def act(self, rgb: np.ndarray, *, is_jumping: bool = False) -> int:
+        summary = extract_lane_grid(rgb, fallback_lane=self._tracked_lane, is_jumping=is_jumping)
+        if summary.visual_confident:
+            self._tracked_lane = summary.estimated_lane
+        lane = self._tracked_lane
         grid = summary.grid  # (3, 6, 4): [train, low_bar, high_bar, coin]
         self._steps_since_move += 1
 
-        # Compute lane danger score weighted toward near/mid depths (d=0..3)
-        near_train = float(max(grid[lane, 0, 0], grid[lane, 1, 0], 0.85 * grid[lane, 2, 0]))
-        near_low_bar = float(max(grid[lane, 0, 1], grid[lane, 1, 1]))
-        near_high_bar = float(max(grid[lane, 0, 2], grid[lane, 1, 2]))
-
-        # 1. Immediate barrier in current lane: jump low barrier, roll under high barrier
+        # 1. Check barriers at d=0..2 BEFORE checking trains so real barriers jump/roll instead of dodging into side trains
+        near_low_bar = float(max(grid[lane, 0, 1], grid[lane, 1, 1], 0.85 * grid[lane, 2, 1]))
+        near_high_bar = float(max(grid[lane, 0, 2], grid[lane, 1, 2], 0.85 * grid[lane, 2, 2]))
         if near_low_bar >= 0.30 and near_low_bar >= near_high_bar and self._steps_since_move >= self._cooldown_steps:
             self._steps_since_move = 0
             return int(SubwayAction.JUMP)
@@ -56,8 +54,9 @@ class SubwayVisionBot:
             self._steps_since_move = 0
             return int(SubwayAction.ROLL)
 
-        # 2. Train blocking current lane ahead -> pick safest adjacent lane
-        if near_train >= 0.38 and self._steps_since_move >= self._cooldown_steps:
+        # 2. Train blocking current lane ahead -> pick safest valid adjacent lane (respects lane walls!)
+        near_train = float(max(grid[lane, 0, 0], grid[lane, 1, 0], 0.85 * grid[lane, 2, 0]))
+        if near_train >= 0.42 and self._steps_since_move >= self._cooldown_steps:
             def _lane_cost(l: int) -> float:
                 tr = 1.6 * float(grid[l, 0, 0]) + 1.3 * float(grid[l, 1, 0]) + 0.9 * float(grid[l, 2, 0]) + 0.4 * float(grid[l, 3, 0])
                 bar = 0.8 * float(max(grid[l, 0, 1], grid[l, 0, 2], grid[l, 1, 1], grid[l, 1, 2]))
@@ -74,7 +73,6 @@ class SubwayVisionBot:
                 self._tracked_lane = candidates[0][1]
                 self._steps_since_move = 0
                 return candidates[0][2]
-            # Fallback if both sides look busy: jump to clear low obstacles or try least bad side
             if candidates:
                 self._tracked_lane = candidates[0][1]
                 self._steps_since_move = 0

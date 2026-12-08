@@ -108,13 +108,19 @@ class SubwayScreenDetector:
 
 
 def preprocess_observation(rgb: np.ndarray, config: SubwayObservationConfig) -> np.ndarray:
-    """Crop HUD margins, resize to (obs_height, obs_width), and return CHW uint8 array."""
+    """Crop HUD margins, mask the Android overlay band without changing crop scale, and return CHW uint8."""
     if rgb.ndim != 3 or rgb.shape[2] != 3:
         raise ValueError(f"Expected HxWx3 RGB array, got shape {rgb.shape}")
     h, _, _ = rgb.shape
     y0 = int(round(h * config.crop_top_fraction))
     y1 = max(y0 + 1, h - int(round(h * config.crop_bottom_fraction)))
     cropped = rgb[y0:y1]
+    if config.mask_overlay_band is not None:
+        m0 = max(0, int(round(h * config.mask_overlay_band[0])) - y0)
+        m1 = min(cropped.shape[0], int(round(h * config.mask_overlay_band[1])) - y0)
+        if m1 > m0:
+            cropped = cropped.copy()
+            cropped[m0:m1, :, :] = 0
     resized = cv2.resize(
         cropped,
         (config.obs_width, config.obs_height),

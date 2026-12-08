@@ -37,6 +37,7 @@ class SubwayObservationConfig:
     grayscale: bool = False
     crop_top_fraction: float = 0.05
     crop_bottom_fraction: float = 0.02
+    mask_overlay_band: tuple[float, float] | None = (0.818, 0.922)
 
     def __post_init__(self) -> None:
         if self.obs_mode not in ("pixels", "features"):
@@ -120,11 +121,11 @@ class SubwayRewardConfig:
 class SubwayUIConfig:
     pause_button_tap: tuple[int, int] = (92, 216)
     play_button_tap: tuple[int, int] = (855, 2285)
-    title_play_tap: tuple[int, int] = (540, 1100)
+    title_play_tap: tuple[int, int] = (320, 1980)
     modal_close_tap: tuple[int, int] = (992, 572)
     high_score_continue_tap: tuple[int, int] = (540, 2200)
     revive_skip_tap: tuple[int, int] = (540, 260)
-    resume_button_tap: tuple[int, int] = (540, 1460)
+    resume_button_tap: tuple[int, int] = (815, 2285)
     swipe_left: tuple[int, int, int, int] = (880, 1200, 180, 1200)
     swipe_right: tuple[int, int, int, int] = (180, 1200, 880, 1200)
     swipe_up: tuple[int, int, int, int] = (540, 1550, 540, 850)
@@ -170,10 +171,13 @@ class SubwayEnvConfig:
                 det_kwargs[k] = tuple(int(v) for v in val)
             else:
                 det_kwargs[k] = float(val)
+        obs_raw = dict(raw.get("observation") or {})
+        if obs_raw.get("mask_overlay_band") is not None:
+            obs_raw["mask_overlay_band"] = tuple(float(v) for v in obs_raw["mask_overlay_band"])
         return cls(
             schema_version=int(raw.get("schema_version", 1)),
             transport=SubwayTransportConfig(**(raw.get("transport") or {})),
-            observation=SubwayObservationConfig(**(raw.get("observation") or {})),
+            observation=SubwayObservationConfig(**obs_raw),
             control=SubwayControlConfig(**(raw.get("control") or {})),
             reward=SubwayRewardConfig(**(raw.get("reward") or {})),
             ui=SubwayUIConfig(**ui_kwargs),

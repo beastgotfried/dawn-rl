@@ -100,6 +100,12 @@ class SubwayImpalaActorCritic(nn.Module):
             nn.Linear(cfg.hidden_dim, cfg.hidden_dim),
             nn.ReLU(),
         )
+        # Dedicated critic trunk reading detached shared features so large value-loss
+        # gradients during cold-start PPO can never hijack the actor trunk or collapse entropy.
+        self.critic_trunk = nn.Sequential(
+            nn.Linear(cfg.hidden_dim, cfg.hidden_dim),
+            nn.ReLU(),
+        )
         self.policy_head = nn.Linear(cfg.hidden_dim, cfg.num_actions)
         self.value_head = nn.Linear(cfg.hidden_dim, 1)
 
@@ -109,18 +115,43 @@ class SubwayImpalaActorCritic(nn.Module):
         nn.init.orthogonal_(self.value_head.weight, gain=1.0)
         nn.init.zeros_(self.value_head.bias)
 
+    def critic_parameters(self) -> list[nn.Parameter]:
+        return list(self.critic_trunk.parameters()) + list(self.value_head.parameters())
+
     def forward(self, screen: Tensor, telemetry: Tensor | None = None) -> tuple[Tensor, Tensor]:
         if screen.dtype == torch.uint8:
             x = screen.float() / 255.0
         else:
             x = screen.float()
-        h = self.visual_head(self.encoder(x))
+        shared = self.visual_head(self.encoder(x))
         if self.telemetry_encoder is not None and telemetry is not None:
-            h = h + self.telemetry_encoder(telemetry.float())
-        h = self.trunk(h)
-        logits = self.policy_head(h)
-        values = self.value_head(h).squeeze(-1)
+            shared = shared + self.telemetry_encoder(telemetry.float())
+        actor_h = self.trunk(shared)
+        critic_h = self.critic_trunk(shared.detach())
+        logits = self.policy_head(actor_h)
+        values = self.value_head(critic_h).squeeze(-1)
         return logits, values
+
+    def act_and_evaluate(
+        self,
+        screen: Tensor,
+        telemetry: Tensor | None = None,
+        *,
+        action: Tensor | None = None,
+        action_mask: Tensor | None = None,
+        deterministic: bool = False,
+    ) -> tuple[Tensor, Tensor, Tensor, Tensor, Tensor]:
+        """Single forward pass returning (action, log_prob, entropy, value, probs)."""
+        logits, values = self.forward(screen, telemetry)
+        if action_mask is not None:
+            logits = logits.masked_fill(~action_mask.bool(), -1e9)
+        probs = torch.softmax(logits, dim=-1)
+        dist = Categorical(logits=logits)
+        if action is None:
+            action = logits.argmax(dim=-1) if deterministic else dist.sample()
+        log_prob = dist.log_prob(action)
+        entropy = dist.entropy()
+        return action, log_prob, entropy, values, probs
 
     def get_action_and_value(
         self,
@@ -131,15 +162,10 @@ class SubwayImpalaActorCritic(nn.Module):
         action_mask: Tensor | None = None,
         deterministic: bool = False,
     ) -> tuple[Tensor, Tensor, Tensor, Tensor]:
-        logits, values = self.forward(screen, telemetry)
-        if action_mask is not None:
-            logits = logits.masked_fill(~action_mask.bool(), -1e9)
-        dist = Categorical(logits=logits)
-        if action is None:
-            action = logits.argmax(dim=-1) if deterministic else dist.sample()
-        log_prob = dist.log_prob(action)
-        entropy = dist.entropy()
-        return action, log_prob, entropy, values
+        act, lp, ent, val, _ = self.act_and_evaluate(
+            screen, telemetry, action=action, action_mask=action_mask, deterministic=deterministic
+        )
+        return act, lp, ent, val
 
     def get_action_probs(
         self,
@@ -192,5 +218,9 @@ def load_subway_checkpoint(
         raise ValueError(f"Unsupported checkpoint model_type: {raw.get('model_type')!r}")
     cfg = SubwayPolicyConfig.from_dict(raw["policy_config"])
     model = SubwayImpalaActorCritic(cfg).to(device)
-    model.load_state_dict(raw["model_state"])
+    missing, unexpected = model.load_state_dict(raw["model_state"], strict=False)
+    # Allow backward-compatible load of older checkpoints without critic_trunk
+    disallowed_missing = [k for k in missing if not k.startswith("critic_trunk.")]
+    if disallowed_missing or unexpected:
+        raise RuntimeError(f"Checkpoint state mismatch: missing={disallowed_missing}, unexpected={unexpected}")
     return model, raw

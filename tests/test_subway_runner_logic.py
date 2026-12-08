@@ -1,0 +1,262 @@
+"""Offline tests for pure Subway live-runner logic."""
+from __future__ import annotations
+
+from collections import deque
+import queue
+
+import numpy as np
+import pytest
+import torch
+
+from dawn_rl.subway.config import (
+    SubwayControlConfig,
+    SubwayEnvConfig,
+    SubwayObservationConfig,
+    SubwayRewardConfig,
+    SubwayUIConfig,
+)
+from dawn_rl.subway.env import SubwayAction
+from dawn_rl.subway.features import SINGLE_STEP_FEATURE_DIM
+from dawn_rl.subway.learner import SubwayPPOConfig, SubwayPPOLearner, SubwayRolloutBatch
+from dawn_rl.subway.policy import SubwayImpalaActorCritic, SubwayPolicyConfig
+from dawn_rl.subway.runner import (
+    LaneTracker,
+    SubwayLiveRuntime,
+    _validate_checkpoint_observation,
+    backdate_crash,
+    build_parser,
+    compute_step_reward,
+    observation_metadata,
+    observation_metadata_mismatches,
+)
+from dawn_rl.subway.stream import SubwayStreamClient
+
+
+def test_lane_tracker_lock_reconcile_and_clamping() -> None:
+    tracker = LaneTracker(lane=1)
+    assert tracker.dispatch(SubwayAction.LEFT, now=10.0) == 0
+    assert tracker.reconcile(2, True, now=10.17) == 0
+    assert tracker.reconcile(2, False, now=10.18) == 0
+    assert tracker.reconcile(2, True, now=10.18) == 2
+
+    # Lateral dispatch clamps at track walls and starts a fresh lock.
+    assert tracker.dispatch(SubwayAction.RIGHT, now=11.0) == 2
+    assert tracker.reconcile(0, True, now=11.10) == 2
+    assert tracker.reconcile(-8, True, now=11.18) == 0
+    assert tracker.dispatch(SubwayAction.LEFT, now=12.0) == 0
+    assert tracker.reconcile(99, True, now=12.18) == 2
+
+
+def test_reward_uses_per_step_values_action_cost_and_crash_penalty() -> None:
+    config = SubwayRewardConfig(
+        alive_reward_base=0.10,
+        alive_reward_growth_per_step=0.0002,
+        alive_reward_cap=0.25,
+        crash_penalty=-3.0,
+        action_cost=-0.01,
+        flapping_penalty=-0.05,
+        flapping_window_steps=3,
+    )
+    history: deque[tuple[int, int]] = deque()
+    assert compute_step_reward(config, SubwayAction.NOOP, 0, False, history) == pytest.approx(0.10)
+    assert compute_step_reward(config, SubwayAction.NOOP, 1, False, history) == pytest.approx(0.1002)
+    assert compute_step_reward(config, SubwayAction.JUMP, 2, False, history) == pytest.approx(0.0904)
+    assert compute_step_reward(config, SubwayAction.NOOP, 1000, False, history) == pytest.approx(0.25)
+    assert compute_step_reward(config, SubwayAction.LEFT, 3, True, history) == pytest.approx(-3.0)
+
+
+def test_reward_flapping_uses_configured_step_window() -> None:
+    config = SubwayRewardConfig(
+        alive_reward_base=0.10,
+        alive_reward_growth_per_step=0.0002,
+        alive_reward_cap=0.25,
+        crash_penalty=-3.0,
+        action_cost=-0.01,
+        flapping_penalty=-0.05,
+        flapping_window_steps=3,
+    )
+    history: deque[tuple[int, int]] = deque()
+    first = compute_step_reward(config, SubwayAction.LEFT, 1, False, history)
+    second = compute_step_reward(config, SubwayAction.RIGHT, 2, False, history)
+    third = compute_step_reward(config, SubwayAction.LEFT, 3, False, history)
+    assert first == pytest.approx(0.0902)
+    assert second == pytest.approx(0.0904)
+    assert third == pytest.approx(0.1006 - 0.01 - 0.05)
+
+
+def test_crash_backdate_drops_two_steps_and_marks_new_terminal() -> None:
+    rewards = [0.10, 0.11, 0.12, 0.13, 0.14]
+    terminated = [False] * 5
+    truncated = [False, False, False, False, True]
+    keep = backdate_crash(
+        rewards,
+        terminated,
+        truncated,
+        backdate_steps=2,
+        crash_penalty=-3.0,
+    )
+    assert keep == 3
+    assert rewards == pytest.approx([0.10, 0.11, -3.0])
+    assert terminated == [False, False, True]
+    assert truncated == [False, False, False]
+
+
+def test_crash_backdate_always_keeps_one_transition() -> None:
+    rewards = [0.10, 0.11]
+    terminated = [False, False]
+    truncated = [False, False]
+    keep = backdate_crash(
+        rewards,
+        terminated,
+        truncated,
+        backdate_steps=2,
+        crash_penalty=-3.0,
+    )
+    assert keep == 1
+    assert rewards == [-3.0]
+    assert terminated == [True]
+    assert truncated == [False]
+
+
+def test_observation_metadata_detects_mismatch_and_warns_for_old_checkpoint(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    config = SubwayEnvConfig(
+        observation=SubwayObservationConfig(
+            crop_top_fraction=0.04,
+            crop_bottom_fraction=0.03,
+            mask_overlay_band=(0.80, 0.90),
+            obs_width=96,
+            obs_height=128,
+            frame_stack=3,
+        )
+    )
+    live = observation_metadata(config, 10.0)
+    stored = dict(live)
+    assert observation_metadata_mismatches(stored, live) == []
+    _validate_checkpoint_observation(stored, live)
+    assert capsys.readouterr().out == ""
+
+    stored["control_hz"] = 20.0
+    stored["mask_overlay_band"] = [0.81, 0.92]
+    mismatches = observation_metadata_mismatches(stored, live)
+    assert len(mismatches) == 2
+    assert any(item.startswith("control_hz:") for item in mismatches)
+    assert any(item.startswith("mask_overlay_band:") for item in mismatches)
+    with pytest.raises(ValueError, match="Checkpoint observation metadata mismatch"):
+        _validate_checkpoint_observation(stored, live)
+
+    _validate_checkpoint_observation(None, live)
+    warning_lines = capsys.readouterr().out.splitlines()
+    assert len(warning_lines) == 1
+    assert "no observation metadata" in warning_lines[0]
+
+
+def test_critic_only_update_preserves_every_non_critic_parameter() -> None:
+    torch.manual_seed(4)
+    model = SubwayImpalaActorCritic(
+        SubwayPolicyConfig(
+            frame_stack=1,
+            image_height=30,
+            image_width=24,
+            depths=(4, 4, 4),
+            embedding_dim=16,
+            hidden_dim=12,
+            telemetry_hidden_dim=8,
+        )
+    )
+    learner = SubwayPPOLearner(
+        model,
+        SubwayPPOConfig(
+            learning_rate=1e-3,
+            critic_learning_rate=1e-3,
+            epochs=2,
+            minibatch_size=4,
+            target_kl=None,
+        ),
+    )
+    count = 8
+    screens = torch.randint(0, 256, (count, 3, 30, 24), dtype=torch.uint8)
+    telemetry = torch.rand(count, SINGLE_STEP_FEATURE_DIM)
+    with torch.no_grad():
+        actions, old_log_probs, _, values, _ = learner.model.act_and_evaluate(screens, telemetry)
+    batch = SubwayRolloutBatch(
+        screens=screens,
+        telemetry=telemetry,
+        actions=actions,
+        old_log_probs=old_log_probs,
+        values=values,
+        rewards=torch.linspace(-1.0, 1.0, count),
+        terminated=torch.tensor([False] * (count - 1) + [True]),
+        truncated=torch.zeros(count, dtype=torch.bool),
+        next_values=torch.zeros(count),
+        action_masks=torch.ones(count, 5, dtype=torch.bool),
+    )
+    before = {name: value.detach().clone() for name, value in learner.model.state_dict().items()}
+
+    stats = learner.update(batch, seed=3, critic_only=True)
+
+    assert stats["critic_only"] is True
+    after = learner.model.state_dict()
+    critic_names = {
+        name
+        for name in before
+        if name.startswith("critic_trunk.") or name.startswith("value_head.")
+    }
+    assert critic_names
+    for name in before.keys() - critic_names:
+        assert torch.equal(before[name], after[name]), name
+    assert any(not torch.equal(before[name], after[name]) for name in critic_names)
+
+
+def test_noop_dispatch_drains_queued_swipes_without_grpc() -> None:
+    client = SubwayStreamClient.__new__(SubwayStreamClient)
+    client.ui = SubwayUIConfig()
+    client._gesture_q = queue.Queue(maxsize=2)
+    client._gesture_q.put(("swipe", client.ui.swipe_left))
+    client._gesture_q.put(("swipe", client.ui.swipe_right))
+
+    client.dispatch_action(SubwayAction.NOOP)
+
+    assert client._gesture_q.empty()
+
+
+def test_runtime_passes_configured_swipe_parameters(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: dict[str, object] = {}
+
+    class FakeStream:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            captured["args"] = args
+            captured.update(kwargs)
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr("dawn_rl.subway.runner.SubwayStreamClient", FakeStream)
+    config = SubwayEnvConfig(
+        control=SubwayControlConfig(swipe_steps=5, swipe_duration_seconds=0.021)
+    )
+    runtime = SubwayLiveRuntime(config)
+    assert captured["swipe_steps"] == 5
+    assert captured["swipe_duration_seconds"] == pytest.approx(0.021)
+    runtime.close()
+
+
+def test_control_and_ppo_cli_defaults() -> None:
+    parser = build_parser()
+    for argv in (
+        ["check"],
+        ["record"],
+        ["train"],
+        ["eval", "--checkpoint", "model.pt"],
+    ):
+        args = parser.parse_args(argv)
+        assert args.control_hz == pytest.approx(10.0)
+
+    args = parser.parse_args(["train"])
+    assert args.max_episode_steps == 3000
+    assert args.crash_backdate_steps == 2
+    assert args.critic_warmup_updates == 2
+    assert args.critic_learning_rate == pytest.approx(5e-4)
+    assert args.gamma == pytest.approx(0.99)
+    assert args.entropy_coef == pytest.approx(0.001)

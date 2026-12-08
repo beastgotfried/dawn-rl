@@ -1,8 +1,10 @@
-"""Native 60 Hz / 20 Hz Dawn-RL runtime for Subway Surfers (zero SB3 dependency)."""
+"""Native 60 Hz stream / 10 Hz control runtime for Subway Surfers."""
 from __future__ import annotations
 
 import argparse
 from collections import deque
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 import json
 from pathlib import Path
 import statistics
@@ -12,7 +14,7 @@ from typing import Any
 import numpy as np
 import torch
 
-from .config import SubwayEnvConfig
+from .config import SubwayEnvConfig, SubwayRewardConfig
 from .env import ACTION_NAMES, SubwayAction
 from .features import extract_lane_grid, pack_feature_vector
 from .imitation import HumanSwipeListener, SubwayVisionBot
@@ -23,14 +25,261 @@ from .stream import SubwayStreamClient
 from .vision import SubwayScreenDetector, SubwayScreenState
 
 
+_OBSERVATION_METADATA_KEYS = (
+    "control_hz",
+    "crop_top_fraction",
+    "crop_bottom_fraction",
+    "mask_overlay_band",
+    "obs_width",
+    "obs_height",
+    "frame_stack",
+)
+
+
+def observation_metadata(config: SubwayEnvConfig, control_hz: float) -> dict[str, Any]:
+    """Return the live observation settings stored with datasets and checkpoints."""
+    obs = config.observation
+    return {
+        "control_hz": float(control_hz),
+        "crop_top_fraction": float(obs.crop_top_fraction),
+        "crop_bottom_fraction": float(obs.crop_bottom_fraction),
+        "mask_overlay_band": list(obs.mask_overlay_band) if obs.mask_overlay_band is not None else None,
+        "obs_width": int(obs.obs_width),
+        "obs_height": int(obs.obs_height),
+        "frame_stack": int(obs.frame_stack),
+    }
+
+
+def observation_metadata_mismatches(
+    stored: Mapping[str, Any],
+    live: Mapping[str, Any],
+) -> list[str]:
+    """Return human-readable differences in observation compatibility settings."""
+    return [
+        f"{key}: checkpoint={stored.get(key)!r}, live={live[key]!r}"
+        for key in _OBSERVATION_METADATA_KEYS
+        if stored.get(key) != live[key]
+    ]
+
+
+def _validate_checkpoint_observation(
+    stored: dict[str, Any] | None,
+    live: dict[str, Any],
+) -> None:
+    if stored is None:
+        print("WARNING: checkpoint has no observation metadata; compatibility was not verified.", flush=True)
+        return
+    mismatches = observation_metadata_mismatches(stored, live)
+    if mismatches:
+        raise ValueError("Checkpoint observation metadata mismatch: " + "; ".join(mismatches))
+
+
+class LaneTracker:
+    """Track the discrete lane with a short post-swipe vision lock."""
+
+    def __init__(self, lane: int = 1, *, lock_seconds: float = 0.18) -> None:
+        self.lock_seconds = float(lock_seconds)
+        self.lane = int(np.clip(lane, 0, 2))
+        self.lock_until = 0.0
+
+    def reset(self, lane: int = 1) -> None:
+        self.lane = int(np.clip(lane, 0, 2))
+        self.lock_until = 0.0
+
+    def dispatch(self, action: int, now: float) -> int:
+        """Apply a lateral action and lock vision reconciliation for 0.18 seconds."""
+        if action == SubwayAction.LEFT:
+            self.lane = max(0, self.lane - 1)
+        elif action == SubwayAction.RIGHT:
+            self.lane = min(2, self.lane + 1)
+        if action in (SubwayAction.LEFT, SubwayAction.RIGHT):
+            self.lock_until = float(now) + self.lock_seconds
+        return self.lane
+
+    def reconcile(self, estimated_lane: int, visual_confident: bool, now: float) -> int:
+        """Use confident vision only after the dispatch lock expires."""
+        if visual_confident and float(now) >= self.lock_until:
+            self.lane = int(np.clip(estimated_lane, 0, 2))
+        return self.lane
+
+
+def compute_step_reward(
+    config: SubwayRewardConfig,
+    action: int,
+    step_idx: int,
+    crashed: bool,
+    lateral_history: deque[tuple[int, int]],
+) -> float:
+    """Compute one reward from per-step config values, with no timing or stream I/O."""
+    if crashed:
+        return float(config.crash_penalty)
+    alive = min(
+        config.alive_reward_cap,
+        config.alive_reward_base + config.alive_reward_growth_per_step * step_idx,
+    )
+    action_cost = float(config.action_cost) if action != SubwayAction.NOOP else 0.0
+    flapping = 0.0
+    if action in (SubwayAction.LEFT, SubwayAction.RIGHT):
+        recent = [
+            past_action
+            for past_step, past_action in lateral_history
+            if step_idx - past_step <= config.flapping_window_steps
+        ]
+        lateral_history.append((step_idx, action))
+        if len(recent) >= 2 and recent[-1] != action and recent[-2] == action:
+            flapping = float(config.flapping_penalty)
+    return float(alive + action_cost + flapping)
+
+
+def backdate_crash(
+    rewards: list[float],
+    terminated: list[bool],
+    truncated: list[bool],
+    *,
+    backdate_steps: int,
+    crash_penalty: float,
+) -> int:
+    """Drop delayed crash steps and terminate the new last transition; return its kept length."""
+    if not rewards:
+        return 0
+    # Heuristic: pause-icon loss lags physical impact, so discard the last k detected steps.
+    keep = max(1, len(rewards) - max(0, int(backdate_steps)))
+    del rewards[keep:]
+    del terminated[keep:]
+    del truncated[keep:]
+    terminated[:] = [False] * keep
+    truncated[:] = [False] * keep
+    terminated[-1] = True
+    rewards[-1] = float(crash_penalty)
+    return keep
+
+
+@dataclass
+class TransitionBuffer:
+    """Parallel arrays for one episode or a completed multi-episode rollout."""
+
+    screens: list[np.ndarray] = field(default_factory=list)
+    telemetry: list[np.ndarray] = field(default_factory=list)
+    actions: list[int] = field(default_factory=list)
+    old_log_probs: list[float] = field(default_factory=list)
+    values: list[float] = field(default_factory=list)
+    rewards: list[float] = field(default_factory=list)
+    terminated: list[bool] = field(default_factory=list)
+    truncated: list[bool] = field(default_factory=list)
+    next_values: list[float] = field(default_factory=list)
+    action_masks: list[list[bool]] = field(default_factory=list)
+
+    def __len__(self) -> int:
+        return len(self.actions)
+
+    def append(
+        self,
+        *,
+        screen: np.ndarray,
+        telemetry: np.ndarray,
+        action: int,
+        log_prob: float,
+        value: float,
+        reward: float,
+        terminated: bool,
+        truncated: bool,
+        next_value: float,
+        action_mask: list[bool],
+    ) -> None:
+        self.screens.append(screen.copy())
+        self.telemetry.append(telemetry.copy())
+        self.actions.append(action)
+        self.old_log_probs.append(log_prob)
+        self.values.append(value)
+        self.rewards.append(reward)
+        self.terminated.append(terminated)
+        self.truncated.append(truncated)
+        self.next_values.append(next_value)
+        self.action_masks.append(action_mask)
+
+    def extend(self, other: TransitionBuffer) -> None:
+        self.screens.extend(other.screens)
+        self.telemetry.extend(other.telemetry)
+        self.actions.extend(other.actions)
+        self.old_log_probs.extend(other.old_log_probs)
+        self.values.extend(other.values)
+        self.rewards.extend(other.rewards)
+        self.terminated.extend(other.terminated)
+        self.truncated.extend(other.truncated)
+        self.next_values.extend(other.next_values)
+        self.action_masks.extend(other.action_masks)
+
+    def apply_crash_backdate(self, backdate_steps: int, crash_penalty: float) -> None:
+        keep = backdate_crash(
+            self.rewards,
+            self.terminated,
+            self.truncated,
+            backdate_steps=backdate_steps,
+            crash_penalty=crash_penalty,
+        )
+        for values in (
+            self.screens,
+            self.telemetry,
+            self.actions,
+            self.old_log_probs,
+            self.values,
+            self.next_values,
+            self.action_masks,
+        ):
+            del values[keep:]
+
+
+def _policy_decision(
+    model: SubwayImpalaActorCritic,
+    screen: np.ndarray,
+    telemetry: np.ndarray,
+    action_mask: list[bool],
+    *,
+    device: str | torch.device,
+    deterministic: bool = False,
+) -> tuple[int, float, float, list[float]]:
+    """Run the sole policy forward pass for one control tick."""
+    x_scr = torch.as_tensor(screen, dtype=torch.uint8, device=device).unsqueeze(0)
+    x_tel = torch.as_tensor(telemetry, dtype=torch.float32, device=device).unsqueeze(0)
+    x_mask = torch.tensor([action_mask], dtype=torch.bool, device=device)
+    with torch.no_grad():
+        action, log_prob, _, value, probs = model.act_and_evaluate(
+            x_scr,
+            x_tel,
+            action_mask=x_mask,
+            deterministic=deterministic,
+        )
+    return (
+        int(action.item()),
+        float(log_prob.item()),
+        float(value.item()),
+        probs[0].detach().cpu().tolist(),
+    )
+
+
+def _bootstrap_value(
+    model: SubwayImpalaActorCritic,
+    screen: np.ndarray,
+    telemetry: np.ndarray,
+    *,
+    device: str | torch.device,
+) -> float:
+    """Evaluate value only for a truncated episode boundary."""
+    x_scr = torch.as_tensor(screen, dtype=torch.uint8, device=device).unsqueeze(0)
+    x_tel = torch.as_tensor(telemetry, dtype=torch.float32, device=device).unsqueeze(0)
+    with torch.no_grad():
+        _, value = model(x_scr, x_tel)
+    return float(value.item())
+
+
 class SubwayLiveRuntime:
-    """20 Hz real-time controller backed by continuous 60 Hz gRPC streaming."""
+    """10 Hz real-time controller backed by continuous 60 Hz gRPC streaming."""
 
     def __init__(
         self,
         config: SubwayEnvConfig,
         *,
-        control_hz: float = 20.0,
+        control_hz: float = 10.0,
         stream: SubwayStreamClient | None = None,
     ) -> None:
         self.config = config
@@ -41,19 +290,27 @@ class SubwayLiveRuntime:
             config.transport,
             config.observation,
             config.ui,
-            swipe_steps=6,
-            swipe_duration_seconds=0.045,
+            swipe_steps=config.control.swipe_steps,
+            swipe_duration_seconds=config.control.swipe_duration_seconds,
         )
         self.detector = SubwayScreenDetector(
             config.detection,
             ref_width=config.transport.capture_width,
             ref_height=config.transport.capture_height,
         )
-        self._tracked_lane = 1
+        self.lane_tracker = LaneTracker()
         self._jump_timer = 0.0
         self._roll_timer = 0.0
         self._prev_action = int(SubwayAction.NOOP)
         self._lateral_hist: deque[tuple[int, int]] = deque(maxlen=12)
+
+    @property
+    def _tracked_lane(self) -> int:
+        return self.lane_tracker.lane
+
+    @_tracked_lane.setter
+    def _tracked_lane(self, lane: int) -> None:
+        self.lane_tracker.lane = int(np.clip(lane, 0, 2))
 
     def start(self) -> None:
         self.stream.start()
@@ -62,12 +319,17 @@ class SubwayLiveRuntime:
         if self._owns_stream:
             self.stream.close()
 
-    def _encode_telemetry(self, rgb: np.ndarray) -> np.ndarray:
-        summary = extract_lane_grid(rgb, fallback_lane=self._tracked_lane)
-        # Reconcile tracked lane with visual white-hoodie detection only when confident
-        # so fast lateral moves stay exact and never drift into false boundary collisions.
-        if max(summary.lane_probs) >= 0.72:
-            self._tracked_lane = summary.estimated_lane
+    def _encode_telemetry(self, rgb: np.ndarray, *, now: float | None = None) -> np.ndarray:
+        summary = extract_lane_grid(
+            rgb,
+            fallback_lane=self._tracked_lane,
+            is_jumping=self._jump_timer > 0.0,
+        )
+        self.lane_tracker.reconcile(
+            summary.estimated_lane,
+            summary.visual_confident,
+            time.monotonic() if now is None else now,
+        )
         lane_probs = (
             1.0 if self._tracked_lane == 0 else 0.0,
             1.0 if self._tracked_lane == 1 else 0.0,
@@ -86,15 +348,17 @@ class SubwayLiveRuntime:
         return lane_action_mask(self._tracked_lane, num_actions=5)
 
     def wait_for_gameplay(self, *, timeout_seconds: float = 25.0) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """Navigate results/revive/high-score/title menus into active gameplay and settle intro."""
+        """Navigate menus into gameplay; settle and reset only after a fresh navigation."""
         ui = self.config.ui
         deadline = time.monotonic() + timeout_seconds
         fallback = 0
+        navigated = False
         while True:
             frame, _ = self.stream.latest()
             reading = self.detector.classify(frame.rgb)
             if reading.state == SubwayScreenState.GAMEPLAY:
                 break
+            navigated = True
             if time.monotonic() >= deadline:
                 raise RuntimeError(
                     f"Timed out waiting for Subway gameplay (last={reading.state.value}, "
@@ -112,29 +376,39 @@ class SubwayLiveRuntime:
             else:
                 step_m = fallback % 3
                 if step_m == 0:
-                    # Bottom red X (Season Hunt / Missions / Shop)
                     self.stream.tap_sync(540, 2320)
                 elif step_m == 1:
-                    # Directly on "Tap to Play" text (avoids top-right CLAIM REWARD & ADD FRIENDS)
                     self.stream.tap_sync(320, 1980)
                 else:
-                    # Modal top-right red X (Play with Friends / Daily Rewards)
                     self.stream.tap_sync(*ui.modal_close_tap)
                 fallback += 1
                 time.sleep(0.55)
 
-        # Wait past the 1.05s side-angle intro swoop so step 0 starts behind Jake on the 3-lane track
-        if self.config.control.intro_settle_seconds > 0.0:
-            time.sleep(self.config.control.intro_settle_seconds)
-        self.stream.reset_history()
-        self._tracked_lane = 1
-        self._jump_timer = 0.0
-        self._roll_timer = 0.0
-        self._prev_action = int(SubwayAction.NOOP)
-        self._lateral_hist.clear()
+        if navigated:
+            # Wait past the side-angle intro swoop before starting a fresh episode.
+            if self.config.control.intro_settle_seconds > 0.0:
+                time.sleep(self.config.control.intro_settle_seconds)
+            self.stream.reset_history()
+            self.lane_tracker.reset()
+            self._jump_timer = 0.0
+            self._roll_timer = 0.0
+            self._prev_action = int(SubwayAction.NOOP)
+            self._lateral_hist.clear()
         frame, screen_stack = self.stream.latest()
-        tel = self._encode_telemetry(frame.rgb)
-        return screen_stack, tel, frame.rgb
+        telemetry = self._encode_telemetry(frame.rgb)
+        return screen_stack, telemetry, frame.rgb
+
+    def wait_for_game_over(self, *, timeout_seconds: float = 25.0) -> None:
+        """Wait passively for a safety-truncated live episode to leave gameplay."""
+        deadline = time.monotonic() + timeout_seconds
+        while True:
+            frame, _ = self.stream.latest()
+            reading = self.detector.classify(frame.rgb)
+            if reading.state != SubwayScreenState.GAMEPLAY:
+                return
+            if time.monotonic() >= deadline:
+                raise RuntimeError("Timed out waiting for safety-truncated Subway episode to end")
+            time.sleep(min(0.05, self.control_period))
 
     def pause_if_gameplay(self) -> bool:
         frame, _ = self.stream.latest()
@@ -148,45 +422,34 @@ class SubwayLiveRuntime:
         self.stream.tap_sync(*self.config.ui.resume_button_tap)
         time.sleep(0.35)
 
-    def _apply_local_timers(self, act: int, dt: float) -> None:
-        if act == SubwayAction.LEFT:
-            self._tracked_lane = max(0, self._tracked_lane - 1)
-        elif act == SubwayAction.RIGHT:
-            self._tracked_lane = min(2, self._tracked_lane + 1)
-        elif act == SubwayAction.JUMP:
+    def _apply_local_timers(self, action: int, dt: float, *, now: float | None = None) -> None:
+        self.lane_tracker.dispatch(action, time.monotonic() if now is None else now)
+        if action == SubwayAction.JUMP:
             self._roll_timer = 0.0
             if self._jump_timer <= 0.0:
                 self._jump_timer = 0.56
-        elif act == SubwayAction.ROLL:
+        elif action == SubwayAction.ROLL:
             self._jump_timer = 0.0
             self._roll_timer = 0.56
-        self._prev_action = act
+        self._prev_action = action
         self._jump_timer = max(0.0, self._jump_timer - dt)
         self._roll_timer = max(0.0, self._roll_timer - dt)
 
-    def _step_reward(self, act: int, step_idx: int, crashed: bool) -> float:
-        rcfg = self.config.reward
-        if crashed:
-            return float(rcfg.crash_penalty)
-        # Scale alive reward to 20 Hz step cadence (~+1.0/s alive, ramping gently)
-        scale = self.control_period / 0.14
-        alive = min(rcfg.alive_reward_cap, rcfg.alive_reward_base + rcfg.alive_reward_growth_per_step * step_idx) * scale
-        act_cost = float(rcfg.action_cost) if act != SubwayAction.NOOP else 0.0
-        flap = 0.0
-        if act in (SubwayAction.LEFT, SubwayAction.RIGHT):
-            win = max(4, int(round(rcfg.flapping_window_steps / max(scale, 0.2))))
-            recent = [a for s, a in self._lateral_hist if (step_idx - s) <= win]
-            self._lateral_hist.append((step_idx, act))
-            if len(recent) >= 2 and recent[-1] != act and recent[-2] == act:
-                flap = float(rcfg.flapping_penalty)
-        return float(alive + act_cost + flap)
+    def _step_reward(self, action: int, step_idx: int, crashed: bool) -> float:
+        return compute_step_reward(
+            self.config.reward,
+            action,
+            step_idx,
+            crashed,
+            self._lateral_hist,
+        )
 
 
 def _load_cfg(path: str | None) -> SubwayEnvConfig:
     if path:
         return SubwayEnvConfig.from_file(path)
-    p = Path("configs/subway/subway-surfers-android-v1.json")
-    return SubwayEnvConfig.from_file(p) if p.is_file() else SubwayEnvConfig()
+    default_path = Path("configs/subway/subway-surfers-android-v1.json")
+    return SubwayEnvConfig.from_file(default_path) if default_path.is_file() else SubwayEnvConfig()
 
 
 def _cmd_check(args: argparse.Namespace) -> int:
@@ -195,33 +458,33 @@ def _cmd_check(args: argparse.Namespace) -> int:
     rt.start()
     try:
         time.sleep(1.0)
-        diag = rt.stream.diagnostics()
+        diagnostics = rt.stream.diagnostics()
         frame, stack = rt.stream.latest()
         reading = rt.detector.classify(frame.rgb)
-        t0 = time.perf_counter()
-        tel = rt._encode_telemetry(frame.rgb)
-        feat_ms = (time.perf_counter() - t0) * 1000.0
+        start = time.perf_counter()
+        telemetry = rt._encode_telemetry(frame.rgb)
+        feature_ms = (time.perf_counter() - start) * 1000.0
 
-        model = SubwayImpalaActorCritic(SubwayPolicyConfig(telemetry_dim=int(tel.shape[0]))).to(args.device)
+        model = SubwayImpalaActorCritic(SubwayPolicyConfig(telemetry_dim=int(telemetry.shape[0]))).to(args.device)
         model.eval()
         x_scr = torch.as_tensor(stack, dtype=torch.uint8, device=args.device).unsqueeze(0)
-        x_tel = torch.as_tensor(tel, dtype=torch.float32, device=args.device).unsqueeze(0)
+        x_tel = torch.as_tensor(telemetry, dtype=torch.float32, device=args.device).unsqueeze(0)
         with torch.no_grad():
-            model.get_action_and_value(x_scr, x_tel)
-            t1 = time.perf_counter()
+            model.act_and_evaluate(x_scr, x_tel, deterministic=True)
+            start = time.perf_counter()
             for _ in range(20):
-                model.get_action_and_value(x_scr, x_tel)
-            inf_ms = (time.perf_counter() - t1) * 1000.0 / 20.0
+                model.act_and_evaluate(x_scr, x_tel, deterministic=True)
+            inference_ms = (time.perf_counter() - start) * 1000.0 / 20.0
 
         print(json.dumps({
-            "engine": "dawn_rl_native_60hz_20hz",
+            "engine": "dawn_rl_native_60hz_10hz",
             "control_hz": args.control_hz,
-            "stream": diag,
+            "stream": diagnostics,
             "screen_state": reading.state.value,
             "stack_shape": list(stack.shape),
-            "telemetry_dim": int(tel.shape[0]),
-            "feature_extract_ms": round(feat_ms, 2),
-            "policy_infer_ms": round(inf_ms, 2),
+            "telemetry_dim": int(telemetry.shape[0]),
+            "feature_extract_ms": round(feature_ms, 2),
+            "policy_infer_ms": round(inference_ms, 2),
             "device": args.device,
         }, indent=2))
     finally:
@@ -241,69 +504,80 @@ def _cmd_record(args: argparse.Namespace) -> int:
     all_scr: list[np.ndarray] = []
     all_tel: list[np.ndarray] = []
     all_act: list[int] = []
-    ep_summaries: list[dict[str, Any]] = []
+    episode_summaries: list[dict[str, Any]] = []
     dropped = 0
     try:
-        ep = 0
+        episode = 0
         attempts = 0
         max_attempts = max(args.episodes * 3, args.episodes + 6)
-        while ep < args.episodes and attempts < max_attempts:
+        while episode < args.episodes and attempts < max_attempts:
             attempts += 1
             if bot is not None:
                 bot.reset()
-            scr, tel, rgb = rt.wait_for_gameplay()
-            ep_scr: list[np.ndarray] = []
-            ep_tel: list[np.ndarray] = []
-            ep_act: list[int] = []
-            t_start = time.monotonic()
-            next_tick = t_start
+            screen, telemetry, rgb = rt.wait_for_gameplay()
+            episode_scr: list[np.ndarray] = []
+            episode_tel: list[np.ndarray] = []
+            episode_act: list[int] = []
+            start = time.monotonic()
+            next_tick = start
             steps = 0
 
             while steps < args.max_steps:
                 next_tick += rt.control_period
                 if args.source == "bot":
                     assert bot is not None
-                    act = bot.act(rgb)
-                    rt.stream.dispatch_action(act)
+                    action = bot.act(rgb, is_jumping=rt._jump_timer > 0.0)
+                    if not rt.current_action_mask()[action]:
+                        action = int(SubwayAction.NOOP)
+                    rt.stream.dispatch_action(action)
                 else:
                     assert listener is not None
-                    act = listener.pop_recent_action(max_age_seconds=max(0.18, rt.control_period * 3.0))
+                    action = listener.pop_recent_action(max_age_seconds=max(0.18, rt.control_period * 3.0))
 
-                ep_scr.append(scr.copy())
-                ep_tel.append(tel.copy())
-                ep_act.append(act)
-                rt._apply_local_timers(act, rt.control_period)
+                episode_scr.append(screen.copy())
+                episode_tel.append(telemetry.copy())
+                episode_act.append(action)
+                rt._apply_local_timers(action, rt.control_period)
 
-                sleep_s = next_tick - time.monotonic()
-                if sleep_s > 0.0:
-                    time.sleep(sleep_s)
+                sleep_seconds = next_tick - time.monotonic()
+                if sleep_seconds > 0.0:
+                    time.sleep(sleep_seconds)
 
-                frame, scr = rt.stream.latest()
+                frame, screen = rt.stream.latest()
                 rgb = frame.rgb
                 if rt.detector.classify(rgb).state != SubwayScreenState.GAMEPLAY:
                     break
-                tel = rt._encode_telemetry(rgb)
+                telemetry = rt._encode_telemetry(rgb)
                 steps += 1
 
-            surv = time.monotonic() - t_start
+            survival = time.monotonic() - start
             trim = max(2, int(round(0.25 * args.control_hz)))
-            if len(ep_scr) > trim + 4:
-                ep_scr = ep_scr[:-trim]
-                ep_tel = ep_tel[:-trim]
-                ep_act = ep_act[:-trim]
+            if len(episode_scr) > trim + 4:
+                episode_scr = episode_scr[:-trim]
+                episode_tel = episode_tel[:-trim]
+                episode_act = episode_act[:-trim]
 
-            if surv < args.min_survival or not ep_scr:
+            if survival < args.min_survival or not episode_scr:
                 dropped += 1
-                print(f"[20Hz record attempt {attempts}] DROPPED surv={surv:.2f}s (< {args.min_survival:.2f}s)", flush=True)
+                print(f"[record attempt {attempts}] DROPPED surv={survival:.2f}s (< {args.min_survival:.2f}s)", flush=True)
                 continue
 
-            ep += 1
-            all_scr.extend(ep_scr)
-            all_tel.extend(ep_tel)
-            all_act.extend(ep_act)
-            counts = {ACTION_NAMES[a]: int(sum(1 for x in ep_act if x == a)) for a in range(5)}
-            ep_summaries.append({"episode": ep, "steps": len(ep_act), "survival_seconds": round(surv, 2), "actions": counts})
-            print(f"[20Hz record ep {ep:2d}/{args.episodes}] steps={len(ep_act):4d} surv={surv:5.2f}s actions={counts}", flush=True)
+            episode += 1
+            all_scr.extend(episode_scr)
+            all_tel.extend(episode_tel)
+            all_act.extend(episode_act)
+            counts = {ACTION_NAMES[a]: int(sum(1 for x in episode_act if x == a)) for a in range(5)}
+            episode_summaries.append({
+                "episode": episode,
+                "steps": len(episode_act),
+                "survival_seconds": round(survival, 2),
+                "actions": counts,
+            })
+            print(
+                f"[record ep {episode:2d}/{args.episodes}] steps={len(episode_act):4d} "
+                f"surv={survival:5.2f}s actions={counts}",
+                flush=True,
+            )
     finally:
         if listener is not None:
             listener.stop()
@@ -314,20 +588,27 @@ def _cmd_record(args: argparse.Namespace) -> int:
 
     out_path = Path(args.output)
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    scr_arr = np.stack(all_scr, axis=0)
-    tel_arr = np.stack(all_tel, axis=0)
-    act_arr = np.asarray(all_act, dtype=np.int64)
-    np.savez_compressed(out_path, screens=scr_arr, telemetry=tel_arr, actions=act_arr)
+    screen_array = np.stack(all_scr, axis=0)
+    telemetry_array = np.stack(all_tel, axis=0)
+    action_array = np.asarray(all_act, dtype=np.int64)
+    obs_meta = observation_metadata(cfg, args.control_hz)
+    np.savez_compressed(
+        out_path,
+        screens=screen_array,
+        telemetry=telemetry_array,
+        actions=action_array,
+        observation_meta=np.asarray(json.dumps(obs_meta)),
+    )
     summary = {
         "dataset_path": str(out_path),
-        "engine": "dawn_rl_native_60hz_20hz",
-        "control_hz": args.control_hz,
+        "engine": "dawn_rl_native_60hz_10hz",
+        **obs_meta,
         "source": args.source,
-        "kept_episodes": len(ep_summaries),
+        "kept_episodes": len(episode_summaries),
         "dropped_episodes": dropped,
-        "total_transitions": int(len(act_arr)),
-        "action_counts": {ACTION_NAMES[a]: int((act_arr == a).sum()) for a in range(5)},
-        "episodes": ep_summaries,
+        "total_transitions": int(len(action_array)),
+        "action_counts": {ACTION_NAMES[a]: int((action_array == a).sum()) for a in range(5)},
+        "episodes": episode_summaries,
     }
     out_path.with_suffix(".json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(summary, indent=2))
@@ -335,7 +616,7 @@ def _cmd_record(args: argparse.Namespace) -> int:
 
 
 def _cmd_bc(args: argparse.Namespace) -> int:
-    res = train_dawn_bc(
+    result = train_dawn_bc(
         args.datasets,
         output_checkpoint=args.output,
         epochs=args.epochs,
@@ -345,7 +626,7 @@ def _cmd_bc(args: argparse.Namespace) -> int:
         device=args.device,
         seed=args.seed,
     )
-    print(json.dumps(res, indent=2))
+    print(json.dumps(result, indent=2))
     return 0
 
 
@@ -356,6 +637,8 @@ def _cmd_train(args: argparse.Namespace) -> int:
 
     ppo_cfg = SubwayPPOConfig(
         learning_rate=args.learning_rate,
+        critic_learning_rate=args.critic_learning_rate,
+        gamma=args.gamma,
         entropy_coef=args.entropy_coef,
         epochs=args.epochs,
         minibatch_size=args.minibatch_size,
@@ -366,149 +649,150 @@ def _cmd_train(args: argparse.Namespace) -> int:
     else:
         learner = SubwayPPOLearner(SubwayImpalaActorCritic(SubwayPolicyConfig()), config=ppo_cfg, device=args.device)
 
+    live_obs_meta = observation_metadata(cfg, args.control_hz)
+    if args.resume:
+        _validate_checkpoint_observation(learner.observation_metadata, live_obs_meta)
+    learner.observation_metadata = live_obs_meta
+
     rt = SubwayLiveRuntime(cfg, control_hz=args.control_hz)
     rt.start()
     overlay = SubwayOverlayClient(enabled=not args.no_overlay)
     events_path = run_dir / "events.jsonl"
     survivals: list[float] = []
-    ep_num = 0
+    episode_number = 0
 
     try:
-        for upd in range(1, args.max_updates + 1):
-            buf_scr: list[np.ndarray] = []
-            buf_tel: list[np.ndarray] = []
-            buf_act: list[int] = []
-            buf_lp: list[float] = []
-            buf_val: list[float] = []
-            buf_rew: list[float] = []
-            buf_term: list[bool] = []
-            buf_trunc: list[bool] = []
-            buf_nval: list[float] = []
-            buf_mask: list[list[bool]] = []
-
+        for update_number in range(1, args.max_updates + 1):
+            rollout = TransitionBuffer()
             learner.model.eval()
-            while len(buf_act) < args.rollout_steps:
-                scr, tel, _ = rt.wait_for_gameplay()
-                ep_start = time.monotonic()
-                next_tick = ep_start
-                ep_steps = 0
-                ep_ret = 0.0
-                ep_counts = {ACTION_NAMES[a]: 0 for a in range(5)}
+            while len(rollout) < args.rollout_steps:
+                screen, telemetry, _ = rt.wait_for_gameplay()
+                episode = TransitionBuffer()
+                episode_start = time.monotonic()
+                next_tick = episode_start
+                episode_steps = 0
+                episode_counts = {ACTION_NAMES[a]: 0 for a in range(5)}
 
                 while True:
                     next_tick += rt.control_period
-                    cur_lane = rt._tracked_lane
-                    mask_list = rt.current_action_mask()
-                    with torch.no_grad():
-                        x_scr = torch.as_tensor(scr, dtype=torch.uint8, device=learner.device).unsqueeze(0)
-                        x_tel = torch.as_tensor(tel, dtype=torch.float32, device=learner.device).unsqueeze(0)
-                        x_mask = torch.tensor([mask_list], dtype=torch.bool, device=learner.device)
-                        _, probs_t, _ = learner.model.get_action_probs(x_scr, x_tel, action_mask=x_mask)
-                        a_t, lp_t, _, v_t = learner.model.get_action_and_value(
-                            x_scr, x_tel, action_mask=x_mask
-                        )
-                    act = int(a_t.item())
-                    lp = float(lp_t.item())
-                    val = float(v_t.item())
-                    probs_list = probs_t[0].detach().cpu().tolist()
+                    current_lane = rt._tracked_lane
+                    action_mask = rt.current_action_mask()
+                    action, log_prob, value, probs = _policy_decision(
+                        learner.model,
+                        screen,
+                        telemetry,
+                        action_mask,
+                        device=learner.device,
+                    )
                     overlay.publish(
-                        action_probs=probs_list,
-                        current_lane=cur_lane,
-                        chosen_action=act,
-                        value_estimate=val,
+                        action_probs=probs,
+                        current_lane=current_lane,
+                        chosen_action=action,
+                        value_estimate=value,
                         tag=f"v{learner.counters['policy_version']:04d}",
                     )
 
-                    rt.stream.dispatch_action(act)
-                    rt._apply_local_timers(act, rt.control_period)
+                    rt.stream.dispatch_action(action)
+                    rt._apply_local_timers(action, rt.control_period)
 
-                    sleep_s = next_tick - time.monotonic()
-                    if sleep_s > 0.0:
-                        time.sleep(sleep_s)
+                    sleep_seconds = next_tick - time.monotonic()
+                    if sleep_seconds > 0.0:
+                        time.sleep(sleep_seconds)
 
-                    frame, next_scr = rt.stream.latest()
-                    reading = rt.detector.classify(frame.rgb)
-                    crashed = reading.state != SubwayScreenState.GAMEPLAY
-                    next_tel = rt._encode_telemetry(frame.rgb)
-                    ep_steps += 1
-                    ep_counts[ACTION_NAMES[act]] += 1
-                    rew = rt._step_reward(act, ep_steps, crashed)
-                    ep_ret += rew
-                    trunc = (not crashed) and (len(buf_act) + 1 >= args.rollout_steps)
+                    frame, next_screen = rt.stream.latest()
+                    crashed = rt.detector.classify(frame.rgb).state != SubwayScreenState.GAMEPLAY
+                    episode_steps += 1
+                    episode_counts[ACTION_NAMES[action]] += 1
+                    truncated = not crashed and episode_steps >= args.max_episode_steps
+                    reward = rt._step_reward(action, episode_steps, False)
 
-                    with torch.no_grad():
-                        nx_scr = torch.as_tensor(next_scr, dtype=torch.uint8, device=learner.device).unsqueeze(0)
-                        nx_tel = torch.as_tensor(next_tel, dtype=torch.float32, device=learner.device).unsqueeze(0)
-                        _, nv_t = learner.model(nx_scr, nx_tel)
-                    nval = 0.0 if crashed else float(nv_t.item())
-
-                    buf_scr.append(scr.copy())
-                    buf_tel.append(tel.copy())
-                    buf_act.append(act)
-                    buf_lp.append(lp)
-                    buf_val.append(val)
-                    buf_rew.append(rew)
-                    buf_term.append(crashed)
-                    buf_trunc.append(trunc)
-                    buf_nval.append(nval)
-                    buf_mask.append(mask_list)
-
-                    scr, tel = next_scr, next_tel
-                    if crashed or trunc:
-                        if crashed:
-                            ep_num += 1
-                            surv = time.monotonic() - ep_start
-                            survivals.append(surv)
-                            med10 = statistics.median(survivals[-10:])
-                            best = max(survivals)
-                            rec = {
-                                "event": "episode",
-                                "episode": ep_num,
-                                "steps": ep_steps,
-                                "survival_seconds": round(surv, 2),
-                                "return": round(ep_ret, 3),
-                                "med10_survival": round(med10, 2),
-                                "best_survival": round(best, 2),
-                                "actions": ep_counts,
-                            }
-                            with events_path.open("a", encoding="utf-8") as fh:
-                                fh.write(json.dumps(rec) + "\n")
-                            print(
-                                f"[ep {ep_num:4d} | upd {upd:2d}] steps={ep_steps:4d} surv={surv:5.2f}s "
-                                f"ret={ep_ret:6.2f} med10={med10:5.2f}s best={best:5.2f}s actions={ep_counts}",
-                                flush=True,
+                    next_telemetry: np.ndarray | None = None
+                    next_value = 0.0
+                    if not crashed:
+                        next_telemetry = rt._encode_telemetry(frame.rgb)
+                        if truncated:
+                            next_value = _bootstrap_value(
+                                learner.model,
+                                next_screen,
+                                next_telemetry,
+                                device=learner.device,
                             )
+
+                    episode.append(
+                        screen=screen,
+                        telemetry=telemetry,
+                        action=action,
+                        log_prob=log_prob,
+                        value=value,
+                        reward=reward,
+                        terminated=False,
+                        truncated=truncated,
+                        next_value=next_value,
+                        action_mask=action_mask,
+                    )
+                    if not crashed and next_telemetry is not None:
+                        screen, telemetry = next_screen, next_telemetry
+
+                    if crashed or truncated:
+                        if crashed:
+                            episode.apply_crash_backdate(args.crash_backdate_steps, cfg.reward.crash_penalty)
+                        rollout.extend(episode)
+                        episode_number += 1
+                        survival = time.monotonic() - episode_start
+                        survivals.append(survival)
+                        median_10 = statistics.median(survivals[-10:])
+                        best = max(survivals)
+                        record = {
+                            "event": "episode",
+                            "episode": episode_number,
+                            "outcome": "crash" if crashed else "safety_truncation",
+                            "steps": episode_steps,
+                            "training_steps": len(episode),
+                            "survival_seconds": round(survival, 2),
+                            "return": round(float(sum(episode.rewards)), 3),
+                            "med10_survival": round(median_10, 2),
+                            "best_survival": round(best, 2),
+                            "actions": episode_counts,
+                        }
+                        with events_path.open("a", encoding="utf-8") as handle:
+                            handle.write(json.dumps(record) + "\n")
+                        print(
+                            f"[ep {episode_number:4d} | upd {update_number:2d}] steps={episode_steps:4d} "
+                            f"surv={survival:5.2f}s ret={record['return']:6.2f} "
+                            f"med10={median_10:5.2f}s best={best:5.2f}s actions={episode_counts}",
+                            flush=True,
+                        )
+                        if truncated:
+                            rt.wait_for_game_over(timeout_seconds=cfg.control.reset_timeout_seconds)
                         break
 
-            # Pause active gameplay cleanly before running PPO gradient epochs
-            paused = rt.pause_if_gameplay()
             batch = SubwayRolloutBatch(
-                screens=torch.as_tensor(np.stack(buf_scr, axis=0), dtype=torch.uint8),
-                telemetry=torch.as_tensor(np.stack(buf_tel, axis=0), dtype=torch.float32),
-                actions=torch.as_tensor(buf_act, dtype=torch.long),
-                old_log_probs=torch.as_tensor(buf_lp, dtype=torch.float32),
-                values=torch.as_tensor(buf_val, dtype=torch.float32),
-                rewards=torch.as_tensor(buf_rew, dtype=torch.float32),
-                terminated=torch.as_tensor(buf_term, dtype=torch.bool),
-                truncated=torch.as_tensor(buf_trunc, dtype=torch.bool),
-                next_values=torch.as_tensor(buf_nval, dtype=torch.float32),
-                action_masks=torch.tensor(buf_mask, dtype=torch.bool),
+                screens=torch.as_tensor(np.stack(rollout.screens, axis=0), dtype=torch.uint8),
+                telemetry=torch.as_tensor(np.stack(rollout.telemetry, axis=0), dtype=torch.float32),
+                actions=torch.as_tensor(rollout.actions, dtype=torch.long),
+                old_log_probs=torch.as_tensor(rollout.old_log_probs, dtype=torch.float32),
+                values=torch.as_tensor(rollout.values, dtype=torch.float32),
+                rewards=torch.as_tensor(rollout.rewards, dtype=torch.float32),
+                terminated=torch.as_tensor(rollout.terminated, dtype=torch.bool),
+                truncated=torch.as_tensor(rollout.truncated, dtype=torch.bool),
+                next_values=torch.as_tensor(rollout.next_values, dtype=torch.float32),
+                action_masks=torch.tensor(rollout.action_masks, dtype=torch.bool),
             )
-            stats = learner.update(batch, seed=args.seed)
-            ckpt = learner.save(run_dir / f"checkpoint-policy-{stats['policy_version']:04d}.pt")
+            critic_only = update_number <= args.critic_warmup_updates
+            stats = learner.update(batch, seed=args.seed, critic_only=critic_only)
+            checkpoint = learner.save(run_dir / f"checkpoint-policy-{stats['policy_version']:04d}.pt")
             stats["event"] = "ppo_update"
-            stats["checkpoint"] = str(ckpt)
+            stats["checkpoint"] = str(checkpoint)
             stats["stream"] = rt.stream.diagnostics()
-            with events_path.open("a", encoding="utf-8") as fh:
-                fh.write(json.dumps(stats) + "\n")
+            with events_path.open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps(stats) + "\n")
             print(
-                f"[PPO v{stats['policy_version']:04d}] n={stats['batch_size']} epochs={stats['epochs_completed']} "
+                f"[PPO v{stats['policy_version']:04d}] n={stats['batch_size']} "
+                f"critic_only={stats['critic_only']} epochs={stats['epochs_completed']} "
                 f"ev={stats['explained_variance_before']:.3f} kl={stats['epoch_exact_kls'][-1]:.5f} "
                 f"ent={stats['entropy']:.3f} hz={stats['stream']['observed_source_hz']}",
                 flush=True,
             )
-            if paused:
-                rt.resume_if_paused()
     finally:
         overlay.close()
         rt.close()
@@ -518,55 +802,58 @@ def _cmd_train(args: argparse.Namespace) -> int:
 def _cmd_eval(args: argparse.Namespace) -> int:
     cfg = _load_cfg(args.config)
     model, raw = load_subway_checkpoint(args.checkpoint, device=args.device)
+    _validate_checkpoint_observation(
+        (raw.get("metadata") or {}).get("observation"),
+        observation_metadata(cfg, args.control_hz),
+    )
     model.eval()
-    pver = int((raw.get("counters") or {}).get("policy_version", 0))
+    policy_version = int((raw.get("counters") or {}).get("policy_version", 0))
     rt = SubwayLiveRuntime(cfg, control_hz=args.control_hz)
     rt.start()
     overlay = SubwayOverlayClient(enabled=not args.no_overlay)
     survivals: list[float] = []
     episodes_out: list[dict[str, Any]] = []
     try:
-        for ep in range(1, args.episodes + 1):
-            scr, tel, _ = rt.wait_for_gameplay()
-            t0 = time.monotonic()
-            next_tick = t0
+        for episode in range(1, args.episodes + 1):
+            screen, telemetry, _ = rt.wait_for_gameplay()
+            start = time.monotonic()
+            next_tick = start
             steps = 0
             counts = {ACTION_NAMES[a]: 0 for a in range(5)}
             while True:
                 next_tick += rt.control_period
-                cur_lane = rt._tracked_lane
-                mask_list = rt.current_action_mask()
-                with torch.no_grad():
-                    x_scr = torch.as_tensor(scr, dtype=torch.uint8, device=args.device).unsqueeze(0)
-                    x_tel = torch.as_tensor(tel, dtype=torch.float32, device=args.device).unsqueeze(0)
-                    x_mask = torch.tensor([mask_list], dtype=torch.bool, device=args.device)
-                    _, probs_t, v_t = model.get_action_probs(x_scr, x_tel, action_mask=x_mask)
-                    a_t, _, _, _ = model.get_action_and_value(
-                        x_scr, x_tel, action_mask=x_mask, deterministic=args.deterministic
-                    )
-                act = int(a_t.item())
-                overlay.publish(
-                    action_probs=probs_t[0].detach().cpu().tolist(),
-                    current_lane=cur_lane,
-                    chosen_action=act,
-                    value_estimate=float(v_t.item()),
-                    tag=f"v{pver:04d}",
+                current_lane = rt._tracked_lane
+                action_mask = rt.current_action_mask()
+                action, _, value, probs = _policy_decision(
+                    model,
+                    screen,
+                    telemetry,
+                    action_mask,
+                    device=args.device,
+                    deterministic=args.deterministic,
                 )
-                rt.stream.dispatch_action(act)
-                rt._apply_local_timers(act, rt.control_period)
-                counts[ACTION_NAMES[act]] += 1
-                sleep_s = next_tick - time.monotonic()
-                if sleep_s > 0.0:
-                    time.sleep(sleep_s)
-                frame, scr = rt.stream.latest()
+                overlay.publish(
+                    action_probs=probs,
+                    current_lane=current_lane,
+                    chosen_action=action,
+                    value_estimate=value,
+                    tag=f"v{policy_version:04d}",
+                )
+                rt.stream.dispatch_action(action)
+                rt._apply_local_timers(action, rt.control_period)
+                counts[ACTION_NAMES[action]] += 1
+                sleep_seconds = next_tick - time.monotonic()
+                if sleep_seconds > 0.0:
+                    time.sleep(sleep_seconds)
+                frame, screen = rt.stream.latest()
                 if rt.detector.classify(frame.rgb).state != SubwayScreenState.GAMEPLAY:
                     break
-                tel = rt._encode_telemetry(frame.rgb)
+                telemetry = rt._encode_telemetry(frame.rgb)
                 steps += 1
-            surv = time.monotonic() - t0
-            survivals.append(surv)
-            episodes_out.append({"episode": ep, "steps": steps, "survival_seconds": round(surv, 2), "actions": counts})
-            print(f"[eval ep {ep}/{args.episodes}] steps={steps:4d} surv={surv:5.2f}s actions={counts}", flush=True)
+            survival = time.monotonic() - start
+            survivals.append(survival)
+            episodes_out.append({"episode": episode, "steps": steps, "survival_seconds": round(survival, 2), "actions": counts})
+            print(f"[eval ep {episode}/{args.episodes}] steps={steps:4d} surv={survival:5.2f}s actions={counts}", flush=True)
     finally:
         overlay.close()
         rt.close()
@@ -581,46 +868,51 @@ def _cmd_eval(args: argparse.Namespace) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Native 60 Hz / 20 Hz Dawn-RL Subway Surfers Engine")
+    parser = argparse.ArgumentParser(description="Native 60 Hz stream / 10 Hz Dawn-RL Subway Surfers engine")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_chk = sub.add_parser("check", help="Verify 60 Hz gRPC stream, feature extraction, and IMPALA inference latency.")
+    p_chk = sub.add_parser("check", help="Verify gRPC stream, feature extraction, and IMPALA inference latency.")
     p_chk.add_argument("--config", default=None)
-    p_chk.add_argument("--control-hz", type=float, default=20.0)
+    p_chk.add_argument("--control-hz", type=float, default=10.0)
     p_chk.add_argument("--device", default="cpu")
     p_chk.set_defaults(func=_cmd_check)
 
-    p_rec = sub.add_parser("record", help="Record 20 Hz live demos (screens + telemetry + actions) from human or bot.")
+    p_rec = sub.add_parser("record", help="Record live demos from human or bot control.")
     p_rec.add_argument("--config", default=None)
     p_rec.add_argument("--source", choices=["human", "bot"], default="bot")
-    p_rec.add_argument("--output", default="artifacts/subway-dawn-demos/demos_20hz.npz")
+    p_rec.add_argument("--output", default="artifacts/subway-dawn-demos/demos_10hz.npz")
     p_rec.add_argument("--episodes", type=int, default=15)
     p_rec.add_argument("--min-survival", type=float, default=5.0)
     p_rec.add_argument("--max-steps", type=int, default=2400)
-    p_rec.add_argument("--control-hz", type=float, default=20.0)
+    p_rec.add_argument("--control-hz", type=float, default=10.0)
     p_rec.add_argument("--serial", default="emulator-5554")
     p_rec.set_defaults(func=_cmd_record)
 
-    p_bc = sub.add_parser("bc", help="Behavior-clone native Dawn-RL SubwayImpalaActorCritic from 20 Hz .npz demos.")
+    p_bc = sub.add_parser("bc", help="Behavior-clone SubwayImpalaActorCritic from .npz demos.")
     p_bc.add_argument("--datasets", nargs="+", required=True)
     p_bc.add_argument("--output", default="artifacts/subway-dawn-bc/checkpoint-bc.pt")
     p_bc.add_argument("--epochs", type=int, default=35)
     p_bc.add_argument("--batch-size", type=int, default=64)
-    p_bc.add_argument("--learning-rate", type=float, default=3e-4)
+    p_bc.add_argument("--learning-rate", type=float, default=1e-3)
     p_bc.add_argument("--no-hflip", action="store_true")
     p_bc.add_argument("--device", default="cpu")
     p_bc.add_argument("--seed", type=int, default=0)
     p_bc.set_defaults(func=_cmd_bc)
 
-    p_tr = sub.add_parser("train", help="Run native 60 Hz / 20 Hz Dawn-RL live PPO post-training on Android.")
+    p_tr = sub.add_parser("train", help="Run native live PPO post-training on Android.")
     p_tr.add_argument("--config", default=None)
     p_tr.add_argument("--run-dir", default="artifacts/subway-dawn-ppo-001")
     p_tr.add_argument("--resume", default=None)
     p_tr.add_argument("--max-updates", type=int, default=20)
     p_tr.add_argument("--rollout-steps", type=int, default=512)
-    p_tr.add_argument("--control-hz", type=float, default=20.0)
+    p_tr.add_argument("--max-episode-steps", type=int, default=3000)
+    p_tr.add_argument("--crash-backdate-steps", type=int, default=2)
+    p_tr.add_argument("--critic-warmup-updates", type=int, default=2)
+    p_tr.add_argument("--control-hz", type=float, default=10.0)
     p_tr.add_argument("--learning-rate", type=float, default=1e-4)
-    p_tr.add_argument("--entropy-coef", type=float, default=0.008)
+    p_tr.add_argument("--critic-learning-rate", type=float, default=5e-4)
+    p_tr.add_argument("--gamma", type=float, default=0.99)
+    p_tr.add_argument("--entropy-coef", type=float, default=0.001)
     p_tr.add_argument("--epochs", type=int, default=4)
     p_tr.add_argument("--minibatch-size", type=int, default=64)
     p_tr.add_argument("--target-kl", type=float, default=0.02)
@@ -629,11 +921,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_tr.add_argument("--seed", type=int, default=0)
     p_tr.set_defaults(func=_cmd_train)
 
-    p_ev = sub.add_parser("eval", help="Evaluate a native Dawn-RL .pt checkpoint live at 20 Hz.")
+    p_ev = sub.add_parser("eval", help="Evaluate a native Dawn-RL checkpoint live.")
     p_ev.add_argument("--config", default=None)
     p_ev.add_argument("--checkpoint", required=True)
     p_ev.add_argument("--episodes", type=int, default=5)
-    p_ev.add_argument("--control-hz", type=float, default=20.0)
+    p_ev.add_argument("--control-hz", type=float, default=10.0)
     p_ev.add_argument("--deterministic", action="store_true")
     p_ev.add_argument("--no-overlay", action="store_true")
     p_ev.add_argument("--device", default="cpu")

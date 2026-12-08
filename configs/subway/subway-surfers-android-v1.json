@@ -12,37 +12,41 @@
     "rpc_timeout_seconds": 3.0
   },
   "observation": {
+    "obs_mode": "pixels",
     "obs_width": 84,
     "obs_height": 120,
     "frame_stack": 4,
     "grayscale": false,
     "crop_top_fraction": 0.05,
-    "crop_bottom_fraction": 0.185
+    "crop_bottom_fraction": 0.02,
+    "mask_overlay_band": [0.818, 0.922]
   },
   "control": {
-    "step_interval_seconds": 0.14,
-    "post_action_delay_seconds": 0.06,
-    "swipe_duration_seconds": 0.065,
-    "swipe_steps": 8,
+    "step_interval_seconds": 0.10,
+    "post_action_delay_seconds": 0.04,
+    "swipe_duration_seconds": 0.012,
+    "swipe_steps": 2,
     "enable_hoverboard": false,
     "max_step_gap_seconds": 2.0,
     "reset_timeout_seconds": 25.0,
+    "intro_settle_seconds": 1.05,
     "max_episode_seconds": 300.0,
     "freeze_frame_limit": 18,
     "freeze_mean_abs_diff_threshold": 1.2
   },
   "reward": {
-    "alive_reward_base": 0.1,
-    "alive_reward_growth_per_step": 0.0001,
-    "alive_reward_cap": 0.2,
-    "crash_penalty": -10.0,
+    "alive_reward_base": 0.10,
+    "alive_reward_growth_per_step": 0.0002,
+    "alive_reward_cap": 0.25,
+    "crash_penalty": -3.0,
+    "action_cost": -0.01,
     "flapping_penalty": -0.05,
     "flapping_window_steps": 3
   },
   "ui": {
     "pause_button_tap": [92, 216],
     "play_button_tap": [855, 2285],
-    "title_play_tap": [540, 1100],
+    "title_play_tap": [320, 1980],
     "modal_close_tap": [992, 572],
     "high_score_continue_tap": [540, 2200],
     "revive_skip_tap": [540, 260],

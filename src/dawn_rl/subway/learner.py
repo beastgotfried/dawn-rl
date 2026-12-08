@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
+import json
 from pathlib import Path
 import time
 from typing import Any
@@ -42,11 +43,13 @@ def flip_telemetry_horizontal(tel: np.ndarray) -> np.ndarray:
 
 @dataclass(frozen=True)
 class SubwayPPOConfig:
-    learning_rate: float = 1.5e-4
+    learning_rate: float = 1.0e-4
+    critic_learning_rate: float = 5.0e-4
     gamma: float = 0.99
     gae_lambda: float = 0.95
     clip_coef: float = 0.2
-    entropy_coef: float = 0.008
+    clip_vloss: bool = True
+    entropy_coef: float = 0.001
     value_coef: float = 0.5
     max_grad_norm: float = 0.5
     epochs: int = 4
@@ -86,10 +89,21 @@ class SubwayPPOLearner:
         self.device = torch.device(device)
         self.model = model.to(self.device)
         self.config = config or SubwayPPOConfig()
-        self.optimizer = torch.optim.Adam(self.model.parameters(), lr=self.config.learning_rate, eps=1e-5)
+        critic_ids = {id(p) for p in self.model.critic_parameters()}
+        actor_params = [p for p in self.model.parameters() if id(p) not in critic_ids]
+        critic_params = self.model.critic_parameters()
+        self.optimizer = torch.optim.Adam(
+            [
+                {"params": actor_params, "lr": self.config.learning_rate},
+                {"params": critic_params, "lr": self.config.critic_learning_rate},
+            ],
+            eps=1e-5,
+            weight_decay=0.0,
+        )
         self.counters: dict[str, int] = dict(
             counters or {"policy_version": 0, "optimizer_steps": 0, "transitions_processed": 0}
         )
+        self.observation_metadata: dict[str, Any] | None = None
 
     @classmethod
     def from_checkpoint(
@@ -102,11 +116,20 @@ class SubwayPPOLearner:
     ) -> SubwayPPOLearner:
         model, raw = load_subway_checkpoint(path, device=device)
         learner = cls(model, config=config, device=device, counters=raw.get("counters"))
-        if load_optimizer and "optimizer_state" in raw:
-            learner.optimizer.load_state_dict(raw["optimizer_state"])
-            # Apply requested learning rate on resume
-            for pg in learner.optimizer.param_groups:
-                pg["lr"] = learner.config.learning_rate
+        checkpoint_metadata = raw.get("metadata") or {}
+        observation_metadata = checkpoint_metadata.get("observation")
+        if observation_metadata is not None:
+            learner.observation_metadata = dict(observation_metadata)
+        is_bc = checkpoint_metadata.get("source") == "dawn_bc"
+        # NEVER load BC Adam state (which lacks value_head moments and carries BC weight_decay)
+        if load_optimizer and not is_bc and "optimizer_state" in raw:
+            try:
+                learner.optimizer.load_state_dict(raw["optimizer_state"])
+                learner.optimizer.param_groups[0]["lr"] = learner.config.learning_rate
+                if len(learner.optimizer.param_groups) > 1:
+                    learner.optimizer.param_groups[1]["lr"] = learner.config.critic_learning_rate
+            except ValueError:
+                pass
         return learner
 
     def _compute_gae(self, batch: SubwayRolloutBatch) -> tuple[Tensor, Tensor]:
@@ -125,7 +148,7 @@ class SubwayPPOLearner:
         returns = adv + batch.values
         return adv, returns
 
-    def update(self, batch: SubwayRolloutBatch, *, seed: int = 0) -> dict[str, Any]:
+    def update(self, batch: SubwayRolloutBatch, *, seed: int = 0, critic_only: bool = False) -> dict[str, Any]:
         cfg = self.config
         n = int(batch.rewards.shape[0])
         if n < 2:
@@ -158,19 +181,27 @@ class SubwayPPOLearner:
 
         epoch_kls: list[float] = []
         early_stop_epoch: int | None = None
-        last_pg_loss = 0.0
-        last_v_loss = 0.0
-        last_ent = 0.0
-        last_clip = 0.0
+        rolled_back = False
+        pg_losses: list[float] = []
+        v_losses: list[float] = []
+        ents: list[float] = []
+        clips: list[float] = []
+        critic_params = self.model.critic_parameters()
+        critic_ids = {id(p) for p in critic_params}
+        actor_params = [p for p in self.model.parameters() if id(p) not in critic_ids]
 
         for ep in range(cfg.epochs):
+            # Snapshot weights before epoch so an excessive KL overshoot can cleanly roll back
+            snap_state = {k: v.detach().clone() for k, v in self.model.state_dict().items()}
             perm = torch.randperm(n, generator=gen)
+            mb_stopped = False
             for s in range(0, n, cfg.minibatch_size):
                 idx = perm[s : s + cfg.minibatch_size]
                 scr = batch.screens[idx].to(self.device)
                 tel = batch.telemetry[idx].to(self.device)
                 act = batch.actions[idx].to(self.device)
                 old_lp = batch.old_log_probs[idx].to(self.device)
+                old_val = batch.values[idx].to(self.device)
                 mb_adv = advantages[idx].to(self.device)
                 mb_ret = returns[idx].to(self.device)
                 mb_mask = batch.action_masks[idx].to(self.device) if batch.action_masks is not None else None
@@ -181,23 +212,44 @@ class SubwayPPOLearner:
                 log_ratio = new_lp - old_lp
                 ratio = log_ratio.exp()
 
-                pg1 = -mb_adv * ratio
-                pg2 = -mb_adv * torch.clamp(ratio, 1.0 - cfg.clip_coef, 1.0 + cfg.clip_coef)
-                pg_loss = torch.max(pg1, pg2).mean()
-                v_loss = 0.5 * ((new_val - mb_ret) ** 2).mean()
-                ent_mean = entropy.mean()
-                loss = pg_loss + cfg.value_coef * v_loss - cfg.entropy_coef * ent_mean
+                if cfg.clip_vloss:
+                    v_unclipped = (new_val - mb_ret) ** 2
+                    v_clipped = (old_val + torch.clamp(new_val - old_val, -cfg.clip_coef, cfg.clip_coef) - mb_ret) ** 2
+                    v_loss = 0.5 * torch.max(v_unclipped, v_clipped).mean()
+                else:
+                    v_loss = 0.5 * ((new_val - mb_ret) ** 2).mean()
+
+                if critic_only:
+                    pg_loss = torch.zeros((), device=self.device)
+                    ent_mean = entropy.mean()
+                    loss = v_loss
+                else:
+                    pg1 = -mb_adv * ratio
+                    pg2 = -mb_adv * torch.clamp(ratio, 1.0 - cfg.clip_coef, 1.0 + cfg.clip_coef)
+                    pg_loss = torch.max(pg1, pg2).mean()
+                    ent_mean = entropy.mean()
+                    loss = pg_loss + cfg.value_coef * v_loss - cfg.entropy_coef * ent_mean
 
                 self.optimizer.zero_grad()
                 loss.backward()
-                torch.nn.utils.clip_grad_norm_(self.model.parameters(), cfg.max_grad_norm)
+                # Clip actor and critic gradients independently so critic never crushes actor updates!
+                if not critic_only:
+                    torch.nn.utils.clip_grad_norm_(actor_params, cfg.max_grad_norm)
+                torch.nn.utils.clip_grad_norm_(critic_params, cfg.max_grad_norm)
                 self.optimizer.step()
                 self.counters["optimizer_steps"] += 1
 
-                last_pg_loss = float(pg_loss.item())
-                last_v_loss = float(v_loss.item())
-                last_ent = float(ent_mean.item())
-                last_clip = float(((ratio - 1.0).abs() > cfg.clip_coef).float().mean().item())
+                pg_losses.append(float(pg_loss.item()))
+                v_losses.append(float(v_loss.item()))
+                ents.append(float(ent_mean.item()))
+                clips.append(float(((ratio - 1.0).abs() > cfg.clip_coef).float().mean().item()))
+
+                # Minibatch approx-KL guard stops mid-epoch runaway immediately
+                if not critic_only and cfg.target_kl is not None:
+                    approx_kl = float(((ratio - 1.0) - log_ratio).mean().detach().item())
+                    if approx_kl > 1.5 * cfg.target_kl:
+                        mb_stopped = True
+                        break
 
             # Measure exact categorical KL across the full batch at epoch end
             self.model.eval()
@@ -215,7 +267,14 @@ class SubwayPPOLearner:
             exact_kl = float(torch.distributions.kl_divergence(pre_dist, post_dist).mean().item())
             epoch_kls.append(round(exact_kl, 6))
             self.model.train()
-            if cfg.target_kl is not None and exact_kl > cfg.target_kl:
+
+            if not critic_only and cfg.target_kl is not None and (exact_kl > cfg.target_kl or mb_stopped):
+                # Revert actor weights if an epoch overshot > 1.5x target_kl after epoch 1
+                if ep > 0 and exact_kl > 1.5 * cfg.target_kl:
+                    for k, v in snap_state.items():
+                        if not (k.startswith("critic_trunk.") or k.startswith("value_head.")):
+                            self.model.state_dict()[k].copy_(v)
+                    rolled_back = True
                 early_stop_epoch = ep + 1
                 break
 
@@ -224,26 +283,31 @@ class SubwayPPOLearner:
         self.counters["transitions_processed"] += n
         return {
             "policy_version": self.counters["policy_version"],
+            "critic_only": critic_only,
             "optimizer_steps": self.counters["optimizer_steps"],
             "transitions_processed": self.counters["transitions_processed"],
             "batch_size": n,
             "epochs_completed": len(epoch_kls),
             "epoch_exact_kls": epoch_kls,
             "early_stop_epoch": early_stop_epoch,
+            "rolled_back": rolled_back,
             "explained_variance_before": round(ev_before, 4),
-            "policy_loss": round(last_pg_loss, 5),
-            "value_loss": round(last_v_loss, 5),
-            "entropy": round(last_ent, 4),
-            "clip_fraction": round(last_clip, 4),
+            "policy_loss": round(float(np.mean(pg_losses)), 5) if pg_losses else 0.0,
+            "value_loss": round(float(np.mean(v_losses)), 5) if v_losses else 0.0,
+            "entropy": round(float(np.mean(ents)), 4) if ents else 0.0,
+            "clip_fraction": round(float(np.mean(clips)), 4) if clips else 0.0,
         }
 
     def save(self, path: str | Path, *, metadata: dict[str, Any] | None = None) -> Path:
+        checkpoint_metadata = {"ppo_config": self.config.to_dict(), **(metadata or {})}
+        if self.observation_metadata is not None:
+            checkpoint_metadata.setdefault("observation", self.observation_metadata)
         return save_subway_checkpoint(
             path,
             model=self.model,
             optimizer=self.optimizer,
             counters=self.counters,
-            metadata={"ppo_config": self.config.to_dict(), **(metadata or {})},
+            metadata=checkpoint_metadata,
         )
 
 
@@ -267,8 +331,16 @@ def train_dawn_bc(
     screens_parts: list[np.ndarray] = []
     tel_parts: list[np.ndarray] = []
     act_parts: list[np.ndarray] = []
+    observation_metadata: dict[str, Any] | None = None
     for p in dataset_paths:
         data = np.load(p, allow_pickle=False)
+        if "observation_meta" in data:
+            raw_meta = data["observation_meta"]
+            meta_text = str(raw_meta.item() if raw_meta.ndim == 0 else raw_meta.reshape(-1)[0])
+            dataset_meta = json.loads(meta_text)
+            if observation_metadata is not None and dataset_meta != observation_metadata:
+                raise ValueError(f"Observation metadata mismatch in BC dataset: {p}")
+            observation_metadata = dataset_meta
         scr = data["screens"] if "screens" in data else data["obs"]
         screens_parts.append(scr.astype(np.uint8, copy=False))
         if "telemetry" in data:
@@ -339,7 +411,7 @@ def train_dawn_bc(
             x_tel = torch.as_tensor(tel_all[idx], dtype=torch.float32, device=dev)
             y = torch.as_tensor(act_all[idx], dtype=torch.long, device=dev)
             logits, _ = model(x_scr, x_tel)
-            loss = F.cross_entropy(logits, y, weight=class_weights_t, label_smoothing=0.05)
+            loss = F.cross_entropy(logits, y, weight=class_weights_t)
             opt.zero_grad()
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
@@ -350,7 +422,7 @@ def train_dawn_bc(
         model.eval()
         with torch.no_grad():
             val_logits, _ = model(x_val_scr, x_val_tel)
-            v_loss = float(F.cross_entropy(val_logits, y_val_t, weight=class_weights_t, label_smoothing=0.05).item())
+            v_loss = float(F.cross_entropy(val_logits, y_val_t, weight=class_weights_t).item())
             preds = val_logits.argmax(dim=-1).cpu().numpy()
             v_acc = float((preds == y_val_np).mean())
             v_nn_acc = float((preds[non_noop_mask] == y_val_np[non_noop_mask]).mean()) if non_noop_mask.any() else v_acc
@@ -365,17 +437,20 @@ def train_dawn_bc(
     model.eval()
     val_loss, val_acc, val_non_noop_acc = best_metrics
 
+    checkpoint_metadata = {
+        "source": "dawn_bc",
+        "datasets": [str(p) for p in dataset_paths],
+        "val_accuracy": val_acc,
+        "val_non_noop_accuracy": val_non_noop_acc,
+    }
+    if observation_metadata is not None:
+        checkpoint_metadata["observation"] = observation_metadata
     saved = save_subway_checkpoint(
         output_checkpoint,
         model=model,
         optimizer=opt,
         counters={"policy_version": 1, "optimizer_steps": epochs * max(1, len(tr_idx) // max(1, batch_size)), "transitions_processed": num_aug},
-        metadata={
-            "source": "dawn_bc",
-            "datasets": [str(p) for p in dataset_paths],
-            "val_accuracy": val_acc,
-            "val_non_noop_accuracy": val_non_noop_acc,
-        },
+        metadata=checkpoint_metadata,
     )
     return {
         "saved_checkpoint": str(saved),

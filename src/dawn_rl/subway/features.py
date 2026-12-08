@@ -1,10 +1,16 @@
-"""Domain-invariant 3-lane perspective feature extractor for Subway Surfers sim-to-real."""
+"""Domain-invariant 3-lane perspective feature extractor for Subway Surfers.
+
+Calibrated to avoid:
+- Jake's grounded head/cap overlapping depth band d=0 (bands end at y <= 670 on 540x1200)
+- Tunnel/sky arch false train hits at d=5 (bands start at y >= 435)
+- Android overlay occlusion inside the guard ROI (y in [0.74h, 0.815h], strictly above overlay)
+- Full-frame int16 copies (slices ROIs first, running in < 1.0 ms/frame).
+"""
 from __future__ import annotations
 
 from dataclasses import dataclass
 import numpy as np
 
-# Shared layout constants used by BOTH SubwaySimEnv and live Android SubwaySurfersEnv(obs_mode="features")
 NUM_LANES = 3
 NUM_DEPTH_BINS = 6
 CELL_CHANNELS = 4  # [train_prob, low_barrier_prob, high_barrier_prob, coin_prob]
@@ -12,15 +18,14 @@ PLAYER_FEATURES = 6  # [lane_L, lane_C, lane_R, is_jumping, is_rolling, guard_cl
 ACTION_FEATURES = 5  # previous action one-hot: [NOOP, LEFT, RIGHT, JUMP, ROLL]
 SINGLE_STEP_FEATURE_DIM = PLAYER_FEATURES + (NUM_LANES * NUM_DEPTH_BINS * CELL_CHANNELS) + ACTION_FEATURES  # 83
 
-# Vertical depth bands in 540x1200 portrait coordinates (near -> far, y_bottom -> y_top).
-# Strictly below the y~390 horizon line so tunnel/sky background never triggers false train hits.
+# Strictly above Jake's grounded head (y >= 700) and below the tunnel arch (y <= 430)
 _DEPTH_BANDS_540x1200: tuple[tuple[int, int], ...] = (
-    (685, 770),  # d=0: very close (~0.20s)
-    (610, 685),  # d=1: close (~0.45s)
-    (545, 610),  # d=2: near-mid (~0.75s)
-    (490, 545),  # d=3: mid (~1.10s)
-    (442, 490),  # d=4: mid-far (~1.45s)
-    (400, 442),  # d=5: far (~1.85s)
+    (618, 670),  # d=0: immediate (~0.15-0.30s ahead, above Jake's head)
+    (572, 618),  # d=1: close (~0.35-0.55s)
+    (532, 572),  # d=2: near-mid (~0.60-0.85s)
+    (496, 532),  # d=3: mid (~0.90-1.15s)
+    (464, 496),  # d=4: mid-far (~1.20-1.50s)
+    (435, 464),  # d=5: far (~1.55-1.90s, below tunnel arch)
 )
 
 
@@ -28,6 +33,7 @@ _DEPTH_BANDS_540x1200: tuple[tuple[int, int], ...] = (
 class LaneFeatureSummary:
     lane_probs: tuple[float, float, float]
     estimated_lane: int
+    visual_confident: bool
     guard_close: float
     grid: np.ndarray  # shape (NUM_LANES, NUM_DEPTH_BINS, CELL_CHANNELS), float32 in [0, 1]
 
@@ -39,18 +45,16 @@ def _lane_x_bounds(
     width: int = 540,
     height: int = 1200,
 ) -> tuple[int, int]:
-    """Return perspective-projected horizontal pixel span [x0, x1) for a given lane and depth y."""
-    # Normalized depth t in [0, 1] from far horizon (y=400) to near player (y=770)
-    y_norm = np.clip((y_mid / float(height) - 0.333) / (0.642 - 0.333), 0.0, 1.0)
-    # Calibrated on real 540x1200 frames: lane width grows from ~76px (far) to ~180px (near)
-    lane_w = (0.140 + 0.215 * y_norm) * width
-    # Camera shifts slightly opposite to Jake's lane
-    vanish_x = (0.485 - 0.055 * camera_lane_offset) * width
-    near_center_x = (0.500 - 0.165 * camera_lane_offset) * width
+    """Return perspective-projected horizontal pixel span [x0, x1) for a lane and depth y."""
+    y_norm = np.clip((y_mid / float(height) - 0.362) / (0.558 - 0.362), 0.0, 1.0)
+    lane_w = (0.148 + 0.165 * y_norm) * width
+    vanish_x = (0.490 - 0.045 * camera_lane_offset) * width
+    near_center_x = (0.500 - 0.145 * camera_lane_offset) * width
     center_x = vanish_x + (near_center_x - vanish_x) * y_norm
-    lane_offset = float(lane_idx - 1)  # -1=LEFT, 0=CENTER, +1=RIGHT
+    lane_offset = float(lane_idx - 1)
     cx = center_x + lane_offset * lane_w
-    half = 0.42 * lane_w
+    # Narrower outer-lane half-width avoids dark sidewalk/building bleed
+    half = (0.34 if lane_idx != 1 else 0.39) * lane_w
     x0 = max(0, min(width - 2, int(round(cx - half))))
     x1 = max(x0 + 1, min(width, int(round(cx + half))))
     return x0, x1
@@ -60,19 +64,20 @@ def estimate_player_lane_and_guard(
     rgb: np.ndarray,
     *,
     fallback_lane: int = 1,
-) -> tuple[tuple[float, float, float], int, float]:
-    """Detect Jake's lane (0=L, 1=C, 2=R) from his white hoodie + guard proximity at bottom."""
+) -> tuple[tuple[float, float, float], int, bool, float]:
+    """Detect Jake's lane from his white hoodie and guard proximity above the overlay band."""
     h, w, _ = rgb.shape
-    arr = rgb.astype(np.int16, copy=False)
 
-    # Jake's white hoodie ROI excludes the left boost icons (x in [0.22w, 0.84w], y in [0.60h, 0.82h])
-    x0, x1 = int(0.22 * w), int(0.84 * w)
-    y0, y1 = int(0.60 * h), int(0.82 * h)
-    patch = arr[y0:y1, x0:x1]
+    # Symmetric hoodie ROI excluding left boost icons & right edge (x in [0.22w, 0.78w], y in [0.60h, 0.815h])
+    x0, x1 = int(0.22 * w), int(0.78 * w)
+    y0, y1 = int(0.60 * h), int(0.815 * h)
+    patch = rgb[y0:y1, x0:x1].astype(np.int16)
     r, g, b = patch[:, :, 0], patch[:, :, 1], patch[:, :, 2]
     hood = (r > 215) & (g > 208) & (b > 190) & (np.abs(r - g) < 25) & (np.abs(r - b) < 40)
     hood_count = int(hood.sum())
-    if hood_count >= 120:
+    min_hood_px = max(30, int(0.00018 * h * w))
+
+    if hood_count >= min_hood_px:
         cx_norm = (float(np.where(hood)[1].mean()) + x0) / float(w)
         if cx_norm < 0.42:
             lane = 0
@@ -80,40 +85,46 @@ def estimate_player_lane_and_guard(
             lane = 2
         else:
             lane = 1
-        # Soft probability peaks around 0.34 (left), 0.50 (center), 0.66 (right)
+        # Sharp likelihood with clear lane centers (0.34, 0.50, 0.66) eliminates the old dead zone
         dists = np.array([abs(cx_norm - 0.34), abs(cx_norm - 0.50), abs(cx_norm - 0.66)], dtype=np.float32)
-        logits = -dists / 0.08
+        logits = -dists / 0.055
         logits -= logits.max()
         probs_arr = np.exp(logits)
         probs_arr /= probs_arr.sum()
         lane_probs = (float(probs_arr[0]), float(probs_arr[1]), float(probs_arr[2]))
+        visual_confident = float(probs_arr.max()) >= 0.65
     else:
         lane = int(np.clip(fallback_lane, 0, 2))
-        lane_probs = (1.0 if lane == 0 else 0.0, 1.0 if lane == 1 else 0.0, 1.0 if lane == 2 else 0.0)
+        lane_probs = (1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0)
+        visual_confident = False
 
-    # Guard olive-green jacket in bottom-center strip y in [0.74h, 0.98h]
-    gy0, gy1 = int(0.74 * h), int(0.98 * h)
-    gx0, gx1 = int(0.15 * w), int(0.85 * w)
-    gp = arr[gy0:gy1, gx0:gx1]
+    # Guard olive-green shoulders strictly ABOVE the Android overlay band (y in [0.74h, 0.815h])
+    gy0, gy1 = int(0.74 * h), int(0.815 * h)
+    gx0, gx1 = int(0.18 * w), int(0.82 * w)
+    gp = rgb[gy0:gy1, gx0:gx1].astype(np.int16)
     gr, gg, gb = gp[:, :, 0], gp[:, :, 1], gp[:, :, 2]
     guard_mask = (gr > 105) & (gg > 110) & (gb < 60) & (np.abs(gr - gg) < 35)
-    guard_close = float(np.clip(guard_mask.mean() / 0.08, 0.0, 1.0))
-    return lane_probs, lane, guard_close
+    guard_close = float(np.clip(guard_mask.mean() / 0.06, 0.0, 1.0))
+    return lane_probs, lane, visual_confident, guard_close
 
 
 def extract_lane_grid(
     rgb: np.ndarray,
     *,
     fallback_lane: int = 1,
+    is_jumping: bool = False,
 ) -> LaneFeatureSummary:
     """Extract normalized 3-lane x 6-depth obstacle & coin probabilities from a live frame."""
     if rgb.ndim != 3 or rgb.shape[2] != 3:
         raise ValueError(f"Expected HxWx3 RGB array, got shape {rgb.shape}")
     h, w, _ = rgb.shape
-    lane_probs, est_lane, guard_close = estimate_player_lane_and_guard(rgb, fallback_lane=fallback_lane)
-    cam_offset = float(lane_probs[2] - lane_probs[0])  # in [-1, +1]
+    lane_probs, est_lane, visual_conf, guard_close = estimate_player_lane_and_guard(
+        rgb, fallback_lane=fallback_lane
+    )
+    # Use discrete verified lane for stable camera projection (prevents noisy camera-shift bleed)
+    proj_lane = est_lane if visual_conf else int(np.clip(fallback_lane, 0, 2))
+    cam_offset = float(proj_lane - 1)
 
-    arr = rgb.astype(np.int16, copy=False)
     grid = np.zeros((NUM_LANES, NUM_DEPTH_BINS, CELL_CHANNELS), dtype=np.float32)
 
     for d_idx, (ry0, ry1) in enumerate(_DEPTH_BANDS_540x1200):
@@ -122,7 +133,7 @@ def extract_lane_grid(
         y_mid = 0.5 * (y0 + y1)
         for lane_idx in range(NUM_LANES):
             x0, x1 = _lane_x_bounds(lane_idx, y_mid, cam_offset, width=w, height=h)
-            patch = arr[y0:y1, x0:x1]
+            patch = rgb[y0:y1, x0:x1].astype(np.int16)
             r = patch[:, :, 0]
             g = patch[:, :, 1]
             b = patch[:, :, 2]
@@ -131,18 +142,27 @@ def extract_lane_grid(
             coin_mask = (r > 205) & (g > 135) & (g < 235) & (b < 75) & (r > b + 135)
             coin_frac = float(coin_mask.mean())
 
-            # 2. Red-and-white striped barriers (both low jump barriers & high roll barriers)
+            # 2. Striped red-and-white barriers: require BOTH red+white AND horizontal stripe
+            # alternation so Jake's cap/hoodie or magnet flashes never false-trigger barriers.
             bright_red = (r > 165) & (r > g + 75) & (r > b + 75)
             pure_white = (r > 205) & (g > 205) & (b > 205) & (np.abs(r - b) < 35)
             red_frac = float(bright_red.mean())
             white_frac = float(pure_white.mean())
-            barrier_strength = min(1.0, 4.0 * min(red_frac, white_frac) + 1.5 * (red_frac * (white_frac > 0.03)))
+            # Ignore Jake's mid-air head entering d=0..1 in his own lane
+            suppress_player = is_jumping and lane_idx == proj_lane and d_idx <= 1
+            barrier_strength = 0.0
+            if not suppress_player and red_frac >= 0.04 and white_frac >= 0.04:
+                # Count red <-> white horizontal transitions across columns
+                cls_map = np.zeros_like(r, dtype=np.int8)
+                cls_map[bright_red] = 1
+                cls_map[pure_white] = 2
+                transitions = ((cls_map[:, 1:] != cls_map[:, :-1]) & (cls_map[:, 1:] > 0) & (cls_map[:, :-1] > 0)).mean()
+                if transitions >= 0.008 or (red_frac >= 0.14 and white_frac >= 0.14):
+                    barrier_strength = min(1.0, 4.5 * min(red_frac, white_frac) + 12.0 * float(transitions))
 
-            # Split low vs high barrier by vertical center of red-white stripes inside the cell:
-            # High roll barriers hang in the upper 60% of the cell with clear legs/floor underneath.
             low_bar = 0.0
             high_bar = 0.0
-            if barrier_strength > 0.08:
+            if barrier_strength > 0.10:
                 ph = patch.shape[0]
                 mid_row = max(1, ph // 2)
                 stripe = bright_red | pure_white
@@ -150,15 +170,12 @@ def extract_lane_grid(
                 bot_s = float(stripe[mid_row:].mean())
                 if top_s > bot_s * 1.25:
                     high_bar = barrier_strength
-                    low_bar = 0.25 * barrier_strength
+                    low_bar = 0.20 * barrier_strength
                 else:
                     low_bar = barrier_strength
-                    high_bar = 0.25 * barrier_strength
+                    high_bar = 0.20 * barrier_strength
 
-            # 3. Clear rail-bed floor vs solid train body
-            # Clear track floor has moderate mauve/purple gravel + neutral metallic rails + brown sleepers:
-            # R in [70..155], G in [45..125], B in [80..170], NOT deep dark crimson/navy train wall,
-            # NOT bright yellow locomotive window/headlight.
+            # 3. Clear rail-bed floor vs solid train body (excluding bright pickup starbursts)
             mx = np.maximum(np.maximum(r, g), b)
             mn = np.minimum(np.minimum(r, g), b)
             sat = mx - mn
@@ -169,22 +186,18 @@ def extract_lane_grid(
                 & (sat <= 72)
                 & (b + 15 >= r)
             )
-            # Explicit train body signatures:
-            # (a) dark crimson/maroon boxcar wall (R > 70, G < 48, B < 70)
-            # (b) vivid purple/blue train side or roof (sat > 68, B > 110, G < 105)
-            # (c) dark navy/shadow train wall (mx < 68)
-            # (d) bright yellow train window/headlight (R > 195, G > 165, B < 125, not coin)
             crimson_train = (r > 70) & (g < 48) & (b < 70) & (r > g + 35)
-            purple_train = (sat > 68) & (b > 110) & (g < 105)
-            dark_train = mx < 68
-            yellow_window = (r > 195) & (g > 165) & (b < 125) & (~coin_mask)
+            purple_train = (sat > 72) & (b > 112) & (g < 98)
+            dark_train = mx < 64
+            # Train windows are warm yellow without blowing out to pure white starbursts
+            yellow_window = (r > 195) & (r < 248) & (g > 165) & (g < 235) & (b < 115) & (~coin_mask)
             train_mask = crimson_train | purple_train | dark_train | yellow_window
             clear_frac = float(track_floor.mean())
             train_frac = float(train_mask.mean())
             non_clear = max(0.0, 1.0 - clear_frac - coin_frac - barrier_strength)
-            train_prob = float(np.clip(1.65 * train_frac + 0.40 * max(0.0, non_clear - 0.40), 0.0, 1.0))
-            if barrier_strength > 0.35:
-                train_prob *= 0.25
+            train_prob = float(np.clip(1.60 * train_frac + 0.35 * max(0.0, non_clear - 0.45), 0.0, 1.0))
+            if barrier_strength > 0.30 or suppress_player:
+                train_prob *= 0.20
 
             grid[lane_idx, d_idx, 0] = train_prob
             grid[lane_idx, d_idx, 1] = float(np.clip(low_bar, 0.0, 1.0))
@@ -194,6 +207,7 @@ def extract_lane_grid(
     return LaneFeatureSummary(
         lane_probs=lane_probs,
         estimated_lane=est_lane,
+        visual_confident=visual_conf,
         guard_close=guard_close,
         grid=grid,
     )

@@ -37,8 +37,8 @@ class SubwayStreamClient:
         observation: SubwayObservationConfig,
         ui: SubwayUIConfig,
         *,
-        swipe_steps: int = 6,
-        swipe_duration_seconds: float = 0.048,
+        swipe_steps: int = 2,
+        swipe_duration_seconds: float = 0.012,
     ) -> None:
         import grpc
         from .. import emulator_proto as ep
@@ -46,7 +46,7 @@ class SubwayStreamClient:
         self.transport = transport
         self.observation = observation
         self.ui = ui
-        self.swipe_steps = max(3, int(swipe_steps))
+        self.swipe_steps = max(2, int(swipe_steps))
         self.swipe_duration_seconds = float(swipe_duration_seconds)
         self._ep = ep
 
@@ -122,7 +122,10 @@ class SubwayStreamClient:
                     if w <= 0 or h <= 0 or len(img.image) != expected:
                         continue
                     rgb = np.frombuffer(img.image, dtype=np.uint8).reshape((h, w, 3)).copy()
-                    obs_chw = preprocess_observation(rgb, self.observation)
+                    # Publish raw rgb immediately at 60 Hz; run resize only on the 30 Hz history cadence
+                    # so latest_frame_age_ms drops by ~2.1 ms and CPU resize work is halved.
+                    need_obs = (not self._history) or ((now - self._last_history_time) >= self._history_period * 0.85)
+                    obs_chw = preprocess_observation(rgb, self.observation) if need_obs else self._history[-1]
                     with self._lock:
                         self._seq += 1
                         self._latest = StreamFrame(
@@ -132,7 +135,7 @@ class SubwayStreamClient:
                             sequence_id=self._seq,
                         )
                         self._timestamps.append(now)
-                        if not self._history or (now - self._last_history_time) >= self._history_period * 0.85:
+                        if need_obs:
                             self._history.append(obs_chw)
                             self._last_history_time = now
                         self._frame_ready.set()
@@ -208,8 +211,14 @@ class SubwayStreamClient:
                 self._last_history_time = self._latest.captured_at
 
     def dispatch_action(self, action: int) -> None:
-        """Queue a non-blocking swipe on the dedicated touch thread (returns in < 0.05 ms)."""
+        """Queue a non-blocking fast_3pt swipe on the touch thread; NOOP drains stale queued swipes."""
         act = int(action)
+        # Always drain any stale unexecuted gesture first (including on NOOP!)
+        while True:
+            try:
+                self._gesture_q.get_nowait()
+            except queue.Empty:
+                break
         if act == SubwayAction.NOOP:
             return
         ui = self.ui
@@ -225,12 +234,6 @@ class SubwayStreamClient:
             item = ("double_tap", ui.hoverboard_tap)
         else:
             raise ValueError(f"Unsupported action: {act}")
-        # Drop any stale unexecuted gesture so the newest decision always wins
-        while True:
-            try:
-                self._gesture_q.get_nowait()
-            except queue.Empty:
-                break
         try:
             self._gesture_q.put_nowait(item)
         except queue.Full:

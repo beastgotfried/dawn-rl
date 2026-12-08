@@ -35,6 +35,7 @@ where = ["src"]
 [tool.setuptools.package-data]
 dawn_rl = ["dashboard_static/*.html", "dashboard_static/*.js", "dashboard_static/*.css"]
 "dawn_rl.emulator_proto" = ["NOTICE.md"]
+"dawn_rl.subway" = ["hud_templates/*.png"]
 
 [tool.pytest.ini_options]
 addopts = "-q"

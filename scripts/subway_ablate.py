@@ -53,7 +53,7 @@ def main() -> int:
         model.eval()
 
     overlay = SubwayOverlayClient()
-    hud_tag = {"noop": "NO-OP test", "bot": "BOT rules", "ckpt": f"CKPT {Path(args.checkpoint or '').stem[-12:]}"}[args.policy]
+    hud_tag = {"noop": "NO-OP test", "bot": "BOT rules", "ckpt": f"CKPT {Path(args.checkpoint or '').stem.replace('checkpoint-', '')[:18]}"}[args.policy]
     rt.start()
     episodes: list[dict] = []
     try:

@@ -34,6 +34,8 @@ class SubwayVisionBot:
         # The camera pans for a few frames after a lane change and the grid is not
         # reliable until it settles, so a second lateral move must wait.
         self._lateral_hold_steps = max(1, lateral_hold_steps or 2 * self._cooldown_steps)
+        # One jump or roll per bar: a second swipe mid-action is wasted or cancels the first.
+        self._vertical_hold_steps = 3 * self._cooldown_steps
         self._steps_since_move = 99
         self._steps_since_lateral = 99
         self._tracked_lane = 1
@@ -61,15 +63,18 @@ class SubwayVisionBot:
         self._steps_since_move += 1
         self._steps_since_lateral += 1
 
-        # 1. Barriers at d=0..2 first, so a real barrier gets a jump or roll, not a dodge into a side train.
-        near_low_bar = float(max(grid[lane, 0, 1], grid[lane, 1, 1], 0.85 * grid[lane, 2, 1]))
-        near_high_bar = float(max(grid[lane, 0, 2], grid[lane, 1, 2], 0.85 * grid[lane, 2, 2]))
-        if near_low_bar >= 0.30 and near_low_bar >= near_high_bar and self._steps_since_move >= self._cooldown_steps:
-            self._steps_since_move = 0
-            return int(SubwayAction.JUMP)
-        if near_high_bar >= 0.30 and near_high_bar > near_low_bar and self._steps_since_move >= self._cooldown_steps:
-            self._steps_since_move = 0
-            return int(SubwayAction.ROLL)
+        # 1. Nearest barrier in the lane: channel 1 says jump, channel 2 says roll. Act about
+        # 0.35 s ahead; earlier the jump ends before the barrier. A jump barrier is located by
+        # its panel base, which is lower on the screen than a bar at the same distance.
+        bar_depths = np.flatnonzero((grid[lane, :, 1] >= 0.5) | (grid[lane, :, 2] >= 0.5))
+        if bar_depths.size:
+            depth = int(bar_depths[0])
+            must_jump = grid[lane, depth, 1] >= grid[lane, depth, 2]
+            if depth <= (2 if must_jump else 3):
+                if self._steps_since_move >= self._vertical_hold_steps:
+                    self._steps_since_move = 0
+                    return int(SubwayAction.JUMP if must_jump else SubwayAction.ROLL)
+                return int(SubwayAction.NOOP)
 
         # 2. Train within d=0..2 of the current lane -> move only to an adjacent lane that is
         # clear beside the runner and open for longer than the current lane. Otherwise stay:

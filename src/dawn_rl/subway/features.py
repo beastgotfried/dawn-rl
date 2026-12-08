@@ -130,6 +130,61 @@ def _ramp_extent(
     return None
 
 
+_BARRIER_SCAN_TOP_Y = 400
+_BARRIER_SCAN_BOTTOM_Y = 692
+_BARRIER_MIN_BAR_PX = 6
+_BARRIER_JOIN_GAP_PX = 14
+
+
+def _barrier_in_lane(rgb: np.ndarray, lane_idx: int, cam_offset: float) -> tuple[int, bool] | None:
+    """Return (bar bottom row in 1200-row units, must_jump) for the nearest barrier in a lane.
+
+    The striped bar faces the runner in shadow: measured dark red about (140, 3, 10) next to
+    lavender about (158, 134, 166), not white. A bar with the bright chevron panel directly
+    below it is a solid low barrier: jump. A bar with open space below it: roll under.
+    """
+    h, w, _ = rgb.shape
+    scale = h / 1200.0
+    y_start = int(round(_BARRIER_SCAN_TOP_Y * scale))
+    y_end = int(round(_BARRIER_SCAN_BOTTOM_Y * scale))
+    band = max(2, int(round(_RAMP_SCAN_BAND_PX * scale)))
+    bar_parts: list[np.ndarray] = []
+    panel_parts: list[np.ndarray] = []
+    for y0 in range(y_start, y_end, band):
+        y1 = min(y_end, y0 + band)
+        x0, x1 = _lane_x_bounds(lane_idx, 0.5 * (y0 + y1), cam_offset, width=w, height=h)
+        margin = (x1 - x0) // 3  # the side-lane columns sit up to a third of a lane off the track
+        strip = rgb[y0:y1, max(0, x0 - margin) : min(w, x1 + margin)].astype(np.int16)
+        r, g, b = strip[:, :, 0], strip[:, :, 1], strip[:, :, 2]
+        red = ((r >= 115) & (g <= 45) & (b <= 55) & (r - g >= 90)).mean(axis=1)
+        lavender = (
+            (r >= 140) & (r <= 190) & (g >= 115) & (g <= 155) & (b >= 145) & (b <= 190) & (r - g >= 12)
+        ).mean(axis=1)
+        white = ((r >= 190) & (g >= 185) & (b >= 205)).mean(axis=1)
+        bar_parts.append((red >= 0.18) & (lavender >= 0.10))
+        panel_parts.append((red >= 0.12) & (white >= 0.18))
+    panel = np.concatenate(panel_parts)
+    striped = np.concatenate(bar_parts) | panel
+    min_bar = max(2, int(round(_BARRIER_MIN_BAR_PX * scale)))
+    if int(striped.sum()) < min_bar:
+        return None
+    # Join the bar and its panel across the few plain rows between them.
+    gap = max(1, int(round(_BARRIER_JOIN_GAP_PX * scale)))
+    rows = np.flatnonzero(striped)
+    breaks = np.flatnonzero(np.diff(rows) > gap)
+    starts = np.concatenate(([0], breaks + 1))
+    stops = np.concatenate((breaks, [rows.size - 1]))
+    runs = [(int(rows[i]), int(rows[j]) + 1) for i, j in zip(starts, stops) if rows[j] - rows[i] + 1 >= min_bar]
+    if not runs:
+        return None
+    top, bottom = runs[-1]
+    # The part nearest the ground decides: chevron panel means a solid low barrier (jump);
+    # a bare bar on posts means open space below it (roll). A coin can hide part of a panel.
+    lowest_third = panel[bottom - max(min_bar, (bottom - top) // 3) : bottom]
+    must_jump = float(lowest_third.mean()) >= 0.3
+    return int(round((y_start + bottom) / scale)), bool(must_jump)
+
+
 def estimate_player_lane_and_guard(
     rgb: np.ndarray,
     *,
@@ -230,21 +285,6 @@ def extract_lane_grid(
                 if transitions >= 0.008 or (red_frac >= 0.14 and white_frac >= 0.14):
                     barrier_strength = min(1.0, 4.5 * min(red_frac, white_frac) + 12.0 * float(transitions))
 
-            low_bar = 0.0
-            high_bar = 0.0
-            if barrier_strength > 0.10:
-                ph = patch.shape[0]
-                mid_row = max(1, ph // 2)
-                stripe = bright_red | pure_white
-                top_s = float(stripe[:mid_row].mean())
-                bot_s = float(stripe[mid_row:].mean())
-                if top_s > bot_s * 1.25:
-                    high_bar = barrier_strength
-                    low_bar = 0.20 * barrier_strength
-                else:
-                    low_bar = barrier_strength
-                    high_bar = 0.20 * barrier_strength
-
             # 3. Clear rail-bed floor vs solid train body (excluding bright pickup starbursts)
             mx = np.maximum(np.maximum(r, g), b)
             mn = np.minimum(np.minimum(r, g), b)
@@ -270,9 +310,18 @@ def extract_lane_grid(
                 train_prob *= 0.20
 
             grid[lane_idx, d_idx, 0] = train_prob
-            grid[lane_idx, d_idx, 1] = float(np.clip(low_bar, 0.0, 1.0))
-            grid[lane_idx, d_idx, 2] = float(np.clip(high_bar, 0.0, 1.0))
             grid[lane_idx, d_idx, 3] = float(np.clip(coin_frac * 5.0, 0.0, 1.0))
+
+    # Channels 1 and 2 mean "jump this" and "roll under this" for the nearest bar in the lane.
+    for lane_idx in range(NUM_LANES):
+        barrier = _barrier_in_lane(rgb, lane_idx, cam_offset)
+        if barrier is None or barrier[0] <= _DEPTH_BANDS_540x1200[-1][0]:
+            continue
+        bar_bottom, must_jump = barrier
+        d_bar = next(d for d, (band_top, _) in enumerate(_DEPTH_BANDS_540x1200) if bar_bottom > band_top)
+        grid[lane_idx, d_bar, 1 if must_jump else 2] = 1.0
+        # The bar, its posts and its panel are dark red and would also read as a train.
+        grid[lane_idx, max(0, d_bar - 2) : d_bar + 1, 0] *= 0.20
 
     for lane_idx in range(NUM_LANES):
         extent = _ramp_extent(rgb, lane_idx, cam_offset, own_lane=lane_idx == proj_lane)

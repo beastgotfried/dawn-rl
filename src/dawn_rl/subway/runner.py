@@ -23,7 +23,13 @@ from .learner import SubwayPPOConfig, SubwayPPOLearner, SubwayRolloutBatch, trai
 from .overlay import SubwayOverlayClient
 from .policy import SubwayImpalaActorCritic, SubwayPolicyConfig, lane_action_mask, load_subway_checkpoint
 from .stream import SubwayStreamClient
-from .vision import SubwayScreenDetector, SubwayScreenState, find_close_button
+from .vision import (
+    TAP_TO_CONTINUE_XY_540x1200,
+    SubwayScreenDetector,
+    SubwayScreenState,
+    find_close_button,
+    sees_tap_to_continue,
+)
 from .vision_debug import render_vision, write_jpeg_atomic
 
 
@@ -433,9 +439,12 @@ class SubwayLiveRuntime:
                 # Unknown screen: close a menu or popup only through a close button that is
                 # seen on the frame; with none in view, this is the start screen.
                 close = find_close_button(frame.rgb)
+                scale = self.config.transport.display_width / frame.rgb.shape[1]
                 if close is not None:
-                    scale = self.config.transport.display_width / frame.rgb.shape[1]
                     self.stream.tap_sync(int(close[0] * scale), int(close[1] * scale))
+                elif sees_tap_to_continue(frame.rgb):
+                    x, y = TAP_TO_CONTINUE_XY_540x1200
+                    self.stream.tap_sync(int(x * frame.rgb.shape[1] / 540 * scale), int(y * frame.rgb.shape[0] / 1200 * scale))
                 else:
                     self.stream.tap_sync(*ui.title_play_tap)
                 time.sleep(0.55)

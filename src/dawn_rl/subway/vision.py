@@ -172,3 +172,21 @@ def find_close_button(rgb: np.ndarray) -> tuple[int, int] | None:
         if red_fill >= 0.35 and 0.08 <= white <= 0.40:
             return x0 + (left + right) // 2, y0 + (top + bottom) // 2
     return None
+
+
+TAP_TO_CONTINUE_XY_540x1200 = (270, 1152)
+
+
+def sees_tap_to_continue(rgb: np.ndarray) -> bool:
+    """True on a reward screen that shows the light-blue TAP TO CONTINUE line at the bottom.
+
+    Measured on the live screen: text pixels about (109, 195, 248) cover 18% of the line
+    and the dark-blue background about (4, 80, 161) covers 77% of it.
+    """
+    height, width, _ = rgb.shape
+    sx, sy = width / 540.0, height / 1200.0
+    line = rgb[int(1135 * sy) : int(1170 * sy), int(150 * sx) : int(390 * sx)].astype(np.int16)
+    r, g, b = line[:, :, 0], line[:, :, 1], line[:, :, 2]
+    text = ((b > 230) & (g > 170) & (g < 235) & (r > 60) & (r < 140)).mean()
+    background = ((b > 120) & (b < 200) & (g > 60) & (g < 130) & (r < 40)).mean()
+    return bool(text >= 0.08 and background >= 0.50)

@@ -579,3 +579,13 @@ def test_keyboard_server_queues_keys_in_order_and_drops_old_ones() -> None:
         assert server.stop_requested.is_set()
     finally:
         server.stop()
+
+
+def test_tap_to_continue_line_is_seen_only_on_the_reward_screen() -> None:
+    from dawn_rl.subway.vision import find_close_button, sees_tap_to_continue
+
+    reward = _menu_frame("tap_to_continue_rows1120.png", 1120)
+    assert sees_tap_to_continue(reward) is True
+    assert find_close_button(reward) is None
+    assert sees_tap_to_continue(_menu_frame("characters_menu_rows1080.png", 1080)) is False
+    assert sees_tap_to_continue(np.zeros((1200, 540, 3), dtype=np.uint8)) is False

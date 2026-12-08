@@ -223,7 +223,7 @@ class SubwayHudReader:
 
 
 class HudDeltaTracker:
-    """Accept only complete, plausible transitions between two HUD readings."""
+    """Track plausible per-field deltas independently for score and coins."""
 
     def __init__(self) -> None:
         self._score: int | None = None
@@ -233,18 +233,30 @@ class HudDeltaTracker:
         self._score = None
         self._coins = None
 
-    def update(self, reading: HudReading) -> tuple[int, int]:
-        if reading.score is None or reading.coins is None:
-            return 0, 0
-        if self._score is None or self._coins is None:
-            self._score = reading.score
-            self._coins = reading.coins
-            return 0, 0
+    @property
+    def last_score(self) -> int | None:
+        return self._score
 
-        score_delta = reading.score - self._score
-        coin_delta = reading.coins - self._coins
-        if not 0 <= score_delta <= 500 or not 0 <= coin_delta <= 20:
-            return 0, 0
-        self._score = reading.score
-        self._coins = reading.coins
+    @property
+    def last_coins(self) -> int | None:
+        return self._coins
+
+    @staticmethod
+    def _update_field(
+        previous: int | None,
+        current: int | None,
+        max_delta: int,
+    ) -> tuple[int | None, int]:
+        if current is None:
+            return previous, 0
+        if previous is None:
+            return current, 0
+        delta = current - previous
+        if delta < 0 or delta > max_delta:
+            return previous, 0
+        return current, delta
+
+    def update(self, reading: HudReading) -> tuple[int, int]:
+        self._score, score_delta = self._update_field(self._score, reading.score, 500)
+        self._coins, coin_delta = self._update_field(self._coins, reading.coins, 20)
         return score_delta, coin_delta

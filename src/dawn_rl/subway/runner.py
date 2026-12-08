@@ -17,6 +17,7 @@ import torch
 from .config import SubwayEnvConfig, SubwayRewardConfig
 from .env import ACTION_NAMES, SubwayAction
 from .features import extract_lane_grid, pack_feature_vector
+from .hud import HudDeltaTracker, SubwayHudReader
 from .imitation import HumanSwipeListener, SubwayVisionBot
 from .learner import SubwayPPOConfig, SubwayPPOLearner, SubwayRolloutBatch, train_dawn_bc
 from .overlay import SubwayOverlayClient
@@ -129,6 +130,11 @@ def compute_step_reward(
         if len(recent) >= 2 and recent[-1] != action and recent[-2] == action:
             flapping = float(config.flapping_penalty)
     return float(alive + action_cost + flapping)
+
+
+def compute_coin_reward(config: SubwayRewardConfig, coin_delta: int) -> float:
+    """Return the clipped coin reward for a single control tick."""
+    return float(min(config.coin_reward_max_per_step, config.coin_reward * max(0, coin_delta)))
 
 
 def backdate_crash(
@@ -298,6 +304,8 @@ class SubwayLiveRuntime:
             ref_width=config.transport.capture_width,
             ref_height=config.transport.capture_height,
         )
+        self.hud = SubwayHudReader()
+        self.hud_tracker = HudDeltaTracker()
         self.lane_tracker = LaneTracker()
         self._jump_timer = 0.0
         self._roll_timer = 0.0
@@ -318,6 +326,11 @@ class SubwayLiveRuntime:
     def close(self) -> None:
         if self._owns_stream:
             self.stream.close()
+
+    def hud_step(self, rgb: np.ndarray) -> tuple[int, int]:
+        """Read the HUD and return the plausible (score_delta, coin_delta)."""
+        reading = self.hud.read(rgb)
+        return self.hud_tracker.update(reading)
 
     def _encode_telemetry(self, rgb: np.ndarray, *, now: float | None = None) -> np.ndarray:
         summary = extract_lane_grid(
@@ -390,6 +403,7 @@ class SubwayLiveRuntime:
                 time.sleep(self.config.control.intro_settle_seconds)
             self.stream.reset_history()
             self.lane_tracker.reset()
+            self.hud_tracker.reset()
             self._jump_timer = 0.0
             self._roll_timer = 0.0
             self._prev_action = int(SubwayAction.NOOP)
@@ -701,10 +715,14 @@ def _cmd_train(args: argparse.Namespace) -> int:
 
                     frame, next_screen = rt.stream.latest()
                     crashed = rt.detector.classify(frame.rgb).state != SubwayScreenState.GAMEPLAY
+                    coin_delta = 0
+                    if not crashed:
+                        _, coin_delta = rt.hud_step(frame.rgb)
                     episode_steps += 1
                     episode_counts[ACTION_NAMES[action]] += 1
                     truncated = not crashed and episode_steps >= args.max_episode_steps
                     reward = rt._step_reward(action, episode_steps, False)
+                    reward += compute_coin_reward(cfg.reward, coin_delta)
 
                     next_telemetry: np.ndarray | None = None
                     next_value = 0.0
@@ -742,6 +760,8 @@ def _cmd_train(args: argparse.Namespace) -> int:
                         survivals.append(survival)
                         median_10 = statistics.median(survivals[-10:])
                         best = max(survivals)
+                        score = rt.hud_tracker.last_score
+                        coins = rt.hud_tracker.last_coins
                         record = {
                             "event": "episode",
                             "episode": episode_number,
@@ -750,6 +770,8 @@ def _cmd_train(args: argparse.Namespace) -> int:
                             "training_steps": len(episode),
                             "survival_seconds": round(survival, 2),
                             "return": round(float(sum(episode.rewards)), 3),
+                            "score": score,
+                            "coins": coins,
                             "med10_survival": round(median_10, 2),
                             "best_survival": round(best, 2),
                             "actions": episode_counts,
@@ -759,7 +781,8 @@ def _cmd_train(args: argparse.Namespace) -> int:
                         print(
                             f"[ep {episode_number:4d} | upd {update_number:2d}] steps={episode_steps:4d} "
                             f"surv={survival:5.2f}s ret={record['return']:6.2f} "
-                            f"med10={median_10:5.2f}s best={best:5.2f}s actions={episode_counts}",
+                            f"med10={median_10:5.2f}s best={best:5.2f}s "
+                            f"score={score} coins={coins} actions={episode_counts}",
                             flush=True,
                         )
                         if truncated:
@@ -848,12 +871,15 @@ def _cmd_eval(args: argparse.Namespace) -> int:
                 frame, screen = rt.stream.latest()
                 if rt.detector.classify(frame.rgb).state != SubwayScreenState.GAMEPLAY:
                     break
+                rt.hud_step(frame.rgb)
                 telemetry = rt._encode_telemetry(frame.rgb)
                 steps += 1
             survival = time.monotonic() - start
             survivals.append(survival)
-            episodes_out.append({"episode": episode, "steps": steps, "survival_seconds": round(survival, 2), "actions": counts})
-            print(f"[eval ep {episode}/{args.episodes}] steps={steps:4d} surv={survival:5.2f}s actions={counts}", flush=True)
+            score = rt.hud_tracker.last_score
+            coins = rt.hud_tracker.last_coins
+            episodes_out.append({"episode": episode, "steps": steps, "survival_seconds": round(survival, 2), "score": score, "coins": coins, "actions": counts})
+            print(f"[eval ep {episode}/{args.episodes}] steps={steps:4d} surv={survival:5.2f}s score={score} coins={coins} actions={counts}", flush=True)
     finally:
         overlay.close()
         rt.close()

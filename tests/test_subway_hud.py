@@ -110,32 +110,33 @@ def test_delta_tracker_ignores_incomplete_readings() -> None:
     tracker = HudDeltaTracker()
     tracker.update(_reading(100, 10))
 
-    assert tracker.update(_reading(None, 11)) == (0, 0)
-    assert tracker.update(_reading(104, None)) == (0, 0)
+    assert tracker.update(_reading(None, 11)) == (0, 1)
+    assert tracker.update(_reading(104, None)) == (4, 0)
     assert tracker.update(_reading(None, None)) == (0, 0)
-    assert tracker.update(_reading(105, 12)) == (5, 2)
+    assert tracker.update(_reading(105, 12)) == (1, 1)
 
 
 @pytest.mark.parametrize(
-    ("bad_reading", "next_reading", "expected"),
+    ("bad_reading", "expected_bad", "next_reading", "expected_next"),
     [
-        (_reading(99, 10), _reading(105, 12), (5, 2)),
-        (_reading(105, 9), _reading(105, 12), (5, 2)),
-        (_reading(601, 10), _reading(105, 12), (5, 2)),
-        (_reading(105, 31), _reading(105, 12), (5, 2)),
+        (_reading(99, 10), (0, 0), _reading(105, 12), (5, 2)),
+        (_reading(105, 9), (5, 0), _reading(105, 12), (0, 2)),
+        (_reading(601, 10), (0, 0), _reading(105, 12), (5, 2)),
+        (_reading(105, 31), (5, 0), _reading(105, 12), (0, 2)),
     ],
     ids=["negative_score", "negative_coins", "score_jump", "coin_jump"],
 )
 def test_delta_tracker_rejects_implausible_transitions(
     bad_reading: HudReading,
+    expected_bad: tuple[int, int],
     next_reading: HudReading,
-    expected: tuple[int, int],
+    expected_next: tuple[int, int],
 ) -> None:
     tracker = HudDeltaTracker()
     tracker.update(_reading(100, 10))
 
-    assert tracker.update(bad_reading) == (0, 0)
-    assert tracker.update(next_reading) == expected
+    assert tracker.update(bad_reading) == expected_bad
+    assert tracker.update(next_reading) == expected_next
 
 
 def test_delta_tracker_accepts_jump_boundaries() -> None:
@@ -145,12 +146,37 @@ def test_delta_tracker_accepts_jump_boundaries() -> None:
     assert tracker.update(_reading(600, 30)) == (500, 20)
 
 
-def test_delta_tracker_reset_clears_the_baseline() -> None:
+def test_delta_tracker_tracks_score_and_coins_independently() -> None:
     tracker = HudDeltaTracker()
     tracker.update(_reading(100, 10))
-    tracker.update(_reading(105, 12))
+
+    # Coins unreadable for several steps while score keeps counting.
+    assert tracker.update(_reading(110, None)) == (10, 0)
+    assert tracker.update(_reading(120, None)) == (10, 0)
+    assert tracker.update(_reading(130, None)) == (10, 0)
+
+    # Score unreadable for several steps while coins keep counting.
+    assert tracker.update(_reading(None, 15)) == (0, 5)
+    assert tracker.update(_reading(None, 18)) == (0, 3)
+
+    # Both fields readable again.
+    assert tracker.update(_reading(140, 20)) == (10, 2)
+    assert tracker.last_score == 140
+    assert tracker.last_coins == 20
+
+
+def test_delta_tracker_exposes_last_values_and_reset() -> None:
+    tracker = HudDeltaTracker()
+
+    assert tracker.last_score is None
+    assert tracker.last_coins is None
+
+    tracker.update(_reading(100, 10))
+    assert tracker.last_score == 100
+    assert tracker.last_coins == 10
 
     tracker.reset()
-
+    assert tracker.last_score is None
+    assert tracker.last_coins is None
     assert tracker.update(_reading(500, 50)) == (0, 0)
     assert tracker.update(_reading(505, 51)) == (5, 1)

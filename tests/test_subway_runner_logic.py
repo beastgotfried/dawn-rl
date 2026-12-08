@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 from collections import deque
+from pathlib import Path
 import queue
 
+import cv2
 import numpy as np
 import pytest
 import torch
@@ -25,11 +27,31 @@ from dawn_rl.subway.runner import (
     _validate_checkpoint_observation,
     backdate_crash,
     build_parser,
+    compute_coin_reward,
     compute_step_reward,
     observation_metadata,
     observation_metadata_mismatches,
 )
 from dawn_rl.subway.stream import SubwayStreamClient
+
+
+FIXTURE_DIR = Path(__file__).with_name("fixtures") / "subway_hud"
+CROP_X = 394
+CROP_Y = 87
+CROP_WIDTH = 134
+CROP_HEIGHT = 90
+
+
+def _load_fixture(path: Path) -> np.ndarray:
+    bgr = cv2.imread(str(path), cv2.IMREAD_COLOR)
+    assert bgr is not None, path
+    assert bgr.shape == (CROP_HEIGHT, CROP_WIDTH, 3)
+    frame = np.zeros((1200, 540, 3), dtype=np.uint8)
+    frame[
+        CROP_Y : CROP_Y + CROP_HEIGHT,
+        CROP_X : CROP_X + CROP_WIDTH,
+    ] = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+    return frame
 
 
 def test_lane_tracker_lock_reconcile_and_clamping() -> None:
@@ -260,3 +282,53 @@ def test_control_and_ppo_cli_defaults() -> None:
     assert args.critic_learning_rate == pytest.approx(5e-4)
     assert args.gamma == pytest.approx(0.99)
     assert args.entropy_coef == pytest.approx(0.001)
+
+
+def test_compute_coin_reward_zero_when_disabled() -> None:
+    config = SubwayRewardConfig(coin_reward=0.0, coin_reward_max_per_step=0.10)
+    assert compute_coin_reward(config, 5) == pytest.approx(0.0)
+
+
+def test_compute_coin_reward_linear_region() -> None:
+    config = SubwayRewardConfig(coin_reward=0.02, coin_reward_max_per_step=0.10)
+    assert compute_coin_reward(config, 3) == pytest.approx(0.06)
+    assert compute_coin_reward(config, 5) == pytest.approx(0.10)
+
+
+def test_compute_coin_reward_caps_at_max() -> None:
+    config = SubwayRewardConfig(coin_reward=0.02, coin_reward_max_per_step=0.10)
+    assert compute_coin_reward(config, 10) == pytest.approx(0.10)
+
+
+def test_compute_coin_reward_negative_delta_gives_zero() -> None:
+    config = SubwayRewardConfig(coin_reward=0.02, coin_reward_max_per_step=0.10)
+    assert compute_coin_reward(config, -3) == pytest.approx(0.0)
+
+
+def test_hud_step_reports_exact_coin_delta(monkeypatch: pytest.MonkeyPatch) -> None:
+    class FakeStream:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            pass
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr("dawn_rl.subway.runner.SubwayStreamClient", FakeStream)
+    config = SubwayEnvConfig()
+    rt = SubwayLiveRuntime(config)
+
+    frame0 = _load_fixture(FIXTURE_DIR / "run01_001_s000000_c0.png")
+    frame1 = _load_fixture(FIXTURE_DIR / "run01_030_s000035_c2.png")
+
+    assert rt.hud_step(frame0) == (0, 0)
+    assert rt.hud_step(frame1) == (35, 2)
+    assert rt.hud_tracker.last_score == 35
+    assert rt.hud_tracker.last_coins == 2
+
+    rt.close()
+
+
+def test_shipped_config_parses_coin_reward() -> None:
+    config = SubwayEnvConfig.from_file("configs/subway/subway-surfers-android-v1.json")
+    assert config.reward.coin_reward == pytest.approx(0.02)
+    assert config.reward.coin_reward_max_per_step == pytest.approx(0.10)

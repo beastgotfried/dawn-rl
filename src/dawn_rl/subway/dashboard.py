@@ -34,7 +34,7 @@ small{color:#8fa3c8}
 <div class="key" style="margin-top:8px"><span><i class="dot" style="background:#3cdc78"></i>open</span>
 <span><i class="dot" style="background:#ff4646"></i>train</span><span><i class="dot" style="background:#ffd700"></i>J jump</span>
 <span><i class="dot" style="background:#00dcff"></i>R roll</span><span><i class="dot" style="border:2px solid #ffaa00;width:6px;height:6px"></i>coins</span></div>
-<small>White line: the lane the agent thinks it is in. Corner picture: the low-resolution input of the network.</small></div>
+<small>White line: the lane the agent thinks it is in. Corner picture: the low-resolution input of the network.<br>The agent gets 60 frames per second and decides 10 times per second. This picture shows one frame per decision at most.</small></div>
 <div class="col"><div class="tiles" id="tiles"></div>
 <h3>SURVIVAL PER EPISODE (seconds) <small id="survkey"></small></h3><canvas id="surv"></canvas>
 <h3>PPO UPDATES <small>entropy (green), explained variance (blue), KL x10 (orange)</small></h3><canvas id="ppo"></canvas>
@@ -61,7 +61,7 @@ async function tick(){let s;try{s=await (await fetch('/api/state')).json()}catch
  c=$('ppo');g=prep(c);m=axes(g,c,-0.2,1);if(up.length){line(g,m,up.map(u=>u.entropy),'#4ade80');line(g,m,up.map(u=>u.explained_variance_before),'#60a5fa');line(g,m,up.map(u=>10*(u.epoch_exact_kls.slice(-1)[0]||0)),'#fb923c')}else{g.fillStyle='#8fa3c8';g.fillText('no PPO update yet',60,40)}
  c=$('bc');g=prep(c);m=axes(g,c,0,1);const bc=s.bc;if(bc.length){const n=bc[0].epochs;line(g,m,bc.map(e=>e.val_accuracy),'#60a5fa',n);line(g,m,bc.map(e=>e.val_non_noop_accuracy),'#facc15',n);const e=bc[bc.length-1];g.fillStyle='#d2def5';g.fillText(`epoch ${e.epoch}/${e.epochs}  train loss ${e.train_loss}  val loss ${e.val_loss}  acc ${e.val_accuracy}  swipes ${e.val_non_noop_accuracy}`,48,c.clientHeight-6)}else{g.fillStyle='#8fa3c8';g.fillText('no BC epoch finished yet',60,40)}
  $('log').textContent=s.pipeline_log.join('\\n');hasVision=s.vision_age_seconds!=null;$('age').textContent=s.vision_age_seconds==null?'(no picture yet)':s.vision_age_seconds>3?`(stale ${Math.round(s.vision_age_seconds)} s - no live run)`:'(live)'}
-let hasVision=false;setInterval(tick,2000);tick();setInterval(()=>{if(hasVision)$('vision').src='/vision.jpg?'+Date.now()},400);
+let hasVision=false;setInterval(tick,2000);tick();setInterval(()=>{if(hasVision)$('vision').src='/vision.jpg?'+Date.now()},100);
 </script></body></html>"""
 
 

@@ -294,7 +294,6 @@ class SubwayLiveRuntime:
     ) -> None:
         self.config = config
         self._vision_path = Path(vision_path) if vision_path else None
-        self._vision_tick = 0
         self.control_hz = float(control_hz)
         self.control_period = 1.0 / self.control_hz
         self._owns_stream = stream is None
@@ -350,15 +349,13 @@ class SubwayLiveRuntime:
             time.monotonic() if now is None else now,
         )
         if self._vision_path is not None:
-            # Every second tick: about 5 pictures per second for the host dashboard.
-            self._vision_tick += 1
-            if self._vision_tick % 2 == 0:
-                _, stack = self.stream.latest()
-                newest = np.transpose(stack[-3:], (1, 2, 0)) if stack.shape[0] >= 3 else stack[-1]
-                write_jpeg_atomic(
-                    self._vision_path,
-                    render_vision(rgb, summary, self._tracked_lane, model_input=newest),
-                )
+            # One picture per control tick (about 1.2 ms) for the host dashboard.
+            _, stack = self.stream.latest()
+            newest = np.transpose(stack[-3:], (1, 2, 0)) if stack.shape[0] >= 3 else stack[-1]
+            write_jpeg_atomic(
+                self._vision_path,
+                render_vision(rgb, summary, self._tracked_lane, model_input=newest),
+            )
         lane_probs = (
             1.0 if self._tracked_lane == 0 else 0.0,
             1.0 if self._tracked_lane == 1 else 0.0,

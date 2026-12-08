@@ -23,16 +23,11 @@ from .learner import SubwayPPOConfig, SubwayPPOLearner, SubwayRolloutBatch, trai
 from .overlay import SubwayOverlayClient
 from .policy import SubwayImpalaActorCritic, SubwayPolicyConfig, lane_action_mask, load_subway_checkpoint
 from .stream import SubwayStreamClient
-from .vision import SubwayScreenDetector, SubwayScreenState
+from .vision import SubwayScreenDetector, SubwayScreenState, find_close_button
 from .vision_debug import render_vision, write_jpeg_atomic
 
 
 DEFAULT_VISION_PATH = "artifacts/subway-live/vision.jpg"
-
-# Taps tried in turn on a screen that the detector does not know (device pixels):
-# bottom close button, "Tap to Play", and the close X of the "Score Blast" offer card.
-# Each one closes or starts something; none of them accepts an offer or spends an item.
-_UNKNOWN_SCREEN_TAPS: tuple[tuple[int, int], ...] = ((540, 2320), (320, 1980), (990, 634))
 
 _OBSERVATION_METADATA_KEYS = (
     "control_hz",
@@ -413,7 +408,6 @@ class SubwayLiveRuntime:
         """Navigate menus into gameplay; settle and reset only after a fresh navigation."""
         ui = self.config.ui
         deadline = time.monotonic() + timeout_seconds
-        fallback = 0
         navigated = False
         while True:
             frame, _ = self.stream.latest()
@@ -436,9 +430,14 @@ class SubwayLiveRuntime:
                 self.stream.tap_sync(*ui.revive_skip_tap)
                 time.sleep(0.40)
             else:
-                taps = (*_UNKNOWN_SCREEN_TAPS, tuple(ui.modal_close_tap))
-                self.stream.tap_sync(*taps[fallback % len(taps)])
-                fallback += 1
+                # Unknown screen: close a menu or popup only through a close button that is
+                # seen on the frame; with none in view, this is the start screen.
+                close = find_close_button(frame.rgb)
+                if close is not None:
+                    scale = self.config.transport.display_width / frame.rgb.shape[1]
+                    self.stream.tap_sync(int(close[0] * scale), int(close[1] * scale))
+                else:
+                    self.stream.tap_sync(*ui.title_play_tap)
                 time.sleep(0.55)
 
         if navigated:

@@ -470,17 +470,44 @@ def test_shipped_config_has_a_stumble_penalty() -> None:
         SubwayRewardConfig(stumble_penalty=0.1)
 
 
-def test_unknown_screen_taps_include_the_offer_card_close_button() -> None:
+def _menu_frame(name: str, top: int, left: int = 0) -> np.ndarray:
+    from PIL import Image
+
+    crop = np.asarray(Image.open(Path(__file__).with_name("fixtures") / "subway_menu" / name).convert("RGB"), dtype=np.uint8)
+    frame = np.zeros((1200, 540, 3), dtype=np.uint8)
+    frame[top : top + crop.shape[0], left : left + crop.shape[1]] = crop
+    return frame
+
+
+def test_close_button_is_found_on_a_menu_and_not_on_the_home_screen() -> None:
+    from dawn_rl.subway.vision import find_close_button
+
+    found = find_close_button(_menu_frame("characters_menu_rows1080.png", 1080))
+    assert found is not None
+    assert abs(found[0] - 270) <= 4 and abs(found[1] - 1165) <= 6
+    # The home screen has red notification badges in the same window; none is a close button.
+    assert find_close_button(_menu_frame("home_right_edge_rows150_cols400.png", 150, 400)) is None
+    assert find_close_button(np.zeros((1200, 540, 3), dtype=np.uint8)) is None
+
+
+def test_unknown_screen_is_left_only_through_a_seen_close_button_or_tap_to_play() -> None:
     from types import SimpleNamespace
 
+    import dawn_rl.subway.runner as runner_module
     from dawn_rl.subway.vision import ScreenReading, SubwayScreenState
 
     taps: list[tuple[int, int]] = []
-    frame = SimpleNamespace(rgb=np.zeros((1200, 540, 3), dtype=np.uint8))
+    frames = iter([
+        _menu_frame("characters_menu_rows1080.png", 1080),          # a menu: close it
+        _menu_frame("home_right_edge_rows150_cols400.png", 150, 400),  # home: tap to play
+        np.zeros((1200, 540, 3), dtype=np.uint8),
+        np.zeros((1200, 540, 3), dtype=np.uint8),
+    ])
+    current = {"rgb": None}
 
     class FakeStream:
         def latest(self):
-            return frame, np.zeros((12, 120, 84), dtype=np.uint8)
+            return SimpleNamespace(rgb=current["rgb"]), np.zeros((12, 120, 84), dtype=np.uint8)
 
         def tap_sync(self, x: int, y: int) -> None:
             taps.append((x, y))
@@ -491,27 +518,35 @@ def test_unknown_screen_taps_include_the_offer_card_close_button() -> None:
         def close(self) -> None:
             pass
 
-    def reading(state: SubwayScreenState) -> ScreenReading:
+    states = iter([SubwayScreenState.TITLE, SubwayScreenState.TITLE, SubwayScreenState.GAMEPLAY])
+
+    def classify(_rgb):
+        state = next(states)
         return ScreenReading(
             state=state,
             pause_blue_fraction=0.4 if state == SubwayScreenState.GAMEPLAY else 0.0,
-            pause_white_fraction=0.2,
-            play_green_fraction=0.0,
-            revive_white_fraction=0.0,
-            high_score_orange_fraction=0.0,
+            pause_white_fraction=0.2, play_green_fraction=0.0, revive_white_fraction=0.0, high_score_orange_fraction=0.0,
         )
 
     config = SubwayEnvConfig(control=SubwayControlConfig(intro_settle_seconds=0.0))
     runtime = SubwayLiveRuntime(config, stream=FakeStream(), vision_path=None)
-    states = iter([SubwayScreenState.TITLE] * 4 + [SubwayScreenState.GAMEPLAY])
-    runtime.detector = SimpleNamespace(classify=lambda _rgb: reading(next(states)))
-    import dawn_rl.subway.runner as runner_module
+    runtime.detector = SimpleNamespace(classify=classify)
+    original_latest = FakeStream.latest
 
+    def latest_and_advance(self):
+        if current["rgb"] is None or len(taps) != latest_and_advance.seen:
+            current["rgb"] = next(frames)
+            latest_and_advance.seen = len(taps)
+        return original_latest(self)
+
+    latest_and_advance.seen = -1
+    FakeStream.latest = latest_and_advance
     original_sleep = runner_module.time.sleep
     runner_module.time.sleep = lambda _seconds: None
     try:
         runtime.wait_for_gameplay()
     finally:
         runner_module.time.sleep = original_sleep
-    assert taps[:3] == [(540, 2320), (320, 1980), (990, 634)]
-    assert taps[3] == tuple(config.ui.modal_close_tap)
+    assert len(taps) == 2
+    assert abs(taps[0][0] - 540) <= 8 and abs(taps[0][1] - 2330) <= 12  # the seen close button
+    assert taps[1] == tuple(config.ui.title_play_tap)                    # no blind tap elsewhere

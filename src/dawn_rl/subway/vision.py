@@ -135,3 +135,40 @@ def preprocess_observation(rgb: np.ndarray, config: SubwayObservationConfig) -> 
 def compute_frame_motion(prev_obs: np.ndarray, curr_obs: np.ndarray) -> float:
     """Mean absolute pixel delta in [0, 255] between two single-frame observations."""
     return float(np.abs(curr_obs.astype(np.int16) - prev_obs.astype(np.int16)).mean())
+
+
+# Search windows for the red round close button, in 540x1200 capture pixels (x0, y0, x1, y1):
+# the top-right corner of a popup card, and the bottom centre of a full-screen menu.
+_CLOSE_BUTTON_WINDOWS: tuple[tuple[int, int, int, int], ...] = ((440, 170, 540, 540), (220, 1105, 320, 1200))
+
+
+def find_close_button(rgb: np.ndarray) -> tuple[int, int] | None:
+    """Return the centre of a visible red close button in frame pixels, or None.
+
+    The button is a red disc (measured RGB about (183, 61, 60)) with a white cross, 42 to
+    57 pixels wide at 540x1200. Red notification badges are at most 37 pixels wide, so the
+    size test rejects them. Menus are closed only through this button, never by a blind tap.
+    """
+    height, width, _ = rgb.shape
+    sx, sy = width / 540.0, height / 1200.0
+    for wx0, wy0, wx1, wy1 in _CLOSE_BUTTON_WINDOWS:
+        x0, y0, x1, y1 = int(wx0 * sx), int(wy0 * sy), int(wx1 * sx), int(wy1 * sy)
+        window = rgb[y0:y1, x0:x1].astype(np.int16)
+        r, g, b = window[:, :, 0], window[:, :, 1], window[:, :, 2]
+        red = (r > 165) & (g < 95) & (b < 105) & (r - g > 90)
+        if int(red.sum()) < 300 * sx * sy:
+            continue
+        rows = np.flatnonzero(red.sum(axis=1) >= 4)
+        cols = np.flatnonzero(red.sum(axis=0) >= 4)
+        if rows.size == 0 or cols.size == 0:
+            continue
+        top, bottom, left, right = int(rows[0]), int(rows[-1]) + 1, int(cols[0]), int(cols[-1]) + 1
+        box_h, box_w = (bottom - top) / sy, (right - left) / sx
+        if not (38 <= box_w <= 66 and 38 <= box_h <= 66 and 0.8 <= box_w / box_h <= 1.25):
+            continue
+        box = window[top:bottom, left:right]
+        white = ((box[:, :, 0] > 205) & (box[:, :, 1] > 205) & (box[:, :, 2] > 205)).mean()
+        red_fill = red[top:bottom, left:right].mean()
+        if red_fill >= 0.35 and 0.08 <= white <= 0.40:
+            return x0 + (left + right) // 2, y0 + (top + bottom) // 2
+    return None

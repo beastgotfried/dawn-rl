@@ -550,3 +550,32 @@ def test_unknown_screen_is_left_only_through_a_seen_close_button_or_tap_to_play(
     assert len(taps) == 2
     assert abs(taps[0][0] - 540) <= 8 and abs(taps[0][1] - 2330) <= 12  # the seen close button
     assert taps[1] == tuple(config.ui.title_play_tap)                    # no blind tap elsewhere
+
+
+def test_keyboard_server_queues_keys_in_order_and_drops_old_ones() -> None:
+    import json as _json
+    import socket
+    import urllib.request
+
+    from dawn_rl.subway.imitation import KeyboardActionServer
+
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    server = KeyboardActionServer(port=port)
+    server.start()
+    try:
+        base = f"http://127.0.0.1:{port}"
+        for action in (1, 1, 3, 9):  # 9 is not an action and must be ignored
+            urllib.request.urlopen(urllib.request.Request(f"{base}/key?a={action}", method="POST")).close()
+        assert [server.pop_recent_action() for _ in range(4)] == [1, 1, 3, 0]
+        server.push(2)
+        assert server.pop_recent_action(max_age_seconds=0.0) == 0  # too old: not sent late
+        server.set_status(state="PLAY", episodes=2)
+        status = _json.loads(urllib.request.urlopen(f"{base}/status").read())
+        assert status["state"] == "PLAY" and status["episodes"] == 2
+        assert b"Stop and save" in urllib.request.urlopen(base).read()
+        urllib.request.urlopen(urllib.request.Request(f"{base}/stop", method="POST")).close()
+        assert server.stop_requested.is_set()
+    finally:
+        server.stop()

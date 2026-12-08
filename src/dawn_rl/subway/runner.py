@@ -18,7 +18,7 @@ from .config import SubwayEnvConfig, SubwayRewardConfig
 from .env import ACTION_NAMES, SubwayAction
 from .features import extract_lane_grid, pack_feature_vector
 from .hud import HudDeltaTracker, SubwayHudReader
-from .imitation import HumanSwipeListener, SubwayVisionBot
+from .imitation import HumanSwipeListener, KeyboardActionServer, SubwayVisionBot
 from .learner import SubwayPPOConfig, SubwayPPOLearner, SubwayRolloutBatch, train_dawn_bc
 from .overlay import SubwayOverlayClient
 from .policy import SubwayImpalaActorCritic, SubwayPolicyConfig, lane_action_mask, load_subway_checkpoint
@@ -556,9 +556,14 @@ def _cmd_record(args: argparse.Namespace) -> int:
     rt.start()
     listener = HumanSwipeListener(serial=args.serial) if args.source == "human" else None
     bot = SubwayVisionBot(action_cooldown_steps=max(2, int(round(args.control_hz * 0.22)))) if args.source == "bot" else None
+    keys = KeyboardActionServer(port=args.keys_port) if args.source == "keys" else None
     if listener is not None:
         listener.start()
-    overlay = SubwayOverlayClient(enabled=bot is not None and not args.no_overlay)
+    if keys is not None:
+        keys.start()
+        print(f"keyboard page on http://127.0.0.1:{args.keys_port}", flush=True)
+    overlay = SubwayOverlayClient(enabled=(bot is not None or keys is not None) and not args.no_overlay)
+    record_start = time.monotonic()
 
     all_scr: list[np.ndarray] = []
     all_tel: list[np.ndarray] = []
@@ -570,10 +575,17 @@ def _cmd_record(args: argparse.Namespace) -> int:
         attempts = 0
         max_attempts = max(args.episodes * 3, args.episodes + 6)
         while episode < args.episodes and attempts < max_attempts:
+            if keys is not None and keys.stop_requested.is_set():
+                break
             attempts += 1
             if bot is not None:
                 bot.reset()
+            if keys is not None:
+                keys.set_status(state="wait: new run starts", run_seconds=0.0)
             screen, telemetry, rgb = rt.wait_for_gameplay()
+            if keys is not None:
+                keys.clear()
+                keys.set_status(state="PLAY")
             episode_scr: list[np.ndarray] = []
             episode_tel: list[np.ndarray] = []
             episode_act: list[int] = []
@@ -596,6 +608,25 @@ def _cmd_record(args: argparse.Namespace) -> int:
                         action_mask=action_mask,
                     )
                     rt.stream.dispatch_action(action)
+                elif keys is not None:
+                    action = keys.pop_recent_action()
+                    action_mask = rt.current_action_mask()
+                    if not action_mask[action]:
+                        action = int(SubwayAction.NOOP)
+                    overlay.publish_scripted(
+                        chosen_action=action,
+                        current_lane=rt._tracked_lane,
+                        tag="HUMAN keys",
+                        action_mask=action_mask,
+                    )
+                    rt.stream.dispatch_action(action)
+                    if steps % 5 == 0:
+                        keys.set_status(
+                            run_seconds=time.monotonic() - start,
+                            minutes=(time.monotonic() - record_start) / 60.0,
+                        )
+                    if keys.stop_requested.is_set():
+                        break
                 else:
                     assert listener is not None
                     action = listener.pop_recent_action(max_age_seconds=max(0.18, rt.control_period * 3.0))
@@ -629,6 +660,8 @@ def _cmd_record(args: argparse.Namespace) -> int:
                 continue
 
             episode += 1
+            if keys is not None:
+                keys.set_status(episodes=episode)
             all_scr.extend(episode_scr)
             all_tel.extend(episode_tel)
             all_act.extend(episode_act)
@@ -647,6 +680,10 @@ def _cmd_record(args: argparse.Namespace) -> int:
     finally:
         if listener is not None:
             listener.stop()
+        if keys is not None:
+            keys.set_status(state="saved - you can close this page")
+            time.sleep(0.6)
+            keys.stop()
         overlay.close()
         rt.close()
 
@@ -966,7 +1003,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_rec = sub.add_parser("record", help="Record live demos from human or bot control.")
     p_rec.add_argument("--config", default=None)
-    p_rec.add_argument("--source", choices=["human", "bot"], default="bot")
+    p_rec.add_argument("--source", choices=["human", "bot", "keys"], default="bot",
+                       help="keys: a person plays with the arrow keys on a local page; human: real touch screen only")
+    p_rec.add_argument("--keys-port", type=int, default=8778)
     p_rec.add_argument("--output", default="artifacts/subway-dawn-demos/demos_10hz.npz")
     p_rec.add_argument("--episodes", type=int, default=15)
     p_rec.add_argument("--min-survival", type=float, default=5.0)

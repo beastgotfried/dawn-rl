@@ -103,6 +103,109 @@ class SubwayVisionBot:
         return int(SubwayAction.NOOP)
 
 
+_KEY_PAGE = """<!doctype html><html><head><meta charset="utf-8"><title>Dawn-RL keys</title><style>
+body{margin:0;background:#0c101c;color:#d2def5;font:16px ui-monospace,Menlo,monospace;text-align:center;padding:24px}
+#state{font-size:34px;font-weight:700;margin:18px 0}#last{font-size:60px;height:76px;color:#86efac}
+.k{display:inline-block;border:1px solid #33415a;border-radius:8px;padding:6px 12px;margin:3px;background:#182034}
+button{font:inherit;font-size:18px;padding:10px 22px;border-radius:8px;border:0;background:#dc2626;color:#fff;margin-top:22px}
+small{color:#8fa3c8}</style></head><body>
+<div>Click this page one time, then play with the keys. Watch the game in the Device panel.</div>
+<div id="state">connecting</div><div id="last">&nbsp;</div>
+<div><span class="k">&larr; A</span> left <span class="k">&rarr; D</span> right <span class="k">&uarr; W</span> jump <span class="k">&darr; S</span> roll</div>
+<div id="info" style="margin-top:16px"></div>
+<button id="stop">Stop and save</button><div><small>A new run starts by itself after each crash. Do not touch the Device panel.</small></div>
+<script>
+const map={ArrowLeft:1,a:1,A:1,ArrowRight:2,d:2,D:2,ArrowUp:3,w:3,W:3,ArrowDown:4,s:4,S:4},names=['','LEFT','RIGHT','JUMP','ROLL'];
+addEventListener('keydown',e=>{const a=map[e.key];if(!a||e.repeat)return;e.preventDefault();fetch('/key?a='+a,{method:'POST',keepalive:true});
+ document.getElementById('last').textContent=names[a]});
+document.getElementById('stop').onclick=()=>fetch('/stop',{method:'POST'});
+setInterval(async()=>{try{const s=await (await fetch('/status')).json();const el=document.getElementById('state');
+ el.textContent=s.state;el.style.color=s.state.startsWith('PLAY')?'#86efac':'#fb923c';
+ document.getElementById('info').textContent=`runs saved ${s.episodes}  |  recorded ${s.minutes.toFixed(1)} min  |  this run ${s.run_seconds.toFixed(0)} s`}catch(e){document.getElementById('state').textContent='recorder is not running'}},300);
+</script></body></html>"""
+
+
+class KeyboardActionServer:
+    """Local page that turns arrow keys into agent actions for human demonstrations.
+
+    The recorder sends each action as the same swipe that the agent uses, so the labels are
+    exact. Touches made in a screen-mirror panel are injected events; the kernel input
+    device does not see them, so `HumanSwipeListener` cannot record that way of play.
+    """
+
+    def __init__(self, host: str = "127.0.0.1", port: int = 8778) -> None:
+        self.host, self.port = host, int(port)
+        self._queue: deque[tuple[float, int]] = deque(maxlen=16)
+        self._lock = threading.Lock()
+        self._status: dict[str, Any] = {"state": "starting", "episodes": 0, "minutes": 0.0, "run_seconds": 0.0}
+        self.stop_requested = threading.Event()
+        self._server: Any = None
+
+    def push(self, action: int) -> None:
+        if 1 <= int(action) <= 4:
+            with self._lock:
+                self._queue.append((time.monotonic(), int(action)))
+
+    def pop_recent_action(self, max_age_seconds: float = 0.3) -> int:
+        now = time.monotonic()
+        with self._lock:
+            while self._queue and (now - self._queue[0][0]) > max_age_seconds:
+                self._queue.popleft()
+            if self._queue:
+                return self._queue.popleft()[1]
+        return int(SubwayAction.NOOP)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._queue.clear()
+
+    def set_status(self, **fields: Any) -> None:
+        with self._lock:
+            self._status.update(fields)
+
+    def start(self) -> None:
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args: Any) -> None:
+                return
+
+            def _send(self, status: int, body: bytes, content_type: str) -> None:
+                self.send_response(status)
+                self.send_header("Content-Type", content_type)
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_GET(self) -> None:
+                if self.path.split("?", 1)[0] == "/status":
+                    with outer._lock:
+                        body = json.dumps(outer._status).encode("utf-8")
+                    self._send(200, body, "application/json")
+                else:
+                    self._send(200, _KEY_PAGE.encode("utf-8"), "text/html; charset=utf-8")
+
+            def do_POST(self) -> None:
+                route, _, query = self.path.partition("?")
+                if route == "/key" and query.startswith("a=") and query[2:].isdigit():
+                    outer.push(int(query[2:]))
+                elif route == "/stop":
+                    outer.stop_requested.set()
+                self._send(204, b"", "text/plain")
+
+        self._server = ThreadingHTTPServer((self.host, self.port), Handler)
+        threading.Thread(target=self._server.serve_forever, daemon=True).start()
+
+    def stop(self) -> None:
+        if self._server is not None:
+            self._server.shutdown()
+            self._server.server_close()
+            self._server = None
+
+
 class HumanSwipeListener:
     """Reads real touch swipes from `adb shell getevent -l` while the user plays live."""
 

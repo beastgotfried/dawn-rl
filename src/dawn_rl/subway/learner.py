@@ -322,8 +322,15 @@ def train_dawn_bc(
     horizontal_flip_aug: bool = True,
     device: str = "cpu",
     seed: int = 0,
+    progress_path: str | Path | None = None,
 ) -> dict[str, Any]:
-    """Supervised Behavior Cloning directly into native Dawn-RL SubwayImpalaActorCritic."""
+    """Supervised Behavior Cloning directly into native Dawn-RL SubwayImpalaActorCritic.
+
+    With `progress_path`, one JSON line of metrics is appended after each epoch.
+    """
+    if progress_path is not None:
+        Path(progress_path).parent.mkdir(parents=True, exist_ok=True)
+        Path(progress_path).write_text("", encoding="utf-8")
     t0 = time.perf_counter()
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed)
@@ -426,6 +433,17 @@ def train_dawn_bc(
             preds = val_logits.argmax(dim=-1).cpu().numpy()
             v_acc = float((preds == y_val_np).mean())
             v_nn_acc = float((preds[non_noop_mask] == y_val_np[non_noop_mask]).mean()) if non_noop_mask.any() else v_acc
+        if progress_path is not None:
+            with Path(progress_path).open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps({
+                    "epoch": ep,
+                    "epochs": epochs,
+                    "train_loss": round(train_loss, 5),
+                    "val_loss": round(v_loss, 5),
+                    "val_accuracy": round(v_acc, 4),
+                    "val_non_noop_accuracy": round(v_nn_acc, 4),
+                    "wall_seconds": round(time.perf_counter() - t0, 1),
+                }) + "\n")
         if v_loss < best_val_loss:
             best_val_loss = v_loss
             best_epoch = ep

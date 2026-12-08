@@ -24,7 +24,10 @@ from .overlay import SubwayOverlayClient
 from .policy import SubwayImpalaActorCritic, SubwayPolicyConfig, lane_action_mask, load_subway_checkpoint
 from .stream import SubwayStreamClient
 from .vision import SubwayScreenDetector, SubwayScreenState
+from .vision_debug import render_vision, write_jpeg_atomic
 
+
+DEFAULT_VISION_PATH = "artifacts/subway-live/vision.jpg"
 
 _OBSERVATION_METADATA_KEYS = (
     "control_hz",
@@ -287,8 +290,11 @@ class SubwayLiveRuntime:
         *,
         control_hz: float = 10.0,
         stream: SubwayStreamClient | None = None,
+        vision_path: str | Path | None = None,
     ) -> None:
         self.config = config
+        self._vision_path = Path(vision_path) if vision_path else None
+        self._vision_tick = 0
         self.control_hz = float(control_hz)
         self.control_period = 1.0 / self.control_hz
         self._owns_stream = stream is None
@@ -343,6 +349,16 @@ class SubwayLiveRuntime:
             summary.visual_confident,
             time.monotonic() if now is None else now,
         )
+        if self._vision_path is not None:
+            # Every second tick: about 5 pictures per second for the host dashboard.
+            self._vision_tick += 1
+            if self._vision_tick % 2 == 0:
+                _, stack = self.stream.latest()
+                newest = np.transpose(stack[-3:], (1, 2, 0)) if stack.shape[0] >= 3 else stack[-1]
+                write_jpeg_atomic(
+                    self._vision_path,
+                    render_vision(rgb, summary, self._tracked_lane, model_input=newest),
+                )
         lane_probs = (
             1.0 if self._tracked_lane == 0 else 0.0,
             1.0 if self._tracked_lane == 1 else 0.0,
@@ -508,7 +524,7 @@ def _cmd_check(args: argparse.Namespace) -> int:
 
 def _cmd_record(args: argparse.Namespace) -> int:
     cfg = _load_cfg(args.config)
-    rt = SubwayLiveRuntime(cfg, control_hz=args.control_hz)
+    rt = SubwayLiveRuntime(cfg, control_hz=args.control_hz, vision_path=args.vision_path)
     rt.start()
     listener = HumanSwipeListener(serial=args.serial) if args.source == "human" else None
     bot = SubwayVisionBot(action_cooldown_steps=max(2, int(round(args.control_hz * 0.22)))) if args.source == "bot" else None
@@ -648,6 +664,7 @@ def _cmd_bc(args: argparse.Namespace) -> int:
         horizontal_flip_aug=not args.no_hflip,
         device=args.device,
         seed=args.seed,
+        progress_path=args.progress or Path(args.output).with_suffix(".progress.jsonl"),
     )
     print(json.dumps(result, indent=2))
     return 0
@@ -677,7 +694,7 @@ def _cmd_train(args: argparse.Namespace) -> int:
         _validate_checkpoint_observation(learner.observation_metadata, live_obs_meta)
     learner.observation_metadata = live_obs_meta
 
-    rt = SubwayLiveRuntime(cfg, control_hz=args.control_hz)
+    rt = SubwayLiveRuntime(cfg, control_hz=args.control_hz, vision_path=args.vision_path)
     rt.start()
     overlay = SubwayOverlayClient(enabled=not args.no_overlay)
     events_path = run_dir / "events.jsonl"
@@ -841,7 +858,7 @@ def _cmd_eval(args: argparse.Namespace) -> int:
     )
     model.eval()
     policy_version = int((raw.get("counters") or {}).get("policy_version", 0))
-    rt = SubwayLiveRuntime(cfg, control_hz=args.control_hz)
+    rt = SubwayLiveRuntime(cfg, control_hz=args.control_hz, vision_path=args.vision_path)
     rt.start()
     overlay = SubwayOverlayClient(enabled=not args.no_overlay)
     survivals: list[float] = []
@@ -924,6 +941,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_rec.add_argument("--control-hz", type=float, default=10.0)
     p_rec.add_argument("--serial", default="emulator-5554")
     p_rec.add_argument("--no-overlay", action="store_true")
+    p_rec.add_argument("--vision-path", default=DEFAULT_VISION_PATH, help="debug picture for the dashboard; empty to disable")
     p_rec.set_defaults(func=_cmd_record)
 
     p_bc = sub.add_parser("bc", help="Behavior-clone SubwayImpalaActorCritic from .npz demos.")
@@ -933,6 +951,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_bc.add_argument("--batch-size", type=int, default=64)
     p_bc.add_argument("--learning-rate", type=float, default=1e-3)
     p_bc.add_argument("--no-hflip", action="store_true")
+    p_bc.add_argument("--progress", default=None, help="per-epoch metrics file; default <output>.progress.jsonl")
     p_bc.add_argument("--device", default="cpu")
     p_bc.add_argument("--seed", type=int, default=0)
     p_bc.set_defaults(func=_cmd_bc)
@@ -955,6 +974,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_tr.add_argument("--minibatch-size", type=int, default=64)
     p_tr.add_argument("--target-kl", type=float, default=0.02)
     p_tr.add_argument("--no-overlay", action="store_true")
+    p_tr.add_argument("--vision-path", default=DEFAULT_VISION_PATH, help="debug picture for the dashboard; empty to disable")
     p_tr.add_argument("--device", default="cpu")
     p_tr.add_argument("--seed", type=int, default=0)
     p_tr.set_defaults(func=_cmd_train)
@@ -966,6 +986,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_ev.add_argument("--control-hz", type=float, default=10.0)
     p_ev.add_argument("--deterministic", action="store_true")
     p_ev.add_argument("--no-overlay", action="store_true")
+    p_ev.add_argument("--vision-path", default=DEFAULT_VISION_PATH, help="debug picture for the dashboard; empty to disable")
     p_ev.add_argument("--device", default="cpu")
     p_ev.set_defaults(func=_cmd_eval)
 

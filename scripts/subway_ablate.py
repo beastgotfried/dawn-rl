@@ -21,7 +21,7 @@ from dawn_rl.subway.features import extract_lane_grid
 from dawn_rl.subway.imitation import SubwayVisionBot
 from dawn_rl.subway.overlay import SubwayOverlayClient
 from dawn_rl.subway.policy import load_subway_checkpoint
-from dawn_rl.subway.runner import SubwayLiveRuntime, _policy_decision
+from dawn_rl.subway.runner import DEFAULT_VISION_PATH, SubwayLiveRuntime, _policy_decision
 from dawn_rl.subway.vision import SubwayScreenState
 
 
@@ -36,13 +36,14 @@ def main() -> int:
     parser.add_argument("--control-hz", type=float, default=10.0)
     parser.add_argument("--ring", type=int, default=12, help="frames kept before each death")
     parser.add_argument("--out", required=True)
+    parser.add_argument("--vision-path", default=DEFAULT_VISION_PATH)
     parser.add_argument("--config", default="configs/subway/subway-surfers-android-v1.json")
     args = parser.parse_args()
 
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
     cfg = SubwayEnvConfig.from_file(args.config)
-    rt = SubwayLiveRuntime(cfg, control_hz=args.control_hz)
+    rt = SubwayLiveRuntime(cfg, control_hz=args.control_hz, vision_path=args.vision_path)
     bot = SubwayVisionBot(action_cooldown_steps=max(2, int(round(args.control_hz * 0.22)))) if args.policy == "bot" else None
     model = None
     if args.policy == "ckpt":

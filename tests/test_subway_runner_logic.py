@@ -361,3 +361,52 @@ def test_overlay_line_for_a_scripted_choice_has_no_value_and_a_safe_tag() -> Non
     assert line == "v2,0.0000,0.0000,0.0000,1.0000,0.0000,nan,2,3,11111,BOTrules\n"
     with pytest.raises(ValueError):
         format_overlay_line(action_probs=[1.0], current_lane=1, chosen_action=0, value_estimate=0.0, tag="x")
+
+
+def test_vision_picture_marks_a_jump_barrier_and_open_cells() -> None:
+    from dawn_rl.subway.features import LaneFeatureSummary
+    from dawn_rl.subway.vision_debug import render_vision
+
+    grid = np.zeros((3, 6, 4), dtype=np.float32)
+    grid[1, 2, 1] = 1.0  # jump barrier, centre lane
+    grid[0, :, 0] = 1.0  # train along the left lane
+    summary = LaneFeatureSummary((0.0, 1.0, 0.0), 1, True, 0.0, grid)
+    frame = np.zeros((1200, 540, 3), dtype=np.uint8)
+    view = render_vision(frame, summary, 1, model_input=np.full((120, 84, 3), 90, dtype=np.uint8))
+
+    assert view.shape == (750, 540, 3)
+    colours = {tuple(int(c) for c in pixel) for pixel in view.reshape(-1, 3)[::7]}
+    flat = view.reshape(-1, 3)
+    assert (flat == (255, 215, 0)).all(axis=1).any()  # jump node
+    assert (flat == (255, 70, 70)).all(axis=1).any()  # train nodes
+    assert (flat == (60, 220, 120)).all(axis=1).any()  # open nodes
+    assert (90, 90, 90) in colours  # network input inset
+
+
+def test_dashboard_state_reads_run_files(tmp_path) -> None:
+    import json as _json
+
+    from dawn_rl.subway.dashboard import collect_state
+
+    run = tmp_path / "run"
+    run.mkdir()
+    (run / "events.jsonl").write_text(
+        _json.dumps({"event": "episode", "episode": 1, "steps": 50, "survival_seconds": 5.0}) + "\n"
+        + _json.dumps({"event": "ppo_update", "policy_version": 2, "entropy": 0.1}) + "\n"
+        + '{"event": "episode", "epis',  # a line still being written
+        encoding="utf-8",
+    )
+    base = tmp_path / "noop"
+    base.mkdir()
+    (base / "summary.json").write_text(_json.dumps({"median_survival_seconds": 4.61, "episodes": 15}), encoding="utf-8")
+    log = tmp_path / "pipe.log"
+    log.write_text("[23:00:00] BC start\n[23:20:00] gate passed; PPO loop start\n", encoding="utf-8")
+    state = collect_state(
+        run_dir=run, bc_progress=tmp_path / "none.jsonl", pipeline_log=log, test_dir=tmp_path / "none",
+        baselines=[("do nothing", base), ("missing", tmp_path / "missing")], vision_path=tmp_path / "v.jpg", now=100.0,
+    )
+    assert [e["episode"] for e in state["ppo"]["episodes"]] == [1]
+    assert state["ppo"]["updates"][0]["policy_version"] == 2
+    assert state["baselines"] == [{"label": "do nothing", "median": 4.61, "episodes": 15}]
+    assert state["phase"].startswith("gate passed")
+    assert state["bc"] == [] and state["vision_age_seconds"] is None

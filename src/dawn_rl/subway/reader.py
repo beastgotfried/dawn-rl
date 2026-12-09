@@ -45,6 +45,24 @@ def _windows(screens: np.ndarray, starts: np.ndarray, context_steps: int) -> tor
     return torch.as_tensor(np.concatenate([screens[starts + k] for k in range(context_steps)], axis=1))
 
 
+def _augment_windows(x: torch.Tensor, rng: np.random.Generator) -> torch.Tensor:
+    """Random colour change (same for all frames of a window) and repeated frames."""
+    batch, channels, height, width = x.shape
+    frames = x.float().view(batch, channels // 3, 3, height, width)
+    if rng.random() < 0.5:  # another colour world: swap the colour channels
+        frames = frames[:, :, torch.as_tensor(rng.permutation(3))]
+    gain = torch.as_tensor(rng.uniform(0.7, 1.3, size=(batch, 1, 3, 1, 1)), dtype=torch.float32)
+    offset = torch.as_tensor(rng.uniform(-20.0, 20.0, size=(batch, 1, 1, 1, 1)), dtype=torch.float32)
+    frames = (frames * gain + offset).clamp(0.0, 255.0)
+    if rng.random() < 0.3:  # a 24 fps source repeats one frame in five after resampling
+        phase = int(rng.integers(0, 5))
+        for index in range(1, frames.shape[1]):
+            if (index + phase) % 5 == 0:
+                frames[:, index] = frames[:, index - 1]
+    # Back to uint8: the network scales uint8 input by 1/255 and takes float input as it is.
+    return frames.round().to(torch.uint8).view(batch, channels, height, width)
+
+
 def build_reader(frames_per_step: int, context_steps: int, *, height: int, width: int) -> SubwayImpalaActorCritic:
     """The policy network shape without the grid input; only its action logits are used."""
     return SubwayImpalaActorCritic(
@@ -93,6 +111,91 @@ class ActionReader:
         return actions, confidence
 
 
+def _probabilities(reader: ActionReader, screens: np.ndarray, starts: np.ndarray, *, mirror: bool, batch_size: int = 256) -> np.ndarray:
+    out: list[np.ndarray] = []
+    reader.model.eval()
+    with torch.no_grad():
+        for s in range(0, len(starts), batch_size):
+            x = _windows(screens, starts[s : s + batch_size], reader.context_steps)
+            if mirror:
+                x = torch.flip(x, dims=[3])
+            probs = torch.softmax(reader.model(x.to(reader.device))[0], dim=-1).cpu().numpy()
+            out.append(probs[:, _HFLIP_ACTION.numpy()] if mirror else probs)
+    return np.concatenate(out) if out else np.zeros((0, NUM_ACTIONS), dtype=np.float32)
+
+
+@dataclass(frozen=True)
+class ConsensusReader:
+    """Several readers that must all agree, on the picture and on its mirror image.
+
+    A step gets a label only when every view names the same action and the mean
+    probability is at least `min_confidence`. One swipe that is read on two or more
+    steps in a row keeps only its most certain step. A step is labelled "no action" only
+    when no view sees a possible swipe on it or on a step next to it, because a reading
+    can be one step early or late. Every other step gets -1: it is left out of training.
+    A wrong label is worse than a missing one.
+    """
+
+    readers: tuple[ActionReader, ...]
+
+    def read(
+        self,
+        screens: np.ndarray,
+        episode_steps: list[int],
+        *,
+        min_confidence: float = 0.9,
+        noop_doubt: float = 0.10,
+    ) -> tuple[np.ndarray, np.ndarray]:
+        context = max(reader.context_steps for reader in self.readers)
+        if any(reader.context_steps != context for reader in self.readers):
+            raise ValueError("All readers of a consensus must use the same context length")
+        actions = np.full(len(screens), -1, dtype=np.int64)
+        confidence = np.zeros(len(screens), dtype=np.float32)
+        starts = window_starts(episode_steps, context)
+        if len(starts) == 0:
+            return actions, confidence
+        views = [
+            _probabilities(reader, screens, starts, mirror=mirror)
+            for reader in self.readers
+            for mirror in (False, True)
+        ]
+        mean = np.mean(views, axis=0)
+        named = mean.argmax(axis=1)
+        agree = np.all([view.argmax(axis=1) == named for view in views], axis=0)
+        sure = mean.max(axis=1)
+        actions[starts] = np.where(agree & (sure >= min_confidence), named, -1)
+        confidence[starts] = sure
+        # One swipe read on neighbouring steps: keep the most certain step only.
+        offset = 0
+        for steps in episode_steps:
+            index = offset
+            while index < offset + steps:
+                stop = index + 1
+                if actions[index] > 0:
+                    while stop < offset + steps and actions[stop] == actions[index]:
+                        stop += 1
+                    if stop - index > 1:
+                        best = index + int(np.argmax(confidence[index:stop]))
+                        keep = actions[best]
+                        actions[index:stop] = -1
+                        actions[best] = keep
+                index = stop
+            offset += steps
+        # "No action" needs a quiet neighbourhood: no doubt and no swipe on the step or beside it.
+        doubt = np.zeros(len(screens), dtype=bool)
+        doubt[starts] = np.max([1.0 - view[:, 0] for view in views], axis=0) >= noop_doubt
+        doubt |= actions > 0
+        near = doubt.copy()
+        near[1:] |= doubt[:-1]
+        near[:-1] |= doubt[1:]
+        actions[(actions == 0) & near] = -1
+        return actions, confidence
+
+
+def load_consensus_reader(paths: list[str | Path], *, device: str = "cpu") -> ConsensusReader:
+    return ConsensusReader(readers=tuple(load_action_reader(path, device=device) for path in paths))
+
+
 def load_action_reader(path: str | Path, *, device: str = "cpu") -> ActionReader:
     raw = torch.load(Path(path), map_location=device, weights_only=False)
     if raw.get("model_type") != READER_MODEL_TYPE:
@@ -128,8 +231,13 @@ def train_action_reader(
     holdout_every: int = 5,
     device: str = "cpu",
     seed: int = 0,
+    augment: bool = True,
 ) -> dict[str, Any]:
-    """Train on one recorded dataset; every `holdout_every`-th episode is held out whole."""
+    """Train on one recorded dataset; every `holdout_every`-th episode is held out whole.
+
+    `augment` changes colours and repeats frames at random, so that the reader names an
+    action from the motion and still works on another world theme and on 24 fps video.
+    """
     started = time.perf_counter()
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed)
@@ -180,6 +288,8 @@ def train_action_reader(
             if rng.random() < 0.5:  # mirror the picture and swap the left and right labels
                 x = torch.flip(x, dims=[3])
                 y = _HFLIP_ACTION[y]
+            if augment:
+                x = _augment_windows(x, rng)
             logits, _ = model(x.to(device))
             loss = F.cross_entropy(logits, y.to(device), weight=class_weights)
             optimizer.zero_grad()

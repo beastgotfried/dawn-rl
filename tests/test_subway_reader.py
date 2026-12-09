@@ -122,3 +122,31 @@ def test_video_policy_learns_from_reader_labels_and_skips_unusable_steps(tmp_pat
     assert min(min(s["precision"], s["recall"]) for s in lane_changes) >= 0.8, result["final"]
     model, raw = load_subway_checkpoint(tmp_path / "policy.pt")
     assert model.telemetry_encoder is None and raw["metadata"]["source"] == "video_bc"
+
+
+def test_consensus_reader_drops_steps_where_views_disagree_and_collapses_double_reads(tmp_path: Path) -> None:
+    from dawn_rl.subway.reader import ConsensusReader
+
+    dataset = _synthetic_dataset(tmp_path)
+    for seed in (0, 1):
+        train_action_reader(dataset, output_checkpoint=tmp_path / f"r{seed}.pt", context_steps=2, epochs=8, seed=seed)
+    consensus = ConsensusReader(readers=(load_action_reader(tmp_path / "r0.pt"), load_action_reader(tmp_path / "r1.pt")))
+    data = np.load(dataset)
+    screens, truth = data["screens"].copy(), data["actions"]
+    # The fake no-action frames are plain noise, so their probability stays low; real frames differ.
+    actions, _ = consensus.read(screens, [40] * 10, min_confidence=0.2, noop_doubt=1.01)
+    labelled = actions >= 0
+    assert labelled.mean() > 0.8
+    assert (actions[labelled] == truth[labelled]).mean() >= 0.99  # what is kept is right
+
+    # The same block on two steps in a row is one swipe: only one step keeps the label.
+    screens[11, :, _BLOCKS[3][0], _BLOCKS[3][1]] = 250
+    screens[12, :, _BLOCKS[3][0], _BLOCKS[3][1]] = 250
+    screens[10, :] = screens[9, :]
+    doubled, _ = consensus.read(screens, [40] * 10, min_confidence=0.2, noop_doubt=1.01)
+    assert (doubled[9:13] == 3).sum() <= 1
+
+    # With the doubt guard on, an unsure no-action step is left out; the swipes stay.
+    guarded, _ = consensus.read(data["screens"], [40] * 10, min_confidence=0.2)
+    assert (guarded == 0).sum() == 0
+    assert (guarded > 0).sum() >= 0.9 * (truth[:-1] > 0).sum()

@@ -33,6 +33,8 @@ def main() -> int:
     parser.add_argument("--bot-lane", choices=["own", "runtime"], default="runtime",
                         help="own: the bot keeps a private lane estimate; runtime: it uses the runtime LaneTracker")
     parser.add_argument("--episodes", type=int, default=15)
+    parser.add_argument("--refractory-steps", type=int, default=0,
+                        help="ckpt policy: after a swipe, do nothing for this many steps")
     parser.add_argument("--control-hz", type=float, default=10.0)
     parser.add_argument("--ring", type=int, default=12, help="frames kept before each death")
     parser.add_argument("--out", required=True)
@@ -68,6 +70,7 @@ def main() -> int:
             start = time.monotonic()
             next_tick = start
             steps = 0
+            quiet_steps = 0
             while True:
                 next_tick += rt.control_period
                 lane = rt._tracked_lane
@@ -87,6 +90,9 @@ def main() -> int:
                     )
                 else:
                     action = int(SubwayAction.NOOP)
+                if model is not None and quiet_steps > 0:
+                    action = int(SubwayAction.NOOP)
+                quiet_steps = args.refractory_steps if action != SubwayAction.NOOP else max(0, quiet_steps - 1)
                 if model is not None:
                     overlay.publish(
                         action_probs=probs, current_lane=lane, chosen_action=action,
@@ -155,6 +161,7 @@ def main() -> int:
         "policy": args.policy,
         "checkpoint": args.checkpoint,
         "deterministic": args.deterministic,
+        "refractory_steps": args.refractory_steps,
         "bot_lane": args.bot_lane if args.policy == "bot" else None,
         "control_hz": args.control_hz,
         "episodes": len(episodes),

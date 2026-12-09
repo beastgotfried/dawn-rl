@@ -136,7 +136,8 @@ def test_consensus_reader_drops_steps_where_views_disagree_and_collapses_double_
     # The fake no-action frames are plain noise, so their probability stays low; real frames differ.
     actions, _ = consensus.read(screens, [40] * 10, min_confidence=0.2, noop_doubt=1.01)
     labelled = actions >= 0
-    assert labelled.mean() > 0.8
+    assert labelled.mean() > 0.4  # the steps beside each swipe are left out on purpose
+    assert (actions[np.flatnonzero(truth > 0) + 1] == -1).all()
     assert (actions[labelled] == truth[labelled]).mean() >= 0.99  # what is kept is right
 
     # The same block on two steps in a row is one swipe: only one step keeps the label.

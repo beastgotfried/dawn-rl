@@ -82,3 +82,49 @@ def test_bot_holds_after_a_lane_change_instead_of_flapping() -> None:
     # Same blocked view on the next ticks: the bot must wait for the camera to settle.
     assert [bot.act(frame, lane=0) for _ in range(3)] == [int(SubwayAction.NOOP)] * 3
     assert bot.act(frame, lane=0) == int(SubwayAction.RIGHT)
+
+
+ROOF_DIR = Path(__file__).with_name("fixtures") / "subway_roof"
+
+
+def _load_feet(name: str) -> np.ndarray:
+    """Fixtures hold rows 590..870 of a live 960x540 frame: the runner and the surface at its feet."""
+    crop = np.asarray(Image.open(ROOF_DIR / f"{name}_rows590.png").convert("RGB"), dtype=np.uint8)
+    frame = np.zeros((960, 540, 3), dtype=np.uint8)
+    frame[590 : 590 + crop.shape[0]] = crop
+    return frame
+
+
+@pytest.mark.parametrize(
+    ("name", "on_roof"),
+    [("wagon_roof", True), ("locomotive_roof", True), ("ramp_plank", True), ("ground", False)],
+)
+def test_surface_at_the_runner_feet_tells_roof_from_ground(name: str, on_roof: bool) -> None:
+    assert extract_lane_grid(_load_feet(name), fallback_lane=1).on_roof is on_roof
+
+
+def test_bot_holds_on_a_roof_only_when_asked() -> None:
+    frame = _load_feet("wagon_roof")
+    assert SubwayVisionBot(hold_on_roof=True).act(frame) == int(SubwayAction.NOOP)
+
+
+def test_bot_seeks_a_reachable_ramp_in_an_adjacent_lane(monkeypatch: pytest.MonkeyPatch) -> None:
+    from dawn_rl.subway import imitation
+    from dawn_rl.subway.features import LaneFeatureSummary
+
+    def summary(ramp_bottom: int, side_train_depth: int | None = None) -> LaneFeatureSummary:
+        grid = np.zeros((3, 6, 4), dtype=np.float32)
+        if side_train_depth is not None:
+            grid[2, side_train_depth, 0] = 1.0
+        return LaneFeatureSummary((0.0, 1.0, 0.0), 1, True, 0.0, grid, ramp_extents=(None, None, (400, ramp_bottom)))
+
+    frame = np.zeros((960, 540, 3), dtype=np.uint8)
+    cases = [
+        (dict(seek_ramps=True), summary(560), SubwayAction.RIGHT),          # ramp ahead on the right, way clear
+        (dict(seek_ramps=False), summary(560), SubwayAction.NOOP),          # rule off
+        (dict(seek_ramps=True), summary(660), SubwayAction.NOOP),           # ramp base is already beside the runner
+        (dict(seek_ramps=True), summary(560, side_train_depth=1), SubwayAction.NOOP),  # a train is in the way
+    ]
+    for flags, value, expected in cases:
+        monkeypatch.setattr(imitation, "extract_lane_grid", lambda *a, _v=value, **k: _v)
+        assert SubwayVisionBot(**flags).act(frame, lane=1) == int(expected)

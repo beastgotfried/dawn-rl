@@ -29,8 +29,21 @@ class SubwayVisionBot:
 
     _TRAIN_THRESHOLD = 0.42
 
-    def __init__(self, *, action_cooldown_steps: int = 2, lateral_hold_steps: int | None = None) -> None:
+    _RAMP_BASE_MAX_ROW = 610  # a ramp whose base is lower on the screen is too close to reach
+
+    def __init__(
+        self,
+        *,
+        action_cooldown_steps: int = 2,
+        lateral_hold_steps: int | None = None,
+        hold_on_roof: bool = False,
+        seek_ramps: bool = False,
+    ) -> None:
         self._cooldown_steps = max(1, action_cooldown_steps)
+        # hold_on_roof: on a ramp or roof the grid reads the roof as a train; do nothing there.
+        # seek_ramps: move to an adjacent lane that has a ramp ahead when the way to it is clear.
+        self._hold_on_roof = bool(hold_on_roof)
+        self._seek_ramps = bool(seek_ramps)
         # The camera pans for a few frames after a lane change and the grid is not
         # reliable until it settles, so a second lateral move must wait.
         self._lateral_hold_steps = max(1, lateral_hold_steps or 2 * self._cooldown_steps)
@@ -63,6 +76,9 @@ class SubwayVisionBot:
         self._steps_since_move += 1
         self._steps_since_lateral += 1
 
+        if self._hold_on_roof and summary.on_roof:
+            return int(SubwayAction.NOOP)
+
         # 1. Nearest barrier in the lane: channel 1 says jump, channel 2 says roll. Act about
         # 0.35 s ahead; earlier the jump ends before the barrier. A jump barrier is located by
         # its panel base, which is lower on the screen than a bar at the same distance.
@@ -75,6 +91,18 @@ class SubwayVisionBot:
                     self._steps_since_move = 0
                     return int(SubwayAction.JUMP if must_jump else SubwayAction.ROLL)
                 return int(SubwayAction.NOOP)
+
+        # A ramp ahead in an adjacent lane: go to it when that lane is clear up to the ramp.
+        # A roof is a way out when the ground lanes close; a ramp in the own lane needs no move.
+        if self._seek_ramps and summary.ramp_extents[lane] is None and self._steps_since_lateral >= self._lateral_hold_steps:
+            for target, action in ((lane - 1, SubwayAction.LEFT), (lane + 1, SubwayAction.RIGHT)):
+                if not 0 <= target <= 2 or summary.ramp_extents[target] is None:
+                    continue
+                if summary.ramp_extents[target][1] <= self._RAMP_BASE_MAX_ROW and self._free_depth(grid, target) >= 4:
+                    self._tracked_lane = target
+                    self._steps_since_move = 0
+                    self._steps_since_lateral = 0
+                    return int(action)
 
         # 2. Train within d=0..2 of the current lane -> move only to an adjacent lane that is
         # clear beside the runner and open for longer than the current lane. Otherwise stay:

@@ -36,6 +36,8 @@ def main() -> int:
     parser.add_argument("--refractory-steps", type=int, default=0,
                         help="ckpt policy: after a swipe, do nothing for this many steps")
     parser.add_argument("--control-hz", type=float, default=10.0)
+    parser.add_argument("--bot-hold-on-roof", action="store_true")
+    parser.add_argument("--bot-seek-ramps", action="store_true")
     parser.add_argument("--ring", type=int, default=12, help="frames kept before each death")
     parser.add_argument("--out", required=True)
     parser.add_argument("--vision-path", default=DEFAULT_VISION_PATH)
@@ -46,7 +48,15 @@ def main() -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
     cfg = SubwayEnvConfig.from_file(args.config)
     rt = SubwayLiveRuntime(cfg, control_hz=args.control_hz, vision_path=args.vision_path)
-    bot = SubwayVisionBot(action_cooldown_steps=max(2, int(round(args.control_hz * 0.22)))) if args.policy == "bot" else None
+    bot = (
+        SubwayVisionBot(
+            action_cooldown_steps=max(2, int(round(args.control_hz * 0.22))),
+            hold_on_roof=args.bot_hold_on_roof,
+            seek_ramps=args.bot_seek_ramps,
+        )
+        if args.policy == "bot"
+        else None
+    )
     model = None
     if args.policy == "ckpt":
         if not args.checkpoint:
@@ -71,6 +81,9 @@ def main() -> int:
             next_tick = start
             steps = 0
             quiet_steps = 0
+            score = coins = None
+            roof_steps = roof_entries = roof_swipes = 0
+            off_roof_run = 99
             while True:
                 next_tick += rt.control_period
                 lane = rt._tracked_lane
@@ -102,6 +115,16 @@ def main() -> int:
                     overlay.publish_scripted(chosen_action=action, current_lane=lane, tag=hud_tag, action_mask=mask)
 
                 summary = extract_lane_grid(rgb, fallback_lane=lane, is_jumping=rt._jump_timer > 0.0)
+                hud = rt.read_hud(rgb)
+                score = hud.score if hud.score is not None else score
+                coins = hud.coins if hud.coins is not None else coins
+                if summary.on_roof:
+                    roof_steps += 1
+                    roof_entries += int(off_roof_run >= 5)
+                    roof_swipes += int(action in (SubwayAction.LEFT, SubwayAction.RIGHT))
+                    off_roof_run = 0
+                else:
+                    off_roof_run += 1
                 ring.append({
                     "step": steps,
                     "t": round(time.monotonic() - start, 3),
@@ -143,6 +166,11 @@ def main() -> int:
                 "episode": episode,
                 "survival_seconds": round(survival, 2),
                 "steps": steps,
+                "score": score,
+                "coins": coins,
+                "roof_entries": roof_entries,
+                "roof_seconds": round(roof_steps * rt.control_period, 1),
+                "roof_swipes": roof_swipes,
                 "actions": dict(counts),
                 "masked_actions": masked,
                 "late_ticks": late_ticks,
@@ -170,6 +198,11 @@ def main() -> int:
         "min_survival_seconds": min(survivals) if survivals else None,
         "max_survival_seconds": max(survivals) if survivals else None,
         "survivals": survivals,
+        "scores": [item["score"] for item in episodes],
+        "coins": [item["coins"] for item in episodes],
+        "roof_entries": sum(item["roof_entries"] for item in episodes),
+        "roof_seconds": round(sum(item["roof_seconds"] for item in episodes), 1),
+        "roof_swipes": sum(item["roof_swipes"] for item in episodes),
         "actions": dict(total_actions),
         "late_ticks": sum(item["late_ticks"] for item in episodes),
     }

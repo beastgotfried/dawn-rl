@@ -57,6 +57,10 @@ class LaneFeatureSummary:
     visual_confident: bool
     guard_close: float
     grid: np.ndarray  # shape (NUM_LANES, NUM_DEPTH_BINS, CELL_CHANNELS), float32 in [0, 1]
+    # The runner is on a ramp or on a train roof (the surface under its feet is not track).
+    on_roof: bool = False
+    # Per lane: (top row, bottom row) of a run-up ramp on the 1200-row canvas, or None.
+    ramp_extents: tuple[tuple[int, int] | None, ...] = (None, None, None)
 
 
 def _lane_x_bounds(
@@ -239,6 +243,30 @@ def _solid_behind_bar(rgb: np.ndarray, lane_idx: int, cam_offset: float, top: in
     return bool(floor < 0.15 and solid >= 0.55 and pale < 0.12)
 
 
+_ROOF_ROWS = (860, 930)  # canvas rows at the runner's feet
+
+
+def runner_on_roof(rgb: np.ndarray, lane_idx: int, cam_offset: float) -> bool:
+    """True when the surface at the runner's feet is a ramp plank or a train roof.
+
+    Measured on live frames (median RGB of the feet area): track bed (104, 67, 121), ramp
+    plank (72, 1, 97), wagon roof (79, 6, 38), locomotive roof (117, 70, 160) with a yellow
+    front (226, 196, 82). One of the roof colours must cover at least half of the area.
+    """
+    h, w, _ = rgb.shape
+    y0, y1 = (int(round(v * h / 1200.0)) for v in _ROOF_ROWS)
+    x0, x1 = _lane_x_bounds(lane_idx, 0.5 * (y0 + y1), cam_offset, width=w, height=h)
+    patch = rgb[y0:y1, x0:x1].astype(np.int16)
+    r, g, b = patch[:, :, 0], patch[:, :, 1], patch[:, :, 2]
+    wagon = ((r >= 50) & (r <= 135) & (g <= 35) & (b >= 15) & (b <= 75)).mean()
+    plank = ((r >= 55) & (r <= 100) & (g <= 12) & (b >= 80) & (b <= 130)).mean()
+    locomotive = (
+        ((r >= 100) & (r <= 140) & (g >= 55) & (g <= 90) & (b >= 130) & (b <= 185) & (b >= r + 18))
+        | ((r > 195) & (g > 165) & (b < 115))
+    ).mean()
+    return bool(wagon + plank >= 0.5 or locomotive >= 0.5)
+
+
 def estimate_player_lane_and_guard(
     rgb: np.ndarray,
     *,
@@ -381,10 +409,12 @@ def extract_lane_grid(
         # The bar, its posts and its panel are dark red and would also read as a train.
         grid[lane_idx, max(0, d_bar - 2) : d_bar + 1, 0] *= 0.20
 
+    ramp_extents: list[tuple[int, int] | None] = [None] * NUM_LANES
     for lane_idx in range(NUM_LANES):
         extent = _ramp_extent(rgb, lane_idx, cam_offset, own_lane=lane_idx == proj_lane)
         if extent is None:
             continue
+        ramp_extents[lane_idx] = (int(extent[0] * 1200 / h), int(extent[1] * 1200 / h))
         for d_idx, (ry0, ry1) in enumerate(_DEPTH_BANDS_540x1200):
             band_mid = 0.5 * (ry0 + ry1) * h / 1200.0
             if extent[0] <= band_mid <= extent[1]:
@@ -396,6 +426,8 @@ def extract_lane_grid(
         visual_confident=visual_conf,
         guard_close=guard_close,
         grid=grid,
+        on_roof=runner_on_roof(rgb, proj_lane, cam_offset),
+        ramp_extents=tuple(ramp_extents),
     )
 
 

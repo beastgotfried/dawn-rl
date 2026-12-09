@@ -16,14 +16,14 @@ import torch
 import torch.nn.functional as F
 
 from .policy import SubwayImpalaActorCritic, SubwayPolicyConfig, save_subway_checkpoint
-from .reader import NUM_ACTIONS, ActionReader, per_class_scores
+from .reader import NUM_ACTIONS, ActionReader, ConsensusReader, per_class_scores
 from .video import gameplay_runs
 
 _HFLIP_ACTION = torch.tensor([0, 2, 1, 3, 4])
 
 
 def label_chunk(
-    reader: ActionReader,
+    reader: ActionReader | ConsensusReader,
     screens: np.ndarray,
     gameplay: np.ndarray,
     *,
@@ -48,7 +48,7 @@ def label_chunk(
 
 
 def label_step_files(
-    reader: ActionReader,
+    reader: ActionReader | ConsensusReader,
     steps_dir: str | Path,
     *,
     min_confidence: float,

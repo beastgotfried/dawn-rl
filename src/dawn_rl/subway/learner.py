@@ -16,6 +16,7 @@ from torch.distributions import Categorical
 from .env import ACTION_NAMES
 from .features import CELL_CHANNELS, NUM_DEPTH_BINS, NUM_LANES, SINGLE_STEP_FEATURE_DIM
 from .policy import (
+    CRITIC_STATE_PREFIXES,
     SubwayImpalaActorCritic,
     SubwayPolicyConfig,
     load_subway_checkpoint,
@@ -278,7 +279,7 @@ class SubwayPPOLearner:
                 # Revert actor weights if an epoch overshot > 1.5x target_kl after epoch 1
                 if ep > 0 and exact_kl > 1.5 * cfg.target_kl:
                     for k, v in snap_state.items():
-                        if not (k.startswith("critic_trunk.") or k.startswith("value_head.")):
+                        if not k.startswith(CRITIC_STATE_PREFIXES):
                             self.model.state_dict()[k].copy_(v)
                     rolled_back = True
                 early_stop_epoch = ep + 1

@@ -44,7 +44,7 @@
     "flapping_window_steps": 3,
     "coin_reward": 0.02,
     "coin_reward_max_per_step": 0.1,
-    "stumble_penalty": -0.5
+    "stumble_penalty": 0.0
   },
   "ui": {
     "pause_button_tap": [

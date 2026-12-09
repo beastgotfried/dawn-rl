@@ -31,6 +31,9 @@ class SubwayPolicyConfig:
     # The critic also reads the raw grid features. The actor embedding alone is trained to
     # choose actions and keeps too little of what predicts a crash.
     critic_reads_telemetry: bool = True
+    # The critic has its own picture encoder. The actor embedding of a cloned bot keeps only
+    # what the bot reacts to, and the bot dies from what it does not react to.
+    critic_own_encoder: bool = False
 
     @property
     def screen_shape(self) -> tuple[int, int, int]:
@@ -43,6 +46,7 @@ class SubwayPolicyConfig:
     def from_dict(cls, raw: dict[str, Any]) -> SubwayPolicyConfig:
         d = dict(raw)
         d.setdefault("critic_reads_telemetry", False)  # checkpoints from before this field
+        d.setdefault("critic_own_encoder", False)
         if "depths" in d:
             d["depths"] = tuple(int(v) for v in d["depths"])
         return cls(**d)
@@ -58,6 +62,35 @@ def lane_action_mask(lane: int, num_actions: int = 5) -> list[bool]:
     return mask
 
 
+CRITIC_STATE_PREFIXES = ("critic_trunk.", "value_head.", "critic_encoder.", "critic_visual_head.")
+
+
+def _picture_encoder(cfg: SubwayPolicyConfig) -> tuple[nn.Sequential, nn.Sequential]:
+    """IMPALA picture encoder and the head that maps it to the hidden size."""
+    channels = cfg.screen_shape[0]
+    stages: list[nn.Module] = []
+    for depth in cfg.depths:
+        stages.append(
+            nn.Sequential(
+                nn.Conv2d(channels, depth, kernel_size=3, stride=1, padding=1),
+                nn.MaxPool2d(kernel_size=3, stride=2, padding=1),
+                ResidualBlock(depth),
+                ResidualBlock(depth),
+            )
+        )
+        channels = depth
+    encoder = nn.Sequential(*stages, nn.ReLU(), nn.Flatten())
+    with torch.no_grad():
+        flat_dim = int(encoder(torch.zeros(1, *cfg.screen_shape, dtype=torch.float32)).shape[1])
+    head = nn.Sequential(
+        nn.Linear(flat_dim, cfg.embedding_dim),
+        nn.ReLU(),
+        nn.Linear(cfg.embedding_dim, cfg.hidden_dim),
+        nn.ReLU(),
+    )
+    return encoder, head
+
+
 class SubwayImpalaActorCritic(nn.Module):
     """Dual-branch Dawn-RL policy fusing 4-frame portrait IMPALA CNN with 3-lane telemetry."""
 
@@ -65,31 +98,11 @@ class SubwayImpalaActorCritic(nn.Module):
         super().__init__()
         cfg = config or SubwayPolicyConfig()
         self.config = cfg
-        channels, height, width = cfg.screen_shape
-
-        stages: list[nn.Module] = []
-        for depth in cfg.depths:
-            stages.append(
-                nn.Sequential(
-                    nn.Conv2d(channels, depth, kernel_size=3, stride=1, padding=1),
-                    nn.MaxPool2d(kernel_size=3, stride=2, padding=1),
-                    ResidualBlock(depth),
-                    ResidualBlock(depth),
-                )
-            )
-            channels = depth
-        self.encoder = nn.Sequential(*stages, nn.ReLU(), nn.Flatten())
-
-        with torch.no_grad():
-            dummy = torch.zeros(1, *cfg.screen_shape, dtype=torch.float32)
-            flat_dim = int(self.encoder(dummy).shape[1])
-
-        self.visual_head = nn.Sequential(
-            nn.Linear(flat_dim, cfg.embedding_dim),
-            nn.ReLU(),
-            nn.Linear(cfg.embedding_dim, cfg.hidden_dim),
-            nn.ReLU(),
-        )
+        self.encoder, self.visual_head = _picture_encoder(cfg)
+        self.critic_encoder: nn.Sequential | None = None
+        self.critic_visual_head: nn.Sequential | None = None
+        if cfg.critic_own_encoder:
+            self.critic_encoder, self.critic_visual_head = _picture_encoder(cfg)
 
         self.telemetry_encoder: nn.Sequential | None = None
         if cfg.telemetry_dim > 0:
@@ -121,7 +134,10 @@ class SubwayImpalaActorCritic(nn.Module):
         nn.init.zeros_(self.value_head.bias)
 
     def critic_parameters(self) -> list[nn.Parameter]:
-        return list(self.critic_trunk.parameters()) + list(self.value_head.parameters())
+        params = list(self.critic_trunk.parameters()) + list(self.value_head.parameters())
+        if self.critic_encoder is not None and self.critic_visual_head is not None:
+            params += list(self.critic_encoder.parameters()) + list(self.critic_visual_head.parameters())
+        return params
 
     def forward(self, screen: Tensor, telemetry: Tensor | None = None) -> tuple[Tensor, Tensor]:
         if screen.dtype == torch.uint8:
@@ -132,7 +148,10 @@ class SubwayImpalaActorCritic(nn.Module):
         if self.telemetry_encoder is not None and telemetry is not None:
             shared = shared + self.telemetry_encoder(telemetry.float())
         actor_h = self.trunk(shared)
-        critic_x = shared.detach()
+        if self.critic_encoder is not None and self.critic_visual_head is not None:
+            critic_x = self.critic_visual_head(self.critic_encoder(x))
+        else:
+            critic_x = shared.detach()
         if self.config.critic_reads_telemetry:
             grid = telemetry.float() if telemetry is not None else critic_x.new_zeros(critic_x.shape[0], self.config.telemetry_dim)
             critic_x = torch.cat([critic_x, grid], dim=-1)
@@ -230,12 +249,12 @@ def load_subway_checkpoint(
     state = dict(raw["model_state"])
     if fresh_critic:
         # The stored critic is untrained (BC) or of an older shape: build the current one.
-        cfg = replace(cfg, critic_reads_telemetry=True)
-        state = {k: v for k, v in state.items() if not k.startswith(("critic_trunk.", "value_head."))}
+        cfg = replace(cfg, critic_reads_telemetry=cfg.telemetry_dim > 0, critic_own_encoder=True)
+        state = {k: v for k, v in state.items() if not k.startswith(CRITIC_STATE_PREFIXES)}
     model = SubwayImpalaActorCritic(cfg).to(device)
     missing, unexpected = model.load_state_dict(state, strict=False)
     # Allow backward-compatible load of older checkpoints without critic_trunk
-    allowed = ("critic_trunk.", "value_head.") if fresh_critic else ("critic_trunk.",)
+    allowed = CRITIC_STATE_PREFIXES if fresh_critic else ("critic_trunk.",)
     disallowed_missing = [k for k in missing if not k.startswith(allowed)]
     if disallowed_missing or unexpected:
         raise RuntimeError(f"Checkpoint state mismatch: missing={disallowed_missing}, unexpected={unexpected}")

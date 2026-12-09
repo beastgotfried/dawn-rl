@@ -21,7 +21,13 @@ from .hud import HudDeltaTracker, HudReading, SubwayHudReader
 from .imitation import HumanSwipeListener, KeyboardActionServer, SubwayVisionBot
 from .learner import SubwayPPOConfig, SubwayPPOLearner, SubwayRolloutBatch, train_dawn_bc
 from .overlay import SubwayOverlayClient
-from .policy import SubwayImpalaActorCritic, SubwayPolicyConfig, lane_action_mask, load_subway_checkpoint
+from .policy import (
+    CRITIC_STATE_PREFIXES,
+    SubwayImpalaActorCritic,
+    SubwayPolicyConfig,
+    lane_action_mask,
+    load_subway_checkpoint,
+)
 from .stream import SubwayStreamClient
 from .vision import SubwayScreenDetector, SubwayScreenState, find_close_button, tap_to_continue_point
 from .vision_debug import render_vision, write_jpeg_atomic
@@ -176,6 +182,109 @@ def place_key_label(episode_actions: list[int], pending: int, action_mask: list[
         episode_actions[-1] = int(pending)
         return int(SubwayAction.NOOP)
     return int(pending)
+
+
+def pretrain_critic(
+    learner: SubwayPPOLearner,
+    dataset_paths: list[str],
+    reward: SubwayRewardConfig,
+    *,
+    epochs: int = 4,
+    batch_size: int = 64,
+    learning_rate: float = 5e-4,
+    holdout_every: int = 5,
+    seed: int = 0,
+) -> dict[str, Any]:
+    """Fit the critic to the discounted returns of recorded episodes of the start policy.
+
+    Live PPO sees about 7 crashes per update, too few to train a critic from zero in the
+    first hours. Recorded bot episodes hold the same information and cost no live time.
+    Every `holdout_every`-th episode is held out; the critic state of the best held-out
+    explained variance is kept. Only critic parameters change.
+    """
+    gamma = learner.config.gamma
+    screens_parts: list[np.ndarray] = []
+    telemetry_parts: list[np.ndarray] = []
+    return_parts: list[np.ndarray] = []
+    held_parts: list[np.ndarray] = []
+    episode_count = 0
+    for path in dataset_paths:
+        data = np.load(path, allow_pickle=False)
+        actions = data["actions"]
+        summary = json.loads(Path(path).with_suffix(".json").read_text(encoding="utf-8"))
+        returns = np.zeros(len(actions), dtype=np.float32)
+        held = np.zeros(len(actions), dtype=bool)
+        start = 0
+        for episode in summary["episodes"]:
+            stop = start + int(episode["steps"])
+            history: deque[tuple[int, int]] = deque(maxlen=12)
+            rewards = [compute_step_reward(reward, int(actions[t]), k, False, history) for k, t in enumerate(range(start, stop), start=1)]
+            rewards[-1] = float(reward.crash_penalty)  # recorded episodes end at the crash, trimmed like the live back-dating
+            running = 0.0
+            for offset in range(len(rewards) - 1, -1, -1):
+                running = rewards[offset] + gamma * running
+                returns[start + offset] = running
+            if episode_count % holdout_every == holdout_every - 1:
+                held[start:stop] = True
+            episode_count += 1
+            start = stop
+        if start != len(actions):
+            raise ValueError(f"Episode lengths do not match the dataset: {path}")
+        screens_parts.append(data["screens"])
+        telemetry_parts.append(data["telemetry"].astype(np.float32))
+        return_parts.append(returns)
+        held_parts.append(held)
+    screens = np.concatenate(screens_parts)
+    telemetry = torch.as_tensor(np.concatenate(telemetry_parts))
+    returns_all = torch.as_tensor(np.concatenate(return_parts))
+    held_all = np.concatenate(held_parts)
+    train_idx, held_idx = np.flatnonzero(~held_all), np.flatnonzero(held_all)
+    if len(train_idx) == 0 or len(held_idx) == 0:
+        raise ValueError("Critic pretraining needs at least `holdout_every` recorded episodes")
+
+    model, device = learner.model, learner.device
+    critic_params = model.critic_parameters()
+    optimizer = torch.optim.Adam(critic_params, lr=learning_rate)
+    rng = np.random.default_rng(seed)
+
+    def held_out_ev() -> float:
+        model.eval()
+        predicted: list[Tensor] = []
+        with torch.no_grad():
+            for s in range(0, len(held_idx), 256):
+                idx = held_idx[s : s + 256]
+                predicted.append(model(torch.as_tensor(screens[idx]).to(device), telemetry[idx].to(device))[1].cpu())
+        target = returns_all[held_idx]
+        return float(1.0 - torch.var(target - torch.cat(predicted)) / torch.var(target))
+
+    history_ev = [round(held_out_ev(), 4)]
+    best_ev, best_state = history_ev[0], {k: v.detach().clone() for k, v in model.state_dict().items() if k.startswith(CRITIC_STATE_PREFIXES)}
+    for _ in range(epochs):
+        model.train()
+        order = rng.permutation(train_idx)
+        for s in range(0, len(order), batch_size):
+            idx = np.sort(order[s : s + batch_size])
+            _, value = model(torch.as_tensor(screens[idx]).to(device), telemetry[idx].to(device))
+            loss = 0.5 * ((value - returns_all[idx].to(device)) ** 2).mean()
+            optimizer.zero_grad()
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(critic_params, 1.0)
+            optimizer.step()
+        history_ev.append(round(held_out_ev(), 4))
+        if history_ev[-1] > best_ev:
+            best_ev = history_ev[-1]
+            best_state = {k: v.detach().clone() for k, v in model.state_dict().items() if k.startswith(CRITIC_STATE_PREFIXES)}
+    model.load_state_dict(best_state, strict=False)
+    model.eval()
+    return {
+        "event": "critic_pretrain",
+        "episodes": episode_count,
+        "train_steps": int(len(train_idx)),
+        "held_out_steps": int(len(held_idx)),
+        "gamma": gamma,
+        "held_out_ev_by_epoch": history_ev,
+        "kept_ev": round(best_ev, 4),
+    }
 
 
 class StumbleDetector:
@@ -862,6 +971,11 @@ def _cmd_train(args: argparse.Namespace) -> int:
     if args.resume:
         _validate_checkpoint_observation(learner.observation_metadata, live_obs_meta)
     learner.observation_metadata = live_obs_meta
+    if args.critic_pretrain:
+        pretrain = pretrain_critic(learner, args.critic_pretrain, cfg.reward, epochs=args.critic_pretrain_epochs, seed=args.seed)
+        with (run_dir / "events.jsonl").open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(pretrain) + "\n")
+        print(f"[critic pretrain] {json.dumps(pretrain)}", flush=True)
 
     rt = SubwayLiveRuntime(cfg, control_hz=args.control_hz, vision_path=args.vision_path)
     rt.start()
@@ -1145,6 +1259,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_tr.add_argument("--max-episode-steps", type=int, default=3000)
     p_tr.add_argument("--crash-backdate-steps", type=int, default=2)
     p_tr.add_argument("--critic-warmup-updates", type=int, default=3)
+    p_tr.add_argument("--critic-pretrain", nargs="*", default=[],
+                      help="recorded datasets of the start policy; the critic is fitted to their returns before PPO")
+    p_tr.add_argument("--critic-pretrain-epochs", type=int, default=4)
     p_tr.add_argument("--control-hz", type=float, default=10.0)
     p_tr.add_argument("--learning-rate", type=float, default=1e-4)
     p_tr.add_argument("--critic-learning-rate", type=float, default=2e-3)

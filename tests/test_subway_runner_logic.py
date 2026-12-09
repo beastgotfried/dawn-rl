@@ -429,6 +429,7 @@ def test_bc_checkpoint_gets_a_fresh_critic_that_reads_the_grid(tmp_path) -> None
 
     learner = SubwayPPOLearner.from_checkpoint(path, config=SubwayPPOConfig())
     assert learner.model.critic_trunk[0].in_features == 12 + SINGLE_STEP_FEATURE_DIM
+    assert learner.model.critic_encoder is not None  # the new critic has its own picture encoder
     for name, value in legacy.state_dict().items():
         if not name.startswith(("critic_trunk.", "value_head.")):
             assert torch.equal(value, learner.model.state_dict()[name]), name
@@ -634,3 +635,42 @@ def test_exploration_adds_random_legal_actions_only_on_quiet_steps() -> None:
     assert exploration_action(SubwayAction.NOOP, left_lane_mask, 99, rng, rate=0.0) == SubwayAction.NOOP
     drawn = {exploration_action(SubwayAction.NOOP, left_lane_mask, 99, rng, rate=1.0) for _ in range(200)}
     assert drawn == {int(SubwayAction.RIGHT), int(SubwayAction.JUMP), int(SubwayAction.ROLL)}  # never the masked LEFT
+
+
+def test_critic_pretraining_learns_recorded_returns_and_leaves_the_actor_alone(tmp_path) -> None:
+    import json as _json
+
+    from dawn_rl.subway.runner import pretrain_critic
+
+    # 20 recorded episodes of 30 steps; the picture gets brighter over the last 8 steps before the crash.
+    rng = np.random.default_rng(0)
+    episodes, steps = 20, 30
+    screens = rng.integers(0, 30, size=(episodes * steps, 3, 30, 24), dtype=np.uint8)
+    for episode in range(episodes):
+        for k in range(8):
+            screens[episode * steps + steps - 8 + k] += np.uint8(25 * (k + 1))
+    path = tmp_path / "bot.npz"
+    np.savez_compressed(
+        path, screens=screens, actions=np.zeros(episodes * steps, dtype=np.int64),
+        telemetry=np.zeros((episodes * steps, SINGLE_STEP_FEATURE_DIM), dtype=np.float32),
+    )
+    path.with_suffix(".json").write_text(_json.dumps({"episodes": [{"steps": steps}] * episodes}), encoding="utf-8")
+
+    torch.manual_seed(0)
+    model = SubwayImpalaActorCritic(SubwayPolicyConfig(
+        frame_stack=1, image_height=30, image_width=24, depths=(4, 4, 4), embedding_dim=16, hidden_dim=16,
+        telemetry_hidden_dim=8, critic_own_encoder=True,
+    ))
+    learner = SubwayPPOLearner(model, SubwayPPOConfig(gamma=0.9))
+    before = {k: v.detach().clone() for k, v in model.state_dict().items()}
+    reward = SubwayRewardConfig(alive_reward_base=0.1, alive_reward_growth_per_step=0.0, alive_reward_cap=0.25, crash_penalty=-3.0, action_cost=-0.01)
+    result = pretrain_critic(learner, [str(path)], reward, epochs=30, batch_size=32, learning_rate=2e-3)
+
+    assert result["episodes"] == 20 and result["held_out_steps"] == 4 * steps
+    assert result["kept_ev"] >= 0.6, result
+    after = model.state_dict()
+    critic = ("critic_trunk.", "value_head.", "critic_encoder.", "critic_visual_head.")
+    for name, value in before.items():
+        if not name.startswith(critic):
+            assert torch.equal(value, after[name]), name
+    assert any(not torch.equal(before[k], after[k]) for k in before if k.startswith("critic_encoder."))

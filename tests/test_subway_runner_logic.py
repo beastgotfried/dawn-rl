@@ -589,3 +589,16 @@ def test_tap_to_continue_line_is_seen_only_on_the_reward_screen() -> None:
     assert find_close_button(reward) is None
     assert sees_tap_to_continue(_menu_frame("characters_menu_rows1080.png", 1080)) is False
     assert sees_tap_to_continue(np.zeros((1200, 540, 3), dtype=np.uint8)) is False
+
+
+def test_exploration_adds_random_legal_actions_only_on_quiet_steps() -> None:
+    from dawn_rl.subway.runner import exploration_action
+
+    rng = np.random.default_rng(0)
+    left_lane_mask = [True, False, True, True, True]
+    # The bot's own action always wins, and a recent action blocks a random one.
+    assert exploration_action(SubwayAction.JUMP, left_lane_mask, 99, rng, rate=1.0) == SubwayAction.JUMP
+    assert exploration_action(SubwayAction.NOOP, left_lane_mask, 2, rng, rate=1.0) == SubwayAction.NOOP
+    assert exploration_action(SubwayAction.NOOP, left_lane_mask, 99, rng, rate=0.0) == SubwayAction.NOOP
+    drawn = {exploration_action(SubwayAction.NOOP, left_lane_mask, 99, rng, rate=1.0) for _ in range(200)}
+    assert drawn == {int(SubwayAction.RIGHT), int(SubwayAction.JUMP), int(SubwayAction.ROLL)}  # never the masked LEFT

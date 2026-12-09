@@ -146,6 +146,27 @@ def compute_coin_reward(config: SubwayRewardConfig, coin_delta: int) -> float:
     return float(min(config.coin_reward_max_per_step, config.coin_reward * max(0, coin_delta)))
 
 
+def exploration_action(
+    bot_action: int,
+    action_mask: list[bool],
+    steps_since_action: int,
+    rng: np.random.Generator,
+    *,
+    rate: float,
+    min_gap_steps: int = 5,
+) -> int:
+    """Return the bot action, or now and then a random legal action on a quiet step.
+
+    Random actions give labelled swipes that no obstacle explains. An action reader that
+    is trained on such data must use the motion on screen, not the scene, to name the action.
+    """
+    if bot_action != SubwayAction.NOOP or steps_since_action < min_gap_steps or rng.random() >= rate:
+        return int(bot_action)
+    choices = [a for a in (SubwayAction.LEFT, SubwayAction.RIGHT, SubwayAction.JUMP, SubwayAction.ROLL) if action_mask[a]]
+    weights = np.array([0.15 if a in (SubwayAction.LEFT, SubwayAction.RIGHT) else 0.35 for a in choices])
+    return int(rng.choice(choices, p=weights / weights.sum()))
+
+
 class StumbleDetector:
     """Detect the guard closing in after a stumble, from the guard-proximity feature.
 
@@ -564,7 +585,9 @@ def _cmd_record(args: argparse.Namespace) -> int:
     rt = SubwayLiveRuntime(cfg, control_hz=args.control_hz, vision_path=args.vision_path)
     rt.start()
     listener = HumanSwipeListener(serial=args.serial) if args.source == "human" else None
-    bot = SubwayVisionBot(action_cooldown_steps=max(2, int(round(args.control_hz * 0.22)))) if args.source == "bot" else None
+    scripted = args.source in ("bot", "explore")
+    bot = SubwayVisionBot(action_cooldown_steps=max(2, int(round(args.control_hz * 0.22)))) if scripted else None
+    explore_rng = np.random.default_rng(args.seed)
     keys = KeyboardActionServer(port=args.keys_port) if args.source == "keys" else None
     if listener is not None:
         listener.start()
@@ -601,19 +624,24 @@ def _cmd_record(args: argparse.Namespace) -> int:
             start = time.monotonic()
             next_tick = start
             steps = 0
+            steps_since_action = 99
 
             while steps < args.max_steps:
                 next_tick += rt.control_period
-                if args.source == "bot":
-                    assert bot is not None
+                if bot is not None:
                     action = bot.act(rgb, is_jumping=rt._jump_timer > 0.0)
                     action_mask = rt.current_action_mask()
                     if not action_mask[action]:
                         action = int(SubwayAction.NOOP)
+                    if args.source == "explore":
+                        action = exploration_action(
+                            action, action_mask, steps_since_action, explore_rng, rate=args.explore_rate
+                        )
+                    steps_since_action = 0 if action != SubwayAction.NOOP else steps_since_action + 1
                     overlay.publish_scripted(
                         chosen_action=action,
                         current_lane=rt._tracked_lane,
-                        tag="BOT rules",
+                        tag="BOT rules" if args.source == "bot" else "BOT + random",
                         action_mask=action_mask,
                     )
                     rt.stream.dispatch_action(action)
@@ -1012,8 +1040,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_rec = sub.add_parser("record", help="Record live demos from human or bot control.")
     p_rec.add_argument("--config", default=None)
-    p_rec.add_argument("--source", choices=["human", "bot", "keys"], default="bot",
-                       help="keys: a person plays with the arrow keys on a local page; human: real touch screen only")
+    p_rec.add_argument("--explore-rate", type=float, default=0.08,
+                       help="explore: chance per quiet step of a random legal action")
+    p_rec.add_argument("--seed", type=int, default=0)
+    p_rec.add_argument("--source", choices=["human", "bot", "keys", "explore"], default="bot",
+                       help="keys: a person plays with the arrow keys on a local page; human: real touch screen only; "
+                            "explore: the bot plus random legal actions, for action-reader data")
     p_rec.add_argument("--keys-port", type=int, default=8778)
     p_rec.add_argument("--output", default="artifacts/subway-dawn-demos/demos_10hz.npz")
     p_rec.add_argument("--episodes", type=int, default=15)

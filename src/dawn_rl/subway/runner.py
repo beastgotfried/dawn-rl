@@ -162,6 +162,22 @@ def exploration_action(
     return int(rng.choice(choices, p=weights / weights.sum()))
 
 
+def place_key_label(episode_actions: list[int], pending: int, action_mask: list[bool]) -> int:
+    """Store the label of a key that was already sent to the game; return the current step's label.
+
+    The key arrived after the previous step's picture was taken and before the current one,
+    so it belongs to the previous step: that picture is what the player saw. When the
+    previous step has an action already, the label stays on the current step. A swipe into
+    the side wall is not a useful example and gets no label.
+    """
+    if pending == SubwayAction.NOOP or not action_mask[pending]:
+        return int(SubwayAction.NOOP)
+    if episode_actions and episode_actions[-1] == SubwayAction.NOOP:
+        episode_actions[-1] = int(pending)
+        return int(SubwayAction.NOOP)
+    return int(pending)
+
+
 class StumbleDetector:
     """Detect the guard closing in after a stumble, from the guard-proximity feature.
 
@@ -592,7 +608,15 @@ def _cmd_record(args: argparse.Namespace) -> int:
     scripted = args.source in ("bot", "explore")
     bot = SubwayVisionBot(action_cooldown_steps=max(2, int(round(args.control_hz * 0.22)))) if scripted else None
     explore_rng = np.random.default_rng(args.seed)
-    keys = KeyboardActionServer(port=args.keys_port) if args.source == "keys" else None
+    keys = (
+        KeyboardActionServer(
+            port=args.keys_port,
+            on_action=rt.stream.dispatch_action,
+            frame_source=lambda: rt.stream.latest()[0].rgb,
+        )
+        if args.source == "keys"
+        else None
+    )
     if listener is not None:
         listener.start()
     if keys is not None:
@@ -606,6 +630,7 @@ def _cmd_record(args: argparse.Namespace) -> int:
     all_act: list[int] = []
     episode_summaries: list[dict[str, Any]] = []
     dropped = 0
+    failure: BaseException | None = None
     try:
         episode = 0
         attempts = 0
@@ -617,11 +642,17 @@ def _cmd_record(args: argparse.Namespace) -> int:
             if bot is not None:
                 bot.reset()
             if keys is not None:
+                if not keys.armed.is_set():
+                    keys.set_status(state="READY: press W, A, S or D to start")
+                    while not keys.armed.wait(0.2):
+                        if keys.stop_requested.is_set():
+                            break
+                    if keys.stop_requested.is_set():
+                        break
                 keys.set_status(state="wait: new run starts", run_seconds=0.0)
             screen, telemetry, rgb = rt.wait_for_gameplay()
             if keys is not None:
-                keys.clear()
-                keys.set_status(state="PLAY")
+                keys.begin_run()
             start_score = rt.read_hud(rgb).score
             route = "".join(state[0] for state in rt.last_navigation)
             # A run that does not start near score 0 was resumed after a pause (an offer card
@@ -637,6 +668,7 @@ def _cmd_record(args: argparse.Namespace) -> int:
 
             while steps < args.max_steps:
                 next_tick += rt.control_period
+                timer_action = int(SubwayAction.NOOP)
                 if bot is not None:
                     action = bot.act(rgb, is_jumping=rt._jump_timer > 0.0)
                     action_mask = rt.current_action_mask()
@@ -655,17 +687,17 @@ def _cmd_record(args: argparse.Namespace) -> int:
                     )
                     rt.stream.dispatch_action(action)
                 elif keys is not None:
-                    action = keys.pop_recent_action()
+                    # The key was sent to the game when it arrived; here only the label is stored.
+                    pending = keys.pop_recent_action()
                     action_mask = rt.current_action_mask()
-                    if not action_mask[action]:
-                        action = int(SubwayAction.NOOP)
+                    timer_action = pending if action_mask[pending] else int(SubwayAction.NOOP)
+                    action = place_key_label(episode_act, pending, action_mask)
                     overlay.publish_scripted(
-                        chosen_action=action,
+                        chosen_action=timer_action,
                         current_lane=rt._tracked_lane,
                         tag="HUMAN keys",
                         action_mask=action_mask,
                     )
-                    rt.stream.dispatch_action(action)
                     if steps % 5 == 0:
                         keys.set_status(
                             run_seconds=time.monotonic() - start,
@@ -680,7 +712,7 @@ def _cmd_record(args: argparse.Namespace) -> int:
                 episode_scr.append(screen.copy())
                 episode_tel.append(telemetry.copy())
                 episode_act.append(action)
-                rt._apply_local_timers(action, rt.control_period)
+                rt._apply_local_timers(timer_action if keys is not None else action, rt.control_period)
 
                 sleep_seconds = next_tick - time.monotonic()
                 if sleep_seconds > 0.0:
@@ -693,6 +725,8 @@ def _cmd_record(args: argparse.Namespace) -> int:
                 telemetry = rt._encode_telemetry(rgb)
                 steps += 1
 
+            if keys is not None:
+                keys.end_run()
             survival = time.monotonic() - start
             trim = max(2, int(round(0.25 * args.control_hz)))
             if len(episode_scr) > trim + 4:
@@ -703,6 +737,10 @@ def _cmd_record(args: argparse.Namespace) -> int:
             if resumed:
                 dropped += 1
                 print(f"[record attempt {attempts}] DROPPED resumed run (start_score={start_score}, route={route})", flush=True)
+                continue
+            if keys is not None and not any(episode_act):
+                dropped += 1
+                print(f"[record attempt {attempts}] DROPPED run with no key input (surv={survival:.2f}s)", flush=True)
                 continue
             if survival < args.min_survival or not episode_scr:
                 dropped += 1
@@ -729,18 +767,28 @@ def _cmd_record(args: argparse.Namespace) -> int:
                 f"surv={survival:5.2f}s start_score={start_score} route={route} actions={counts}",
                 flush=True,
             )
+    except (Exception, KeyboardInterrupt) as error:
+        # Keep what was recorded: the data of finished runs is saved below, then the error is raised.
+        failure = error
+        print(f"[record] stopped by {type(error).__name__}: {error}", flush=True)
     finally:
         if listener is not None:
             listener.stop()
         if keys is not None:
-            keys.set_status(state="saved - you can close this page")
-            time.sleep(0.6)
-            keys.stop()
+            keys.end_run()
+            keys.set_status(state="saving, wait ...")
         overlay.close()
+
+    def finish_keys(message: str) -> None:
+        if keys is not None:
+            keys.set_status(state=message, final=True)
+            time.sleep(1.5)
+            keys.stop()
         rt.close()
 
     if not all_scr:
-        raise RuntimeError("No demonstrations recorded.")
+        finish_keys("nothing was recorded")
+        raise failure or RuntimeError("No demonstrations recorded.")
 
     out_path = Path(args.output)
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -768,6 +816,10 @@ def _cmd_record(args: argparse.Namespace) -> int:
     }
     out_path.with_suffix(".json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(summary, indent=2))
+    stopped = "" if failure is None else f" (stopped by an error: {type(failure).__name__})"
+    finish_keys(f"SAVED {len(episode_summaries)} runs{stopped}. You can close this page.")
+    if failure is not None:
+        raise failure
     return 0
 
 

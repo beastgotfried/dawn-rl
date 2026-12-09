@@ -103,48 +103,83 @@ class SubwayVisionBot:
         return int(SubwayAction.NOOP)
 
 
-_KEY_PAGE = """<!doctype html><html><head><meta charset="utf-8"><title>Dawn-RL keys</title><style>
-body{margin:0;background:#0c101c;color:#d2def5;font:16px ui-monospace,Menlo,monospace;text-align:center;padding:24px}
-#state{font-size:34px;font-weight:700;margin:18px 0}#last{font-size:60px;height:76px;color:#86efac}
-.k{display:inline-block;border:1px solid #33415a;border-radius:8px;padding:6px 12px;margin:3px;background:#182034}
-button{font:inherit;font-size:18px;padding:10px 22px;border-radius:8px;border:0;background:#dc2626;color:#fff;margin-top:22px}
-small{color:#8fa3c8}</style></head><body>
-<div>Click this page one time, then play with the keys. Watch the game in the Device panel.</div>
-<div id="state">connecting</div><div id="last">&nbsp;</div>
-<div><span class="k">&larr; A</span> left <span class="k">&rarr; D</span> right <span class="k">&uarr; W</span> jump <span class="k">&darr; S</span> roll</div>
-<div id="info" style="margin-top:16px"></div>
-<button id="stop">Stop and save</button><div><small>A new run starts by itself after each crash. Do not touch the Device panel.</small></div>
+_KEY_PAGE = """<!doctype html><html><head><meta charset="utf-8"><title>Dawn-RL play</title><style>
+body{margin:0;background:#0c101c;color:#d2def5;font:15px ui-monospace,Menlo,monospace}
+.wrap{display:flex;gap:24px;justify-content:center;align-items:flex-start;padding:14px}
+#game{height:92vh;aspect-ratio:9/16;border:2px solid #33415a;border-radius:10px;background:#000;touch-action:none;user-select:none;-webkit-user-drag:none}
+.side{width:330px;padding-top:10px}
+#state{font-size:26px;font-weight:700;margin:6px 0 10px}#last{font-size:54px;height:66px;color:#86efac}
+#warn{display:none;background:#b45309;color:#fff;font-weight:700;padding:10px;border-radius:8px;margin:10px 0}
+.k{display:inline-block;border:1px solid #33415a;border-radius:8px;padding:5px 11px;margin:3px;background:#182034}
+button{font:inherit;font-size:17px;padding:10px 20px;border-radius:8px;border:0;background:#dc2626;color:#fff;margin-top:18px}
+small{color:#8fa3c8;line-height:1.5}</style></head><body><div class="wrap">
+<img id="game" src="/stream.mjpg" draggable="false">
+<div class="side"><div id="state">connecting</div><div id="last">&nbsp;</div><div id="warn">NO KEY RECEIVED IN THIS RUN. Click this page once, then use W A S D.</div>
+<div><span class="k">A</span> left <span class="k">D</span> right</div><div><span class="k">W</span> jump <span class="k">S</span> roll</div>
+<div><small>Arrow keys work too. You can also swipe on the picture with the mouse.</small></div>
+<div id="info" style="margin-top:14px"></div><button id="stop">Stop and save</button>
+<div><small>A new run starts by itself after each crash.<br>Do not play in the Device panel: touches there are not recorded.<br>One push is one swipe. Do not hold a key down.</small></div></div></div>
 <script>
-const map={ArrowLeft:1,a:1,A:1,ArrowRight:2,d:2,D:2,ArrowUp:3,w:3,W:3,ArrowDown:4,s:4,S:4},names=['','LEFT','RIGHT','JUMP','ROLL'];
-addEventListener('keydown',e=>{const a=map[e.key];if(!a||e.repeat)return;e.preventDefault();fetch('/key?a='+a,{method:'POST',keepalive:true});
- document.getElementById('last').textContent=names[a]});
+const codes={KeyA:1,ArrowLeft:1,KeyD:2,ArrowRight:2,KeyW:3,ArrowUp:3,KeyS:4,ArrowDown:4},names=['','LEFT','RIGHT','JUMP','ROLL'];
+let done=false;
+function send(a){if(done)return;fetch('/key?a='+a,{method:'POST',keepalive:true});document.getElementById('last').textContent=names[a]}
+addEventListener('keydown',e=>{const a=codes[e.code];if(!a)return;e.preventDefault();if(!e.repeat)send(a)});
+const g=document.getElementById('game');let p0=null;
+g.addEventListener('pointerdown',e=>{p0=[e.clientX,e.clientY];g.setPointerCapture(e.pointerId);e.preventDefault()});
+g.addEventListener('pointerup',e=>{if(!p0)return;const dx=e.clientX-p0[0],dy=e.clientY-p0[1];p0=null;
+ if(Math.max(Math.abs(dx),Math.abs(dy))<25)return;send(Math.abs(dx)>Math.abs(dy)?(dx<0?1:2):(dy<0?3:4))});
 document.getElementById('stop').onclick=()=>fetch('/stop',{method:'POST'});
-setInterval(async()=>{try{const s=await (await fetch('/status')).json();const el=document.getElementById('state');
- el.textContent=s.state;el.style.color=s.state.startsWith('PLAY')?'#86efac':'#fb923c';
- document.getElementById('info').textContent=`runs saved ${s.episodes}  |  recorded ${s.minutes.toFixed(1)} min  |  this run ${s.run_seconds.toFixed(0)} s`}catch(e){document.getElementById('state').textContent='recorder is not running'}},300);
+const st=document.getElementById('state'),warn=document.getElementById('warn');
+const timer=setInterval(async()=>{try{const s=await (await fetch('/status')).json();
+ st.textContent=s.state;st.style.color=s.state.startsWith('PLAY')?'#86efac':'#fb923c';
+ warn.style.display=(s.state.startsWith('PLAY')&&s.run_seconds>6&&s.keys_this_run===0)?'block':'none';
+ document.getElementById('info').textContent=`runs saved ${s.episodes} | ${s.minutes.toFixed(1)} min | this run ${s.run_seconds.toFixed(0)} s, ${s.keys_this_run} keys`;
+ if(s.final){done=true;clearInterval(timer);warn.style.display='none'}}
+ catch(e){if(!done)st.textContent='recorder is not running'}},300);
 </script></body></html>"""
 
 
 class KeyboardActionServer:
-    """Local page that turns arrow keys into agent actions for human demonstrations.
+    """Local play page: live game picture, W A S D (or arrows, or a mouse swipe) as agent actions.
 
-    The recorder sends each action as the same swipe that the agent uses, so the labels are
-    exact. Touches made in a screen-mirror panel are injected events; the kernel input
-    device does not see them, so `HumanSwipeListener` cannot record that way of play.
+    Each key is sent to the game at once through `on_action` (the same swipe that the agent
+    uses) and queued so that the recorder can store the exact label. Touches made in a
+    screen-mirror panel are injected events; the kernel input device does not see them, so
+    `HumanSwipeListener` cannot record that way of play.
     """
 
-    def __init__(self, host: str = "127.0.0.1", port: int = 8778) -> None:
+    def __init__(
+        self,
+        host: str = "127.0.0.1",
+        port: int = 8778,
+        *,
+        on_action: Any = None,
+        frame_source: Any = None,
+    ) -> None:
         self.host, self.port = host, int(port)
+        self._on_action = on_action
+        self._frame_source = frame_source
         self._queue: deque[tuple[float, int]] = deque(maxlen=16)
         self._lock = threading.Lock()
-        self._status: dict[str, Any] = {"state": "starting", "episodes": 0, "minutes": 0.0, "run_seconds": 0.0}
+        self._status: dict[str, Any] = {
+            "state": "starting", "episodes": 0, "minutes": 0.0, "run_seconds": 0.0, "keys_this_run": 0, "final": False,
+        }
+        self.accepting = False  # keys count only while a run is live
+        self.armed = threading.Event()  # set by the first key: the player is at the page
         self.stop_requested = threading.Event()
         self._server: Any = None
 
     def push(self, action: int) -> None:
-        if 1 <= int(action) <= 4:
-            with self._lock:
-                self._queue.append((time.monotonic(), int(action)))
+        if not (1 <= int(action) <= 4):
+            return
+        self.armed.set()
+        if not self.accepting:
+            return
+        if self._on_action is not None:
+            self._on_action(int(action))
+        with self._lock:
+            self._queue.append((time.monotonic(), int(action)))
+            self._status["keys_this_run"] += 1
 
     def pop_recent_action(self, max_age_seconds: float = 0.3) -> int:
         now = time.monotonic()
@@ -155,9 +190,14 @@ class KeyboardActionServer:
                 return self._queue.popleft()[1]
         return int(SubwayAction.NOOP)
 
-    def clear(self) -> None:
+    def begin_run(self) -> None:
         with self._lock:
             self._queue.clear()
+            self._status.update(state="PLAY", run_seconds=0.0, keys_this_run=0)
+        self.accepting = True
+
+    def end_run(self) -> None:
+        self.accepting = False
 
     def set_status(self, **fields: Any) -> None:
         with self._lock:
@@ -165,6 +205,8 @@ class KeyboardActionServer:
 
     def start(self) -> None:
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        import cv2
 
         outer = self
 
@@ -180,11 +222,31 @@ class KeyboardActionServer:
                 self.end_headers()
                 self.wfile.write(body)
 
+            def _stream(self) -> None:
+                self.send_response(200)
+                self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                try:
+                    while outer._server is not None:
+                        rgb = outer._frame_source()
+                        ok, jpeg = cv2.imencode(".jpg", cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR), [cv2.IMWRITE_JPEG_QUALITY, 70])
+                        if ok:
+                            data = jpeg.tobytes()
+                            self.wfile.write(b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n" % len(data))
+                            self.wfile.write(data + b"\r\n")
+                        time.sleep(1.0 / 40.0)
+                except (BrokenPipeError, ConnectionResetError, OSError):
+                    return
+
             def do_GET(self) -> None:
-                if self.path.split("?", 1)[0] == "/status":
+                route = self.path.split("?", 1)[0]
+                if route == "/status":
                     with outer._lock:
                         body = json.dumps(outer._status).encode("utf-8")
                     self._send(200, body, "application/json")
+                elif route == "/stream.mjpg" and outer._frame_source is not None:
+                    self._stream()
                 else:
                     self._send(200, _KEY_PAGE.encode("utf-8"), "text/html; charset=utf-8")
 
@@ -197,13 +259,14 @@ class KeyboardActionServer:
                 self._send(204, b"", "text/plain")
 
         self._server = ThreadingHTTPServer((self.host, self.port), Handler)
+        self._server.daemon_threads = True
         threading.Thread(target=self._server.serve_forever, daemon=True).start()
 
     def stop(self) -> None:
-        if self._server is not None:
-            self._server.shutdown()
-            self._server.server_close()
-            self._server = None
+        server, self._server = self._server, None
+        if server is not None:
+            server.shutdown()
+            server.server_close()
 
 
 class HumanSwipeListener:

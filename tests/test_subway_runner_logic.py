@@ -552,7 +552,7 @@ def test_unknown_screen_is_left_only_through_a_seen_close_button_or_tap_to_play(
     assert taps[1] == tuple(config.ui.title_play_tap)                    # no blind tap elsewhere
 
 
-def test_keyboard_server_queues_keys_in_order_and_drops_old_ones() -> None:
+def test_keyboard_server_sends_keys_at_once_and_queues_their_labels() -> None:
     import json as _json
     import socket
     import urllib.request
@@ -562,23 +562,55 @@ def test_keyboard_server_queues_keys_in_order_and_drops_old_ones() -> None:
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
-    server = KeyboardActionServer(port=port)
+    sent: list[int] = []
+    picture = np.zeros((96, 54, 3), dtype=np.uint8)
+    server = KeyboardActionServer(port=port, on_action=sent.append, frame_source=lambda: picture)
     server.start()
     try:
         base = f"http://127.0.0.1:{port}"
-        for action in (1, 1, 3, 9):  # 9 is not an action and must be ignored
+
+        def key(action: int) -> None:
             urllib.request.urlopen(urllib.request.Request(f"{base}/key?a={action}", method="POST")).close()
+
+        assert not server.armed.is_set()
+        key(1)  # no run is live: not sent, not queued, but the player is now at the page
+        assert sent == [] and server.pop_recent_action() == 0
+        assert server.armed.is_set()
+        server.begin_run()
+        for action in (1, 1, 3, 9):  # 9 is not an action and must be ignored
+            key(action)
+        assert sent == [1, 1, 3]  # sent to the game at once, in order
         assert [server.pop_recent_action() for _ in range(4)] == [1, 1, 3, 0]
-        server.push(2)
-        assert server.pop_recent_action(max_age_seconds=0.0) == 0  # too old: not sent late
-        server.set_status(state="PLAY", episodes=2)
         status = _json.loads(urllib.request.urlopen(f"{base}/status").read())
-        assert status["state"] == "PLAY" and status["episodes"] == 2
-        assert b"Stop and save" in urllib.request.urlopen(base).read()
+        assert status["state"] == "PLAY" and status["keys_this_run"] == 3
+        server.end_run()
+        key(2)
+        assert sent == [1, 1, 3]
+        page = urllib.request.urlopen(base).read()
+        assert b"KeyW" in page and b"KeyA" in page and b"Stop and save" in page
+        stream = urllib.request.urlopen(f"{base}/stream.mjpg")
+        assert b"image/jpeg" in stream.read(200)
+        stream.close()
         urllib.request.urlopen(urllib.request.Request(f"{base}/stop", method="POST")).close()
         assert server.stop_requested.is_set()
     finally:
         server.stop()
+
+
+def test_key_label_goes_to_the_picture_the_player_saw() -> None:
+    from dawn_rl.subway.runner import place_key_label
+
+    free = [True] * 5
+    actions = [0, 0]
+    assert place_key_label(actions, SubwayAction.JUMP, free) == 0
+    assert actions == [0, 3]  # the step before the key gets the label
+    assert place_key_label(actions, SubwayAction.LEFT, free) == 1
+    assert actions == [0, 3]  # that step has a label already: the new one stays on the current step
+    assert place_key_label([], SubwayAction.ROLL, free) == 4
+    wall = [True, False, True, True, True]
+    quiet = [0]
+    assert place_key_label(quiet, SubwayAction.LEFT, wall) == 0 and quiet == [0]  # swipe into the wall: no label
+    assert place_key_label(quiet, SubwayAction.NOOP, free) == 0 and quiet == [0]
 
 
 def test_tap_to_continue_line_is_seen_only_on_the_reward_screen() -> None:

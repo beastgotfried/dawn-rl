@@ -29,6 +29,27 @@ _DEPTH_BANDS_540x1200: tuple[tuple[int, int], ...] = (
 )
 
 
+def reference_canvas(rgb: np.ndarray) -> np.ndarray:
+    """Return the frame on the 9:20 canvas that all geometry in this module is calibrated for.
+
+    The game keeps its horizontal field of view, so a 9:16 screen shows the centre rows of
+    the 9:20 picture at the same pixel scale (checked on live 1080x1920 frames: the lane
+    lines fall on the rails). A shorter frame is padded with black rows above and below; a
+    taller one is cropped. Only the HUD does not follow this rule: it is anchored to the edges.
+    """
+    height, width, _ = rgb.shape
+    target = int(round(width * 20.0 / 9.0))
+    if abs(height - target) <= 0.02 * target:
+        return rgb
+    if height > target:
+        top = (height - target) // 2
+        return rgb[top : top + target]
+    canvas = np.zeros((target, width, 3), dtype=rgb.dtype)
+    top = (target - height) // 2
+    canvas[top : top + height] = rgb
+    return canvas
+
+
 @dataclass(frozen=True)
 class LaneFeatureSummary:
     lane_probs: tuple[float, float, float]
@@ -275,6 +296,7 @@ def extract_lane_grid(
     """Extract normalized 3-lane x 6-depth obstacle & coin probabilities from a live frame."""
     if rgb.ndim != 3 or rgb.shape[2] != 3:
         raise ValueError(f"Expected HxWx3 RGB array, got shape {rgb.shape}")
+    rgb = reference_canvas(rgb)
     h, w, _ = rgb.shape
     lane_probs, est_lane, visual_conf, guard_close = estimate_player_lane_and_guard(
         rgb, fallback_lane=fallback_lane

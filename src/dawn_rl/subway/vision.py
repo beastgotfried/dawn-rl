@@ -137,9 +137,11 @@ def compute_frame_motion(prev_obs: np.ndarray, curr_obs: np.ndarray) -> float:
     return float(np.abs(curr_obs.astype(np.int16) - prev_obs.astype(np.int16)).mean())
 
 
-# Search windows for the red round close button, in 540x1200 capture pixels (x0, y0, x1, y1):
-# the top-right corner of a popup card, and the bottom centre of a full-screen menu.
-_CLOSE_BUTTON_WINDOWS: tuple[tuple[int, int, int, int], ...] = ((440, 170, 540, 540), (220, 1105, 320, 1200))
+# Search windows for the red round close button, in pixels of a 540-wide frame. The UI
+# scales with the screen width: popup cards hang from the top area, menus put the button
+# at a fixed distance from the bottom edge. (x0, y0, x1, y1); bottom window is from the bottom.
+_CLOSE_TOP_WINDOW = (440, 90, 540, 540)
+_CLOSE_BOTTOM_WINDOW = (220, 95, 320, 0)
 
 
 def find_close_button(rgb: np.ndarray) -> tuple[int, int] | None:
@@ -150,43 +152,48 @@ def find_close_button(rgb: np.ndarray) -> tuple[int, int] | None:
     size test rejects them. Menus are closed only through this button, never by a blind tap.
     """
     height, width, _ = rgb.shape
-    sx, sy = width / 540.0, height / 1200.0
-    for wx0, wy0, wx1, wy1 in _CLOSE_BUTTON_WINDOWS:
-        x0, y0, x1, y1 = int(wx0 * sx), int(wy0 * sy), int(wx1 * sx), int(wy1 * sy)
+    sx = sy = width / 540.0
+    tx0, ty0, tx1, ty1 = _CLOSE_TOP_WINDOW
+    bx0, from_bottom, bx1, _ = _CLOSE_BOTTOM_WINDOW
+    windows = (
+        (int(tx0 * sx), int(ty0 * sx), int(tx1 * sx), min(height, int(ty1 * sx))),
+        (int(bx0 * sx), max(0, height - int(from_bottom * sx)), int(bx1 * sx), height),
+    )
+    for x0, y0, x1, y1 in windows:
         window = rgb[y0:y1, x0:x1].astype(np.int16)
         r, g, b = window[:, :, 0], window[:, :, 1], window[:, :, 2]
-        red = (r > 165) & (g < 95) & (b < 105) & (r - g > 90)
-        if int(red.sum()) < 300 * sx * sy:
-            continue
-        rows = np.flatnonzero(red.sum(axis=1) >= 4)
-        cols = np.flatnonzero(red.sum(axis=0) >= 4)
-        if rows.size == 0 or cols.size == 0:
-            continue
-        top, bottom, left, right = int(rows[0]), int(rows[-1]) + 1, int(cols[0]), int(cols[-1]) + 1
-        box_h, box_w = (bottom - top) / sy, (right - left) / sx
-        if not (38 <= box_w <= 66 and 38 <= box_h <= 66 and 0.8 <= box_w / box_h <= 1.25):
-            continue
-        box = window[top:bottom, left:right]
-        white = ((box[:, :, 0] > 205) & (box[:, :, 1] > 205) & (box[:, :, 2] > 205)).mean()
-        red_fill = red[top:bottom, left:right].mean()
-        if red_fill >= 0.35 and 0.08 <= white <= 0.40:
-            return x0 + (left + right) // 2, y0 + (top + bottom) // 2
+        red = ((r > 165) & (g < 95) & (b < 105) & (r - g > 90)).astype(np.uint8)
+        # Each red blob is tested alone: popup art and badges can be red in the same window.
+        count, _, stats, _ = cv2.connectedComponentsWithStats(red, 8)
+        for label in range(1, count):
+            left, top, box_w, box_h, area = (int(v) for v in stats[label])
+            if not (38 <= box_w / sx <= 66 and 38 <= box_h / sx <= 66 and 0.8 <= box_w / box_h <= 1.25):
+                continue
+            box = window[top : top + box_h, left : left + box_w]
+            white = ((box[:, :, 0] > 205) & (box[:, :, 1] > 205) & (box[:, :, 2] > 205)).mean()
+            if area / (box_w * box_h) >= 0.28 and 0.08 <= white <= 0.40:
+                return x0 + left + box_w // 2, y0 + top + box_h // 2
     return None
 
 
-TAP_TO_CONTINUE_XY_540x1200 = (270, 1152)
+def tap_to_continue_point(rgb: np.ndarray) -> tuple[int, int] | None:
+    """Return where to tap on a reward screen that shows TAP TO CONTINUE, in frame pixels, or None.
 
-
-def sees_tap_to_continue(rgb: np.ndarray) -> bool:
-    """True on a reward screen that shows the light-blue TAP TO CONTINUE line at the bottom.
-
+    The light-blue line sits 30 to 65 pixels above the bottom edge of a 540-wide frame.
     Measured on the live screen: text pixels about (109, 195, 248) cover 18% of the line
     and the dark-blue background about (4, 80, 161) covers 77% of it.
     """
     height, width, _ = rgb.shape
-    sx, sy = width / 540.0, height / 1200.0
-    line = rgb[int(1135 * sy) : int(1170 * sy), int(150 * sx) : int(390 * sx)].astype(np.int16)
+    scale = width / 540.0
+    y0, y1 = height - int(65 * scale), height - int(30 * scale)
+    line = rgb[y0:y1, int(150 * scale) : int(390 * scale)].astype(np.int16)
     r, g, b = line[:, :, 0], line[:, :, 1], line[:, :, 2]
     text = ((b > 230) & (g > 170) & (g < 235) & (r > 60) & (r < 140)).mean()
     background = ((b > 120) & (b < 200) & (g > 60) & (g < 130) & (r < 40)).mean()
-    return bool(text >= 0.08 and background >= 0.50)
+    if text >= 0.08 and background >= 0.50:
+        return width // 2, (y0 + y1) // 2
+    return None
+
+
+def sees_tap_to_continue(rgb: np.ndarray) -> bool:
+    return tap_to_continue_point(rgb) is not None

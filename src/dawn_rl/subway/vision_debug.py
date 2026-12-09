@@ -11,7 +11,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from .features import _DEPTH_BANDS_540x1200, LaneFeatureSummary, _lane_x_bounds
+from .features import _DEPTH_BANDS_540x1200, LaneFeatureSummary, _lane_x_bounds, reference_canvas
 
 TRAIN_THRESHOLD = 0.42
 CROP_ROWS = (250, 1000)
@@ -38,6 +38,7 @@ def render_vision(
     an orange ring marks coins. `model_input` (HxW or HxWx3) is the newest low-resolution
     frame that the network reads; it is pasted in the top-left corner.
     """
+    rgb = reference_canvas(rgb)
     height, width, _ = rgb.shape
     scale = height / 1200.0
     canvas = rgb.copy()

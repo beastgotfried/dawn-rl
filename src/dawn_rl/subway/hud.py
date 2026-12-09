@@ -204,9 +204,10 @@ class SubwayHudReader:
         return self._read_digits(glyphs, self._coin_templates, reject_leading_zero=True)
 
     def read(self, rgb: np.ndarray) -> HudReading:
-        if not isinstance(rgb, np.ndarray) or rgb.shape != _FRAME_SHAPE:
+        # The HUD is anchored to the top edge, so any 540-wide frame that holds its rows is valid.
+        if not isinstance(rgb, np.ndarray) or rgb.ndim != 3 or rgb.shape[1:] != _FRAME_SHAPE[1:] or rgb.shape[0] < 180:
             shape = getattr(rgb, "shape", None)
-            raise ValueError(f"Expected RGB uint8 frame with shape {_FRAME_SHAPE}, got {shape}")
+            raise ValueError(f"Expected RGB uint8 frame with shape (>=180, 540, 3), got {shape}")
         if rgb.dtype != np.uint8:
             raise ValueError(f"Expected RGB uint8 frame, got dtype {rgb.dtype}")
 

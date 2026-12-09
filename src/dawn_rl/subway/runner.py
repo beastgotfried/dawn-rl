@@ -17,23 +17,18 @@ import torch
 from .config import SubwayEnvConfig, SubwayRewardConfig
 from .env import ACTION_NAMES, SubwayAction
 from .features import extract_lane_grid, pack_feature_vector
-from .hud import HudDeltaTracker, SubwayHudReader
+from .hud import HudDeltaTracker, HudReading, SubwayHudReader
 from .imitation import HumanSwipeListener, KeyboardActionServer, SubwayVisionBot
 from .learner import SubwayPPOConfig, SubwayPPOLearner, SubwayRolloutBatch, train_dawn_bc
 from .overlay import SubwayOverlayClient
 from .policy import SubwayImpalaActorCritic, SubwayPolicyConfig, lane_action_mask, load_subway_checkpoint
 from .stream import SubwayStreamClient
-from .vision import (
-    TAP_TO_CONTINUE_XY_540x1200,
-    SubwayScreenDetector,
-    SubwayScreenState,
-    find_close_button,
-    sees_tap_to_continue,
-)
+from .vision import SubwayScreenDetector, SubwayScreenState, find_close_button, tap_to_continue_point
 from .vision_debug import render_vision, write_jpeg_atomic
 
 
 DEFAULT_VISION_PATH = "artifacts/subway-live/vision.jpg"
+_FRESH_RUN_MAX_SCORE = 60
 
 _OBSERVATION_METADATA_KEYS = (
     "control_hz",
@@ -367,6 +362,8 @@ class SubwayLiveRuntime:
         self.hud = SubwayHudReader()
         self.hud_tracker = HudDeltaTracker()
         self.stumble = StumbleDetector()
+        # Screen states met on the way into the current run; a normal restart passes the results screen.
+        self.last_navigation: list[str] = []
         self.last_guard_close = 0.0
         self.lane_tracker = LaneTracker()
         self._jump_timer = 0.0
@@ -391,8 +388,14 @@ class SubwayLiveRuntime:
 
     def hud_step(self, rgb: np.ndarray) -> tuple[int, int]:
         """Read the HUD and return the plausible (score_delta, coin_delta)."""
-        reading = self.hud.read(rgb)
-        return self.hud_tracker.update(reading)
+        return self.hud_tracker.update(self.read_hud(rgb))
+
+    def read_hud(self, rgb: np.ndarray) -> HudReading:
+        """Read score and coins; the frame is moved down when this screen has the HUD higher."""
+        shift = self.config.detection.hud_top_shift * rgb.shape[1] // 540
+        if shift:
+            rgb = np.concatenate([np.zeros((shift, rgb.shape[1], 3), dtype=rgb.dtype), rgb], axis=0)
+        return self.hud.read(rgb)
 
     def _encode_telemetry(self, rgb: np.ndarray, *, now: float | None = None) -> np.ndarray:
         summary = extract_lane_grid(
@@ -436,12 +439,14 @@ class SubwayLiveRuntime:
         ui = self.config.ui
         deadline = time.monotonic() + timeout_seconds
         navigated = False
+        self.last_navigation = []
         while True:
             frame, _ = self.stream.latest()
             reading = self.detector.classify(frame.rgb)
             if reading.state == SubwayScreenState.GAMEPLAY:
                 break
             navigated = True
+            self.last_navigation.append(reading.state.value)
             if time.monotonic() >= deadline:
                 raise RuntimeError(
                     f"Timed out waiting for Subway gameplay (last={reading.state.value}, "
@@ -463,9 +468,8 @@ class SubwayLiveRuntime:
                 scale = self.config.transport.display_width / frame.rgb.shape[1]
                 if close is not None:
                     self.stream.tap_sync(int(close[0] * scale), int(close[1] * scale))
-                elif sees_tap_to_continue(frame.rgb):
-                    x, y = TAP_TO_CONTINUE_XY_540x1200
-                    self.stream.tap_sync(int(x * frame.rgb.shape[1] / 540 * scale), int(y * frame.rgb.shape[0] / 1200 * scale))
+                elif (continue_at := tap_to_continue_point(frame.rgb)) is not None:
+                    self.stream.tap_sync(int(continue_at[0] * scale), int(continue_at[1] * scale))
                 else:
                     self.stream.tap_sync(*ui.title_play_tap)
                 time.sleep(0.55)
@@ -618,6 +622,11 @@ def _cmd_record(args: argparse.Namespace) -> int:
             if keys is not None:
                 keys.clear()
                 keys.set_status(state="PLAY")
+            start_score = rt.read_hud(rgb).score
+            route = "".join(state[0] for state in rt.last_navigation)
+            # A run that does not start near score 0 was resumed after a pause (an offer card
+            # opened in the middle of a run). Its frames are frozen during the countdown.
+            resumed = start_score is not None and start_score > _FRESH_RUN_MAX_SCORE
             episode_scr: list[np.ndarray] = []
             episode_tel: list[np.ndarray] = []
             episode_act: list[int] = []
@@ -691,6 +700,10 @@ def _cmd_record(args: argparse.Namespace) -> int:
                 episode_tel = episode_tel[:-trim]
                 episode_act = episode_act[:-trim]
 
+            if resumed:
+                dropped += 1
+                print(f"[record attempt {attempts}] DROPPED resumed run (start_score={start_score}, route={route})", flush=True)
+                continue
             if survival < args.min_survival or not episode_scr:
                 dropped += 1
                 print(f"[record attempt {attempts}] DROPPED surv={survival:.2f}s (< {args.min_survival:.2f}s)", flush=True)
@@ -705,13 +718,15 @@ def _cmd_record(args: argparse.Namespace) -> int:
             counts = {ACTION_NAMES[a]: int(sum(1 for x in episode_act if x == a)) for a in range(5)}
             episode_summaries.append({
                 "episode": episode,
+                "start_score": start_score,
+                "route": route,
                 "steps": len(episode_act),
                 "survival_seconds": round(survival, 2),
                 "actions": counts,
             })
             print(
                 f"[record ep {episode:2d}/{args.episodes}] steps={len(episode_act):4d} "
-                f"surv={survival:5.2f}s actions={counts}",
+                f"surv={survival:5.2f}s start_score={start_score} route={route} actions={counts}",
                 flush=True,
             )
     finally:

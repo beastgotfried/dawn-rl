@@ -135,8 +135,8 @@ class SubwayUIConfig:
     high_score_continue_tap: tuple[int, int] = (540, 2200)
     revive_skip_tap: tuple[int, int] = (540, 260)
     resume_button_tap: tuple[int, int] = (815, 2285)
-    swipe_left: tuple[int, int, int, int] = (880, 1200, 180, 1200)
-    swipe_right: tuple[int, int, int, int] = (180, 1200, 880, 1200)
+    swipe_left: tuple[int, int, int, int] = (860, 1200, 420, 1200)
+    swipe_right: tuple[int, int, int, int] = (420, 1200, 860, 1200)
     swipe_up: tuple[int, int, int, int] = (540, 1550, 540, 850)
     swipe_down: tuple[int, int, int, int] = (540, 800, 540, 1750)
     hoverboard_tap: tuple[int, int] = (540, 1200)
@@ -146,6 +146,9 @@ class SubwayUIConfig:
 class SubwayDetectionConfig:
     # ROIs in capture coordinates (540x1200): (x0, y0, x1, y1)
     pause_roi: tuple[int, int, int, int] = (18, 80, 74, 136)
+    # Rows (540-wide pixels) by which the top HUD sits above the first device layout, which
+    # had a camera cutout. 0 on that device; 64 on a screen with no cutout.
+    hud_top_shift: int = 0
     play_green_roi: tuple[int, int, int, int] = (350, 1112, 505, 1172)
     revive_card_roi: tuple[int, int, int, int] = (45, 510, 495, 740)
     high_score_roi: tuple[int, int, int, int] = (20, 100, 520, 400)
@@ -178,6 +181,8 @@ class SubwayEnvConfig:
         for k, val in det_raw.items():
             if k.endswith("_roi"):
                 det_kwargs[k] = tuple(int(v) for v in val)
+            elif k == "hud_top_shift":
+                det_kwargs[k] = int(val)
             else:
                 det_kwargs[k] = float(val)
         obs_raw = dict(raw.get("observation") or {})

@@ -1,0 +1,139 @@
+{
+  "schema_version": 1,
+  "transport": {
+    "endpoint": "127.0.0.1:8554",
+    "authorization_file": "artifacts/subway/eval_auth.txt",
+    "auto_discover_token": true,
+    "capture_width": 540,
+    "capture_height": 960,
+    "display_width": 1080,
+    "display_height": 1920,
+    "display": 0,
+    "rpc_timeout_seconds": 3.0
+  },
+  "observation": {
+    "obs_mode": "pixels",
+    "obs_width": 84,
+    "obs_height": 120,
+    "frame_stack": 4,
+    "grayscale": false,
+    "crop_top_fraction": 0.05,
+    "crop_bottom_fraction": 0.115,
+    "mask_overlay_band": null
+  },
+  "control": {
+    "step_interval_seconds": 0.1,
+    "post_action_delay_seconds": 0.04,
+    "swipe_duration_seconds": 0.012,
+    "swipe_steps": 2,
+    "enable_hoverboard": false,
+    "max_step_gap_seconds": 2.0,
+    "reset_timeout_seconds": 25.0,
+    "intro_settle_seconds": 1.05,
+    "max_episode_seconds": 300.0,
+    "freeze_frame_limit": 18,
+    "freeze_mean_abs_diff_threshold": 1.2
+  },
+  "reward": {
+    "alive_reward_base": 0.1,
+    "alive_reward_growth_per_step": 0.0002,
+    "alive_reward_cap": 0.25,
+    "crash_penalty": -3.0,
+    "action_cost": -0.01,
+    "flapping_penalty": -0.05,
+    "flapping_window_steps": 3,
+    "coin_reward": 0.02,
+    "coin_reward_max_per_step": 0.1,
+    "stumble_penalty": -0.5
+  },
+  "ui": {
+    "pause_button_tap": [
+      92,
+      88
+    ],
+    "play_button_tap": [
+      855,
+      1805
+    ],
+    "title_play_tap": [
+      333,
+      1500
+    ],
+    "modal_close_tap": [
+      992,
+      572
+    ],
+    "high_score_continue_tap": [
+      540,
+      1720
+    ],
+    "revive_skip_tap": [
+      540,
+      260
+    ],
+    "resume_button_tap": [
+      815,
+      1805
+    ],
+    "swipe_left": [
+      860,
+      960,
+      420,
+      960
+    ],
+    "swipe_right": [
+      420,
+      960,
+      860,
+      960
+    ],
+    "swipe_up": [
+      540,
+      1250,
+      540,
+      650
+    ],
+    "swipe_down": [
+      540,
+      640,
+      540,
+      1400
+    ],
+    "hoverboard_tap": [
+      540,
+      960
+    ]
+  },
+  "detection": {
+    "pause_roi": [
+      18,
+      16,
+      74,
+      72
+    ],
+    "play_green_roi": [
+      350,
+      872,
+      505,
+      932
+    ],
+    "revive_card_roi": [
+      45,
+      360,
+      495,
+      590
+    ],
+    "high_score_roi": [
+      20,
+      36,
+      520,
+      336
+    ],
+    "pause_blue_min": 0.35,
+    "pause_white_min": 0.1,
+    "play_green_min": 0.35,
+    "revive_white_min": 0.45,
+    "high_score_orange_min": 0.55,
+    "hud_top_shift": 64
+  }
+}

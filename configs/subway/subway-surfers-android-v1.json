@@ -54,8 +54,8 @@
     "high_score_continue_tap": [540, 2200],
     "revive_skip_tap": [540, 260],
     "resume_button_tap": [815, 2285],
-    "swipe_left": [880, 1200, 180, 1200],
-    "swipe_right": [180, 1200, 880, 1200],
+    "swipe_left": [860, 1200, 420, 1200],
+    "swipe_right": [420, 1200, 860, 1200],
     "swipe_up": [540, 1550, 540, 850],
     "swipe_down": [540, 800, 540, 1750],
     "hoverboard_tap": [540, 1200]

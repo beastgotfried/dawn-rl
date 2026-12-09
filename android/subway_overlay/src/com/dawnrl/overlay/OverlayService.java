@@ -67,7 +67,13 @@ public final class OverlayService extends Service {
         );
         lp.gravity = Gravity.TOP | Gravity.START;
         lp.x = 0;
-        lp.y = 1975;
+        // 1975 of 2400 rows on the first device; the same share of the height on any screen.
+        android.graphics.Point realSize = new android.graphics.Point();
+        wm.getDefaultDisplay().getRealSize(realSize);
+        // Tall screens (9:20) keep the first position, 1975 of 2400 rows. On a 9:16 screen
+        // the HUD sits on the bottom rows, which the model input crops away.
+        boolean tall = realSize.y >= 2 * realSize.x;
+        lp.y = tall ? Math.round(realSize.y * (1975f / 2400f)) : realSize.y - 220;
         wm.addView(hudView, lp);
 
         Thread server = new Thread(this::listenLoop, "dawnrl-overlay-tcp");
@@ -229,11 +235,22 @@ public final class OverlayService extends Service {
 
             float pad = 16f;
             RectF outer = new RectF(pad, 6f, w - pad, h - 6f);
-            canvas.drawRoundRect(outer, 22f, 22f, bgPaint);
 
             State s = state;
             long ageMs = s == null ? Long.MAX_VALUE : SystemClock.uptimeMillis() - s.atMs;
             boolean live = ageMs <= STALE_AFTER_MS;
+            if (!live) {
+                // No policy sends data: show only a small tag, so that menus stay fully visible
+                // to the user and to the screen detector.
+                String tag = s == null ? "NO SIGNAL" : "NO SIGNAL " + Math.min(999L, ageMs / 1000L) + "s";
+                float tagW = statusPaint.measureText(tag) + 28f;
+                RectF pill = new RectF(outer.right - tagW, outer.bottom - 40f, outer.right, outer.bottom);
+                canvas.drawRoundRect(pill, 12f, 12f, bgPaint);
+                statusPaint.setColor(Color.rgb(251, 146, 60));
+                canvas.drawText(tag, outer.right - 14f, outer.bottom - 12f, statusPaint);
+                return;
+            }
+            canvas.drawRoundRect(outer, 22f, 22f, bgPaint);
 
             int best = 0;
             if (s != null) {

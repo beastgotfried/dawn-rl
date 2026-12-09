@@ -19,7 +19,12 @@ _BLOCKS = {
 }
 
 
-def _synthetic_dataset(tmp_path: Path) -> Path:
+# Cues for the policy: a top corner on the side of the coming lane change. They are away from
+# the reader's blocks and mirror-consistent. The fake video has lane changes only.
+_CUES = {1: (slice(0, 8), slice(0, 8)), 2: (slice(0, 8), slice(16, 24))}
+
+
+def _synthetic_dataset(tmp_path: Path, *, corner_distractors: bool = False) -> Path:
     """Each step shows noise; a swipe at step t paints a block at step t+1 whose place names the action."""
     rng = np.random.default_rng(0)
     episode_steps = [40] * 10
@@ -33,6 +38,10 @@ def _synthetic_dataset(tmp_path: Path) -> Path:
             actions[t] = action
             rows, cols = _BLOCKS[action]
             screens[t + 1, :, rows, cols] = 250
+        if corner_distractors:  # bright corners with no action: the reader must learn to ignore them
+            for t in rng.integers(offset, offset + steps, size=10):
+                cue_rows, cue_cols = _CUES[int(rng.integers(1, 3))]
+                screens[t, :, cue_rows, cue_cols] = 250
         offset += steps
     path = tmp_path / "seed.npz"
     np.savez_compressed(path, screens=screens, actions=actions)
@@ -70,3 +79,46 @@ def test_reader_learns_the_action_from_the_next_step_and_marks_unreadable_steps(
     strict, _ = reader.read(data["screens"], [40] * 10, min_confidence=1.01)
     assert (strict == -1).all()
     assert confidence.shape == actions.shape
+
+
+def test_video_policy_learns_from_reader_labels_and_skips_unusable_steps(tmp_path: Path) -> None:
+    from dawn_rl.subway.policy import load_subway_checkpoint
+    from dawn_rl.subway.video_bc import label_step_files, train_video_policy
+
+    # The reader learns "block at step t+1 names the action at step t" on the labelled set.
+    dataset = _synthetic_dataset(tmp_path, corner_distractors=True)
+    train_action_reader(dataset, output_checkpoint=tmp_path / "reader.pt", context_steps=2, epochs=10, seed=0)
+    reader = load_action_reader(tmp_path / "reader.pt")
+
+    # "Video": no action labels. A cue the step BEFORE each swipe lets a policy predict it.
+    steps_dir = tmp_path / "steps"
+    steps_dir.mkdir()
+    rng = np.random.default_rng(1)
+    chunk_files = []
+    for chunk in range(3):
+        screens = rng.integers(0, 40, size=(200, 12, 30, 24), dtype=np.uint8)
+        for t in range(20, 195, 5):
+            action = int(rng.integers(1, 3))
+            rows, cols = _BLOCKS[action]
+            screens[t + 1, :, rows, cols] = 250      # what the reader sees after the swipe
+            cue_rows, cue_cols = _CUES[action]
+            screens[t, :, cue_rows, cue_cols] = 250  # what the policy can see before it
+        gameplay = np.ones(200, dtype=bool)
+        gameplay[:5] = False
+        name = f"vid_{chunk:05d}.npz"
+        np.savez_compressed(steps_dir / name, screens=screens, gameplay=gameplay)
+        chunk_files.append({"file": name})
+    (steps_dir / "vid.json").write_text(json.dumps({"chunks": chunk_files}), encoding="utf-8")
+
+    counts = label_step_files(reader, steps_dir, min_confidence=0.6, tag="t")
+    labels = np.load(steps_dir / "vid_00000.t.labels.npz")["actions"]
+    assert (labels[:20] == -1).all()   # outside gameplay, and the first 15 steps of the run
+    assert labels[-1] == -1            # the reader cannot see past the end
+    assert sum(counts["total"][1:5]) >= 60
+
+    result = train_video_policy(steps_dir, tag="t", output_checkpoint=tmp_path / "policy.pt", holdout_every=3, epochs=20, seed=0)
+    assert result["held_out_chunks"] == 1
+    lane_changes = [result["final"]["held_out"][name] for name in ("LEFT", "RIGHT")]
+    assert min(min(s["precision"], s["recall"]) for s in lane_changes) >= 0.8, result["final"]
+    model, raw = load_subway_checkpoint(tmp_path / "policy.pt")
+    assert model.telemetry_encoder is None and raw["metadata"]["source"] == "video_bc"

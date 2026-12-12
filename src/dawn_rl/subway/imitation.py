@@ -79,6 +79,7 @@ class SubwayVisionBot:
         seek_ramps: bool = False,
         use_approach: bool = False,
         use_station: bool = False,
+        lookahead_depth: int = 2,
     ) -> None:
         self._cooldown_steps = max(1, action_cooldown_steps)
         # hold_on_roof: on a ramp or roof the grid reads the roof as a train; do nothing there.
@@ -87,6 +88,7 @@ class SubwayVisionBot:
         self._seek_ramps = bool(seek_ramps)
         self._use_approach = bool(use_approach)
         self._use_station = bool(use_station)
+        self._lookahead_depth = int(lookahead_depth)
         self._station_actions: list[int] = []
         self._station_target_age = 0
         self._approach = ApproachTracker()
@@ -195,7 +197,7 @@ class SubwayVisionBot:
         eta = self._approach.update(grid, time.monotonic()) if self._use_approach else (float("inf"),) * 3
         own_eta = eta[lane]
         if (
-            (own_free <= 2 or (self._use_approach and own_eta <= 0.45))
+            (own_free <= self._lookahead_depth or (self._use_approach and own_eta <= 0.45))
             and self._steps_since_move >= self._cooldown_steps
             and self._steps_since_lateral >= self._lateral_hold_steps
         ):

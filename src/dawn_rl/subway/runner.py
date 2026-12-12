@@ -1126,6 +1126,21 @@ def _cmd_train(args: argparse.Namespace) -> int:
                 action_masks=torch.tensor(rollout.action_masks, dtype=torch.bool),
             )
             critic_only = update_number <= args.critic_warmup_updates
+            if args.save_rollouts:
+                # Exact on-policy evidence for offline critic and advantage analysis.
+                np.savez_compressed(
+                    run_dir / f"rollout-{update_number:04d}.npz",
+                    screens=rollout.screens,
+                    telemetry=rollout.telemetry,
+                    actions=rollout.actions,
+                    old_log_probs=rollout.old_log_probs,
+                    values=rollout.values,
+                    rewards=rollout.rewards,
+                    terminated=rollout.terminated,
+                    truncated=rollout.truncated,
+                    next_values=rollout.next_values,
+                    action_masks=rollout.action_masks,
+                )
             stats = learner.update(batch, seed=args.seed, critic_only=critic_only)
             checkpoint = learner.save(run_dir / f"checkpoint-policy-{stats['policy_version']:04d}.pt")
             stats["event"] = "ppo_update"
@@ -1274,6 +1289,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_tr.add_argument("--critic-pretrain", nargs="*", default=[],
                       help="recorded datasets of the start policy; the critic is fitted to their returns before PPO")
     p_tr.add_argument("--critic-pretrain-epochs", type=int, default=4)
+    p_tr.add_argument("--save-rollouts", action="store_true", help="Save every on-policy batch for offline analysis")
     p_tr.add_argument("--control-hz", type=float, default=10.0)
     p_tr.add_argument("--learning-rate", type=float, default=1e-4)
     p_tr.add_argument("--critic-learning-rate", type=float, default=2e-3)

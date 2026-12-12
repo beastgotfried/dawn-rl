@@ -17,6 +17,7 @@ from PIL import Image
 
 from dawn_rl.subway.config import SubwayEnvConfig
 from dawn_rl.subway.env import ACTION_NAMES, SubwayAction
+from dawn_rl.subway import features
 from dawn_rl.subway.features import extract_lane_grid
 from dawn_rl.subway.imitation import SubwayVisionBot
 from dawn_rl.subway.overlay import SubwayOverlayClient
@@ -37,6 +38,7 @@ def main() -> int:
                         help="ckpt policy: after a swipe, do nothing for this many steps")
     parser.add_argument("--control-hz", type=float, default=10.0)
     parser.add_argument("--bot-hold-on-roof", action="store_true")
+    parser.add_argument("--lane-geometry", choices=["rails", "legacy"], default="rails")
     parser.add_argument("--bot-seek-ramps", action="store_true")
     parser.add_argument("--ring", type=int, default=12, help="frames kept before each death")
     parser.add_argument("--out", required=True)
@@ -44,6 +46,7 @@ def main() -> int:
     parser.add_argument("--config", default="configs/subway/subway-surfers-android-v1.json")
     args = parser.parse_args()
 
+    features.LANE_GEOMETRY = args.lane_geometry
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
     cfg = SubwayEnvConfig.from_file(args.config)

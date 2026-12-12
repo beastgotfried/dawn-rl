@@ -76,12 +76,19 @@ def test_feature_vector_size_is_unchanged() -> None:
 
 
 def test_bot_holds_after_a_lane_change_instead_of_flapping() -> None:
-    frame = _load("wagons_lane0")
+    frame = _load("train_head_on_lane2")
     bot = SubwayVisionBot(action_cooldown_steps=2)
-    assert bot.act(frame, lane=0) == int(SubwayAction.RIGHT)
+    assert bot.act(frame, lane=2) == int(SubwayAction.LEFT)
     # Same blocked view on the next ticks: the bot must wait for the camera to settle.
-    assert [bot.act(frame, lane=0) for _ in range(3)] == [int(SubwayAction.NOOP)] * 3
-    assert bot.act(frame, lane=0) == int(SubwayAction.RIGHT)
+    assert [bot.act(frame, lane=2) for _ in range(3)] == [int(SubwayAction.NOOP)] * 3
+    assert bot.act(frame, lane=2) == int(SubwayAction.LEFT)
+
+
+def test_a_train_head_on_in_a_side_lane_blocks_that_lane_and_not_the_centre() -> None:
+    """The lane columns follow the rails; the first hand-set model put them a third of a lane off."""
+    grid = extract_lane_grid(_load("train_head_on_lane2"), fallback_lane=2).grid
+    assert float(grid[2, :2, 0].min()) >= BOT_TRAIN_THRESHOLD   # the runner's lane: train at the runner
+    assert float(grid[1, :4, 0].max()) < BOT_TRAIN_THRESHOLD    # centre lane: open, the way out
 
 
 ROOF_DIR = Path(__file__).with_name("fixtures") / "subway_roof"

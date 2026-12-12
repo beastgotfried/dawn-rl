@@ -63,7 +63,37 @@ class LaneFeatureSummary:
     ramp_extents: tuple[tuple[int, int] | None, ...] = (None, None, None)
 
 
+# Lane geometry measured from the rails on 270 live frames (Hough lines on the rail colour):
+# all rails meet at one point; next to it the lane centres are 0.60 px apart per row; the
+# camera follows 75% of the runner's lane shift. Values are for the 540x1200 canvas.
+_VANISH_X = 248.0 / 540.0
+_VANISH_Y = 347.0 / 1200.0
+_LANE_SPACING_PER_ROW = 0.60
+_CAMERA_FOLLOW = 0.75
+_CELL_HALF_WIDTH = 0.36  # share of the lane spacing; the rails are at 0.25
+
+LANE_GEOMETRY = "rails"  # "legacy" keeps the first hand-set model, for the A/B only
+
+
 def _lane_x_bounds(
+    lane_idx: int,
+    y_mid: float,
+    camera_lane_offset: float,
+    width: int = 540,
+    height: int = 1200,
+) -> tuple[int, int]:
+    """Return the horizontal pixel span [x0, x1) of a lane at image row y."""
+    if LANE_GEOMETRY == "legacy":
+        return _lane_x_bounds_legacy(lane_idx, y_mid, camera_lane_offset, width, height)
+    spacing = max(0.04 * width, _LANE_SPACING_PER_ROW * (y_mid - _VANISH_Y * height))
+    cx = _VANISH_X * width + (float(lane_idx - 1) - _CAMERA_FOLLOW * camera_lane_offset) * spacing
+    half = _CELL_HALF_WIDTH * spacing
+    x0 = max(0, min(width - 2, int(round(cx - half))))
+    x1 = max(x0 + 1, min(width, int(round(cx + half))))
+    return x0, x1
+
+
+def _lane_x_bounds_legacy(
     lane_idx: int,
     y_mid: float,
     camera_lane_offset: float,

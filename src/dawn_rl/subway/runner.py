@@ -287,6 +287,50 @@ def pretrain_critic(
     }
 
 
+class RoofTracker:
+    """Track elevated steps and ramp entries, with a short off-roof filter for flicker."""
+
+    def __init__(self, *, entry_after_off_steps: int = 5) -> None:
+        self.entry_after_off_steps = int(entry_after_off_steps)
+        self.on_roof = False
+        self.off_steps = 99
+        self.steps = 0
+        self.entries = 0
+        self.pending_entries = 0
+
+    def reset(self) -> None:
+        self.on_roof = False
+        self.off_steps = 99
+        self.steps = 0
+        self.entries = 0
+        self.pending_entries = 0
+
+    def update(self, on_roof: bool) -> int:
+        """Return the number of new ramp entries on this step."""
+        new_entries = 0
+        if on_roof:
+            self.steps += 1
+            if self.off_steps >= self.entry_after_off_steps:
+                new_entries = 1
+            self.entries += new_entries
+            self.pending_entries += new_entries
+            self.off_steps = 0
+        else:
+            self.off_steps += 1
+        self.on_roof = bool(on_roof)
+        return new_entries
+
+    def take_pending_entries(self) -> int:
+        pending = self.pending_entries
+        self.pending_entries = 0
+        return pending
+
+
+def compute_roof_reward(config: SubwayRewardConfig, on_roof: bool, new_entries: int) -> float:
+    """Auxiliary reward for using an elevated route; zero when shaping is disabled."""
+    return float((config.roof_step_reward if on_roof else 0.0) + config.ramp_entry_reward * new_entries)
+
+
 class StumbleDetector:
     """Detect the guard closing in after a stumble, from the guard-proximity feature.
 
@@ -486,6 +530,7 @@ class SubwayLiveRuntime:
         )
         self.hud = SubwayHudReader()
         self.hud_tracker = HudDeltaTracker()
+        self.roof = RoofTracker()
         self.stumble = StumbleDetector()
         # Screen states met on the way into the current run; a normal restart passes the results screen.
         self.last_navigation: list[str] = []
@@ -522,6 +567,10 @@ class SubwayLiveRuntime:
             rgb = np.concatenate([np.zeros((shift, rgb.shape[1], 3), dtype=rgb.dtype), rgb], axis=0)
         return self.hud.read(rgb)
 
+    def take_roof_reward(self) -> float:
+        """Consume this step's ramp entries and return the configured roof reward."""
+        return compute_roof_reward(self.config.reward, self.roof.on_roof, self.roof.take_pending_entries())
+
     def _encode_telemetry(self, rgb: np.ndarray, *, now: float | None = None) -> np.ndarray:
         summary = extract_lane_grid(
             rgb,
@@ -534,6 +583,7 @@ class SubwayLiveRuntime:
             time.monotonic() if now is None else now,
         )
         self.last_guard_close = float(summary.guard_close)
+        self.roof.update(bool(summary.on_roof))
         if self._vision_path is not None:
             # One picture per control tick (about 1.2 ms) for the host dashboard.
             _, stack = self.stream.latest()
@@ -606,6 +656,7 @@ class SubwayLiveRuntime:
             self.stream.reset_history()
             self.lane_tracker.reset()
             self.hud_tracker.reset()
+            self.roof.reset()
             self.stumble.reset()
             self._jump_timer = 0.0
             self._roll_timer = 0.0
@@ -1051,6 +1102,7 @@ def _cmd_train(args: argparse.Namespace) -> int:
                         if rt.stumble.update(rt.last_guard_close):
                             episode_stumbles += 1
                             reward += cfg.reward.stumble_penalty
+                        reward += rt.take_roof_reward()
                         if truncated:
                             next_value = _bootstrap_value(
                                 learner.model,
@@ -1085,6 +1137,8 @@ def _cmd_train(args: argparse.Namespace) -> int:
                         best = max(survivals)
                         score = rt.hud_tracker.last_score
                         coins = rt.hud_tracker.last_coins
+                        roof_entries = rt.roof.entries
+                        roof_seconds = rt.roof.steps * rt.control_period
                         record = {
                             "event": "episode",
                             "episode": episode_number,
@@ -1096,6 +1150,8 @@ def _cmd_train(args: argparse.Namespace) -> int:
                             "score": score,
                             "coins": coins,
                             "stumbles": episode_stumbles,
+                            "roof_entries": roof_entries,
+                            "roof_seconds": round(roof_seconds, 1),
                             "med10_survival": round(median_10, 2),
                             "best_survival": round(best, 2),
                             "actions": episode_counts,
@@ -1106,7 +1162,8 @@ def _cmd_train(args: argparse.Namespace) -> int:
                             f"[ep {episode_number:4d} | upd {update_number:2d}] steps={episode_steps:4d} "
                             f"surv={survival:5.2f}s ret={record['return']:6.2f} "
                             f"med10={median_10:5.2f}s best={best:5.2f}s "
-                            f"score={score} coins={coins} stumbles={episode_stumbles} actions={episode_counts}",
+                            f"score={score} coins={coins} stumbles={episode_stumbles} "
+                            f"roof={roof_entries}/{roof_seconds:.1f}s actions={episode_counts}",
                             flush=True,
                         )
                         if truncated:

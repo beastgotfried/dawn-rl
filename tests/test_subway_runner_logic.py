@@ -674,3 +674,26 @@ def test_critic_pretraining_learns_recorded_returns_and_leaves_the_actor_alone(t
         if not name.startswith(critic):
             assert torch.equal(value, after[name]), name
     assert any(not torch.equal(before[k], after[k]) for k in before if k.startswith("critic_encoder."))
+
+
+def test_roof_tracker_filters_flicker_and_reward_is_optional() -> None:
+    from dawn_rl.subway.runner import RoofTracker, compute_roof_reward
+
+    tracker = RoofTracker(entry_after_off_steps=3)
+    assert tracker.update(True) == 1  # the first entry after a long ground segment
+    assert tracker.update(True) == 0
+    assert tracker.update(False) == 0
+    assert tracker.update(True) == 0  # one off-roof frame is not a new entry
+    assert tracker.update(False) == 0 and tracker.update(False) == 0
+    assert tracker.update(True) == 1
+    assert tracker.entries == 2 and tracker.steps == 4 and tracker.pending_entries == 1
+    assert tracker.take_pending_entries() == 1
+    assert tracker.take_pending_entries() == 0
+
+    plain = SubwayRewardConfig()
+    assert compute_roof_reward(plain, True, 1) == 0.0
+    shaped = SubwayRewardConfig(roof_step_reward=0.01, ramp_entry_reward=0.25)
+    assert compute_roof_reward(shaped, True, 1) == pytest.approx(0.26)
+    assert compute_roof_reward(shaped, False, 0) == 0.0
+    with pytest.raises(ValueError):
+        SubwayRewardConfig(roof_step_reward=-0.01)

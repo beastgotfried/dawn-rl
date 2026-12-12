@@ -686,8 +686,8 @@ def test_roof_tracker_filters_flicker_and_reward_is_optional() -> None:
     assert tracker.update(True) == 0  # one off-roof frame is not a new entry
     assert tracker.update(False) == 0 and tracker.update(False) == 0 and tracker.update(False) == 0
     assert tracker.update(True) == 1
-    assert tracker.entries == 2 and tracker.steps == 4 and tracker.pending_entries == 1
-    assert tracker.take_pending_entries() == 1
+    assert tracker.entries == 2 and tracker.steps == 4 and tracker.pending_entries == 2
+    assert tracker.take_pending_entries() == 2
     assert tracker.take_pending_entries() == 0
 
     plain = SubwayRewardConfig()

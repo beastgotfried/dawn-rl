@@ -559,7 +559,7 @@ class SubwayLiveRuntime:
     def current_action_mask(self) -> list[bool]:
         return lane_action_mask(self._tracked_lane, num_actions=5)
 
-    def wait_for_gameplay(self, *, timeout_seconds: float = 25.0) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    def wait_for_gameplay(self, *, timeout_seconds: float = 60.0) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """Navigate menus into gameplay; settle and reset only after a fresh navigation."""
         ui = self.config.ui
         deadline = time.monotonic() + timeout_seconds
@@ -584,8 +584,8 @@ class SubwayLiveRuntime:
                 self.stream.tap_sync(*ui.high_score_continue_tap)
                 time.sleep(0.50)
             elif reading.state == SubwayScreenState.REVIVE:
-                self.stream.tap_sync(*ui.revive_skip_tap)
-                time.sleep(0.40)
+                # Do not touch the revive card. Repeated outside taps can restart its countdown.
+                time.sleep(0.50)
             else:
                 # Unknown screen: close a menu or popup only through a close button that is
                 # seen on the frame; with none in view, this is the start screen.
@@ -715,7 +715,16 @@ def _cmd_record(args: argparse.Namespace) -> int:
     rt.start()
     listener = HumanSwipeListener(serial=args.serial) if args.source == "human" else None
     scripted = args.source in ("bot", "explore")
-    bot = SubwayVisionBot(action_cooldown_steps=max(2, int(round(args.control_hz * 0.22)))) if scripted else None
+    bot = (
+        SubwayVisionBot(
+            action_cooldown_steps=max(2, int(round(args.control_hz * 0.22))),
+            hold_on_roof=args.bot_hold_on_roof,
+            seek_ramps=args.bot_seek_ramps,
+            use_approach=args.bot_approach,
+        )
+        if scripted
+        else None
+    )
     explore_rng = np.random.default_rng(args.seed)
     keys = (
         KeyboardActionServer(
@@ -1221,6 +1230,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_rec = sub.add_parser("record", help="Record live demos from human or bot control.")
     p_rec.add_argument("--config", default=None)
+    p_rec.add_argument("--bot-hold-on-roof", action="store_true", help="Do nothing while the bot is on a ramp or train roof")
+    p_rec.add_argument("--bot-seek-ramps", action="store_true", help="Prefer a reachable ramp as an escape route")
+    p_rec.add_argument("--bot-approach", action="store_true", help="Use recent depth history to leave approaching-train lanes earlier")
     p_rec.add_argument("--explore-rate", type=float, default=0.08,
                        help="explore: chance per quiet step of a random legal action")
     p_rec.add_argument("--seed", type=int, default=0)

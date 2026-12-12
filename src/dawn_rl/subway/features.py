@@ -61,6 +61,8 @@ class LaneFeatureSummary:
     on_roof: bool = False
     # Per lane: (top row, bottom row) of a run-up ramp on the 1200-row canvas, or None.
     ramp_extents: tuple[tuple[int, int] | None, ...] = (None, None, None)
+    # Nearest roof gap at depth 0..2, or None when the elevated route continues.
+    roof_gap_depth: int | None = None
 
 
 # Lane geometry measured from the rails on 270 live frames (Hough lines on the rail colour):
@@ -276,15 +278,10 @@ def _solid_behind_bar(rgb: np.ndarray, lane_idx: int, cam_offset: float, top: in
 _ROOF_ROWS = (860, 930)  # canvas rows at the runner's feet
 
 
-def runner_on_roof(rgb: np.ndarray, lane_idx: int, cam_offset: float) -> bool:
-    """True when the surface at the runner's feet is a ramp plank or a train roof.
-
-    Measured on live frames (median RGB of the feet area): track bed (104, 67, 121), ramp
-    plank (72, 1, 97), wagon roof (79, 6, 38), locomotive roof (117, 70, 160) with a yellow
-    front (226, 196, 82). One of the roof colours must cover at least half of the area.
-    """
+def _roof_cover(rgb: np.ndarray, lane_idx: int, cam_offset: float, rows: tuple[int, int]) -> tuple[float, float, float]:
+    """Return (roof colour, locomotive colour, track-floor colour) fractions in one lane band."""
     h, w, _ = rgb.shape
-    y0, y1 = (int(round(v * h / 1200.0)) for v in _ROOF_ROWS)
+    y0, y1 = (int(round(v * h / 1200.0)) for v in rows)
     x0, x1 = _lane_x_bounds(lane_idx, 0.5 * (y0 + y1), cam_offset, width=w, height=h)
     patch = rgb[y0:y1, x0:x1].astype(np.int16)
     r, g, b = patch[:, :, 0], patch[:, :, 1], patch[:, :, 2]
@@ -294,7 +291,36 @@ def runner_on_roof(rgb: np.ndarray, lane_idx: int, cam_offset: float) -> bool:
         ((r >= 100) & (r <= 140) & (g >= 55) & (g <= 90) & (b >= 130) & (b <= 185) & (b >= r + 18))
         | ((r > 195) & (g > 165) & (b < 115))
     ).mean()
-    return bool(wagon + plank >= 0.5 or locomotive >= 0.5)
+    mx = np.maximum(np.maximum(r, g), b)
+    sat = mx - np.minimum(np.minimum(r, g), b)
+    floor = (
+        (r >= 68) & (r <= 165) & (g >= 45) & (g <= 145) & (b >= 78) & (b <= 180) & (sat <= 72) & (b + 15 >= r)
+    ).mean()
+    return float(wagon + plank), float(locomotive), float(floor)
+
+
+def runner_on_roof(rgb: np.ndarray, lane_idx: int, cam_offset: float) -> bool:
+    """True when the surface at the runner's feet is a ramp plank or a train roof.
+
+    Measured on live frames (median RGB of the feet area): track bed (104, 67, 121), ramp
+    plank (72, 1, 97), wagon roof (79, 6, 38), locomotive roof (117, 70, 160) with a yellow
+    front (226, 196, 82). One of the roof colours must cover at least half of the area.
+    """
+    roof, locomotive, _ = _roof_cover(reference_canvas(rgb), lane_idx, cam_offset, _ROOF_ROWS)
+    return bool(roof >= 0.5 or locomotive >= 0.5)
+
+
+def roof_gap_depth(rgb: np.ndarray, lane_idx: int, cam_offset: float) -> int | None:
+    """Return the nearest depth (0..2) where an elevated route has a gap, else None.
+
+    On real roof sequences the gap cell has little roof colour and much track floor. A jump
+    at that point clears the gap; staying on the roof only works while the roof continues.
+    """
+    for depth, rows in enumerate(_DEPTH_BANDS_540x1200[:3]):
+        roof, locomotive, floor = _roof_cover(reference_canvas(rgb), lane_idx, cam_offset, rows)
+        if roof + locomotive < 0.20 and floor >= 0.35:
+            return depth
+    return None
 
 
 def estimate_player_lane_and_guard(
@@ -458,6 +484,7 @@ def extract_lane_grid(
         grid=grid,
         on_roof=runner_on_roof(rgb, proj_lane, cam_offset),
         ramp_extents=tuple(ramp_extents),
+        roof_gap_depth=roof_gap_depth(rgb, proj_lane, cam_offset) if runner_on_roof(rgb, proj_lane, cam_offset) else None,
     )
 
 

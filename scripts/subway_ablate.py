@@ -40,6 +40,7 @@ def main() -> int:
     parser.add_argument("--bot-hold-on-roof", action="store_true")
     parser.add_argument("--lane-geometry", choices=["rails", "legacy"], default="rails")
     parser.add_argument("--bot-seek-ramps", action="store_true")
+    parser.add_argument("--bot-approach", action="store_true", help="Use recent depth history to leave approaching-train lanes earlier")
     parser.add_argument("--ring", type=int, default=12, help="frames kept before each death")
     parser.add_argument("--out", required=True)
     parser.add_argument("--vision-path", default=DEFAULT_VISION_PATH)
@@ -56,6 +57,7 @@ def main() -> int:
             action_cooldown_steps=max(2, int(round(args.control_hz * 0.22))),
             hold_on_roof=args.bot_hold_on_roof,
             seek_ramps=args.bot_seek_ramps,
+            use_approach=args.bot_approach,
         )
         if args.policy == "bot"
         else None

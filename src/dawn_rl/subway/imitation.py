@@ -24,6 +24,45 @@ from .vision import SubwayScreenState, preprocess_observation
 _HFLIP_ACTION_MAP = np.array([0, 2, 1, 3, 4], dtype=np.int64)
 
 
+class ApproachTracker:
+    """Estimate seconds until each lane's first blocked cell reaches the runner.
+
+    The grid gives six depth cells. Recent depth history separates an approaching locomotive
+    from a stationary obstacle with the same current depth. Values are conservative when
+    fewer than three samples exist.
+    """
+
+    def __init__(self, *, window_steps: int = 4, base_rate: float = 8.0) -> None:
+        self._window_steps = max(3, int(window_steps))
+        self._base_rate = float(base_rate)  # depth cells per second at ordinary running speed
+        self._samples: deque[tuple[float, tuple[int, int, int]]] = deque(maxlen=self._window_steps)
+
+    def reset(self) -> None:
+        self._samples.clear()
+
+    def update(self, grid: np.ndarray, now: float) -> tuple[float, float, float]:
+        depths = tuple(
+            int(np.flatnonzero(grid[lane, :, 0] >= SubwayVisionBot._TRAIN_THRESHOLD)[0])
+            if bool((grid[lane, :, 0] >= SubwayVisionBot._TRAIN_THRESHOLD).any())
+            else int(grid.shape[1])
+            for lane in range(3)
+        )
+        self._samples.append((float(now), depths))
+        if len(self._samples) < 3:
+            return tuple(float("inf") if depth >= grid.shape[1] else depth / self._base_rate for depth in depths)
+        times = np.asarray([sample[0] - self._samples[0][0] for sample in self._samples])
+        variance = float(np.sum((times - times.mean()) ** 2))
+        estimates: list[float] = []
+        for lane in range(3):
+            values = np.asarray([sample[1][lane] for sample in self._samples], dtype=float)
+            rate = self._base_rate
+            if variance > 1e-6 and values[-1] < grid.shape[1]:
+                slope = float(np.sum((times - times.mean()) * (values - values.mean())) / variance)
+                rate = max(self._base_rate, -slope)
+            estimates.append(float("inf") if values[-1] >= grid.shape[1] else float(values[-1] / rate))
+        return tuple(estimates)
+
+
 class SubwayVisionBot:
     """Fast heuristic Subway Surfers demonstrator operating directly on live 540x1200 frames."""
 
@@ -38,12 +77,15 @@ class SubwayVisionBot:
         lateral_hold_steps: int | None = None,
         hold_on_roof: bool = False,
         seek_ramps: bool = False,
+        use_approach: bool = False,
     ) -> None:
         self._cooldown_steps = max(1, action_cooldown_steps)
         # hold_on_roof: on a ramp or roof the grid reads the roof as a train; do nothing there.
         # seek_ramps: move to an adjacent lane that has a ramp ahead when the way to it is clear.
         self._hold_on_roof = bool(hold_on_roof)
         self._seek_ramps = bool(seek_ramps)
+        self._use_approach = bool(use_approach)
+        self._approach = ApproachTracker()
         # The camera pans for a few frames after a lane change and the grid is not
         # reliable until it settles, so a second lateral move must wait.
         self._lateral_hold_steps = max(1, lateral_hold_steps or 2 * self._cooldown_steps)
@@ -57,12 +99,21 @@ class SubwayVisionBot:
         self._steps_since_move = 99
         self._steps_since_lateral = 99
         self._tracked_lane = 1
+        self._approach.reset()
 
     @classmethod
     def _free_depth(cls, grid: np.ndarray, lane: int) -> int:
         """Index of the first depth cell that reads train in a lane; 6 when the lane is open."""
         blocked = np.flatnonzero(grid[lane, :, 0] >= cls._TRAIN_THRESHOLD)
         return int(blocked[0]) if blocked.size else int(grid.shape[1])
+
+    @classmethod
+    def _target_free(cls, grid: np.ndarray, lane: int, ramp: tuple[int, int] | None) -> int:
+        """Free depth of a candidate lane; a reachable ramp is a valid elevated route."""
+        free = cls._free_depth(grid, lane)
+        if ramp is not None and ramp[1] <= cls._RAMP_BASE_MAX_ROW and not bool((grid[lane, :2, 1:3] >= 0.5).any()):
+            return max(free, 4)
+        return free
 
     def act(self, rgb: np.ndarray, *, is_jumping: bool = False, lane: int | None = None) -> int:
         """Choose an action. Pass `lane` to use the caller's lane tracker instead of the private one."""
@@ -77,6 +128,9 @@ class SubwayVisionBot:
         self._steps_since_lateral += 1
 
         if self._hold_on_roof and summary.on_roof:
+            if summary.roof_gap_depth is not None and self._steps_since_move >= self._vertical_hold_steps:
+                self._steps_since_move = 0
+                return int(SubwayAction.JUMP)
             return int(SubwayAction.NOOP)
 
         # 1. Nearest barrier in the lane: channel 1 says jump, channel 2 says roll. Act about
@@ -108,19 +162,25 @@ class SubwayVisionBot:
         # clear beside the runner and open for longer than the current lane. Otherwise stay:
         # a swipe into a train side costs a stumble and the next one ends the run.
         own_free = self._free_depth(grid, lane)
+        eta = self._approach.update(grid, time.monotonic()) if self._use_approach else (float("inf"),) * 3
+        own_eta = eta[lane]
         if (
-            own_free <= 2
+            (own_free <= 2 or (self._use_approach and own_eta <= 0.45))
             and self._steps_since_move >= self._cooldown_steps
             and self._steps_since_lateral >= self._lateral_hold_steps
         ):
-            candidates: list[tuple[int, float, int, int]] = []
+            candidates: list[tuple[float, float, int, int]] = []
             for target, action in ((lane - 1, SubwayAction.LEFT), (lane + 1, SubwayAction.RIGHT)):
                 if not 0 <= target <= 2:
                     continue
-                target_free = self._free_depth(grid, target)
-                if target_free >= 2 and target_free > own_free:
+                target_free = self._target_free(grid, target, summary.ramp_extents[target])
+                target_eta = eta[target] if self._use_approach else float(target_free / 8.0)
+                if summary.ramp_extents[target] is not None and summary.ramp_extents[target][1] <= self._RAMP_BASE_MAX_ROW:
+                    target_eta = max(target_eta, 0.8)  # the ramp itself is the escape, not a collision
+                better = target_free > own_free if not self._use_approach else target_eta > own_eta + 0.05
+                if target_free >= 2 and better:
                     coins = float(grid[target, 1:4, 3].mean())
-                    candidates.append((target_free, coins, target, int(action)))
+                    candidates.append((target_eta if self._use_approach else float(target_free), coins, target, int(action)))
             if candidates:
                 _, _, target, action = max(candidates)
                 self._tracked_lane = target

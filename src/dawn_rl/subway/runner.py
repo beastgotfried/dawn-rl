@@ -457,6 +457,15 @@ class TransitionBuffer:
             del values[keep:]
 
 
+def exploration_is_safe(telemetry: np.ndarray) -> bool:
+    """Return true only when no train or barrier is close in any lane.
+
+    Random swipes are for discovery on open track, not for steering into an obstacle.
+    """
+    grid = np.asarray(telemetry[6:78], dtype=np.float32).reshape(3, 6, 4)
+    return bool((grid[:, :2, 0] < 0.42).all() and (grid[:, :4, 1:3] < 0.5).all())
+
+
 def mix_action_with_exploration(
     action: int,
     log_prob: float,
@@ -485,6 +494,7 @@ def _policy_decision(
     deterministic: bool = False,
     explore_epsilon: float = 0.0,
     explore_rng: np.random.Generator | None = None,
+    explore_allowed: bool = True,
 ) -> tuple[int, float, float, list[float]]:
     """Run the sole policy forward pass for one control tick."""
     x_scr = torch.as_tensor(screen, dtype=torch.uint8, device=device).unsqueeze(0)
@@ -500,7 +510,7 @@ def _policy_decision(
     action_int = int(action.item())
     logp = float(log_prob.item())
     probs_list = probs[0].detach().cpu().tolist()
-    if explore_rng is not None and explore_epsilon > 0.0:
+    if explore_rng is not None and explore_epsilon > 0.0 and explore_allowed:
         action_int, logp = mix_action_with_exploration(action_int, logp, probs_list, action_mask, explore_rng, explore_epsilon)
     return (
         action_int,
@@ -1096,6 +1106,7 @@ def _cmd_train(args: argparse.Namespace) -> int:
                         device=learner.device,
                         explore_epsilon=args.explore_epsilon,
                         explore_rng=explore_rng,
+                        explore_allowed=exploration_is_safe(telemetry),
                     )
                     overlay.publish(
                         action_probs=probs,

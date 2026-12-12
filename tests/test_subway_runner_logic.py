@@ -712,3 +712,18 @@ def test_exploration_mixture_uses_the_behaviour_probability_and_lane_mask() -> N
     assert forced[1] == pytest.approx(np.log(0.25))
     unchanged = mix_action_with_exploration(2, -1.0, [0.0, 0.0, 1.0, 0.0, 0.0], mask, rng, 0.0)
     assert unchanged == (2, -1.0)
+
+
+def test_exploration_is_blocked_near_any_obstacle() -> None:
+    from dawn_rl.subway.runner import exploration_is_safe
+
+    telemetry = np.zeros(83, dtype=np.float32)
+    assert exploration_is_safe(telemetry)
+    telemetry[6 + 0 * 6 * 4 + 1 * 4 + 0] = 0.8  # a train in the left lane at depth 1
+    assert not exploration_is_safe(telemetry)
+    telemetry[:] = 0.0
+    telemetry[6 + 2 * 6 * 4 + 3 * 4 + 2] = 0.8  # a roll barrier in the right lane at depth 3
+    assert not exploration_is_safe(telemetry)
+    telemetry[:] = 0.0
+    telemetry[6 + 1 * 6 * 4 + 5 * 4 + 3] = 1.0  # coins alone do not block exploration
+    assert exploration_is_safe(telemetry)

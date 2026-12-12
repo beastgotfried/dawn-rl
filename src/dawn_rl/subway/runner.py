@@ -457,6 +457,24 @@ class TransitionBuffer:
             del values[keep:]
 
 
+def mix_action_with_exploration(
+    action: int,
+    log_prob: float,
+    probs: list[float],
+    action_mask: list[bool],
+    rng: np.random.Generator,
+    epsilon: float,
+) -> tuple[int, float]:
+    """Return an action and its log probability under the epsilon/policy behaviour mixture."""
+    allowed = np.flatnonzero(np.asarray(action_mask, dtype=bool))
+    if allowed.size == 0 or epsilon <= 0.0:
+        return int(action), float(log_prob)
+    chosen = int(rng.choice(allowed)) if rng.random() < epsilon else int(action)
+    policy = np.exp(float(log_prob))
+    behaviour = (1.0 - epsilon) * policy + epsilon / float(allowed.size)
+    return chosen, float(np.log(max(behaviour, 1e-12)))
+
+
 def _policy_decision(
     model: SubwayImpalaActorCritic,
     screen: np.ndarray,
@@ -465,6 +483,8 @@ def _policy_decision(
     *,
     device: str | torch.device,
     deterministic: bool = False,
+    explore_epsilon: float = 0.0,
+    explore_rng: np.random.Generator | None = None,
 ) -> tuple[int, float, float, list[float]]:
     """Run the sole policy forward pass for one control tick."""
     x_scr = torch.as_tensor(screen, dtype=torch.uint8, device=device).unsqueeze(0)
@@ -477,11 +497,16 @@ def _policy_decision(
             action_mask=x_mask,
             deterministic=deterministic,
         )
+    action_int = int(action.item())
+    logp = float(log_prob.item())
+    probs_list = probs[0].detach().cpu().tolist()
+    if explore_rng is not None and explore_epsilon > 0.0:
+        action_int, logp = mix_action_with_exploration(action_int, logp, probs_list, action_mask, explore_rng, explore_epsilon)
     return (
-        int(action.item()),
-        float(log_prob.item()),
+        action_int,
+        logp,
         float(value.item()),
-        probs[0].detach().cpu().tolist(),
+        probs_list,
     )
 
 
@@ -1044,6 +1069,7 @@ def _cmd_train(args: argparse.Namespace) -> int:
     events_path = run_dir / "events.jsonl"
     survivals: list[float] = []
     episode_number = 0
+    explore_rng = np.random.default_rng(args.seed)
 
     try:
         for update_number in range(1, args.max_updates + 1):
@@ -1068,6 +1094,8 @@ def _cmd_train(args: argparse.Namespace) -> int:
                         telemetry,
                         action_mask,
                         device=learner.device,
+                        explore_epsilon=args.explore_epsilon,
+                        explore_rng=explore_rng,
                     )
                     overlay.publish(
                         action_probs=probs,
@@ -1354,6 +1382,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_tr.add_argument("--critic-learning-rate", type=float, default=2e-3)
     p_tr.add_argument("--gamma", type=float, default=0.90)
     p_tr.add_argument("--entropy-coef", type=float, default=0.001)
+    p_tr.add_argument("--explore-epsilon", type=float, default=0.0, help="Uniform legal-action share mixed into the behaviour policy")
     p_tr.add_argument("--epochs", type=int, default=4)
     p_tr.add_argument("--minibatch-size", type=int, default=64)
     p_tr.add_argument("--target-kl", type=float, default=0.02)

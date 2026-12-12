@@ -697,3 +697,18 @@ def test_roof_tracker_filters_flicker_and_reward_is_optional() -> None:
     assert compute_roof_reward(shaped, False, 0) == 0.0
     with pytest.raises(ValueError):
         SubwayRewardConfig(roof_step_reward=-0.01)
+
+
+def test_exploration_mixture_uses_the_behaviour_probability_and_lane_mask() -> None:
+    from dawn_rl.subway.runner import mix_action_with_exploration
+
+    rng = np.random.default_rng(0)
+    mask = [True, False, True, True, True]
+    action, logp = mix_action_with_exploration(0, np.log(0.90), [0.90, 0.0, 0.06, 0.03, 0.01], mask, rng, 0.10)
+    assert action in (0, 2, 3, 4)  # LEFT is masked in the left lane
+    assert logp == pytest.approx(np.log(0.9 * 0.90 + 0.10 / 4))
+    forced = mix_action_with_exploration(0, np.log(0.90), [0.90, 0.0, 0.06, 0.03, 0.01], mask, rng, 1.0)
+    assert forced[0] in (0, 2, 3, 4)
+    assert forced[1] == pytest.approx(np.log(0.25))
+    unchanged = mix_action_with_exploration(2, -1.0, [0.0, 0.0, 1.0, 0.0, 0.0], mask, rng, 0.0)
+    assert unchanged == (2, -1.0)

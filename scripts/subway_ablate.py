@@ -18,7 +18,7 @@ from PIL import Image
 from dawn_rl.subway.config import SubwayEnvConfig
 from dawn_rl.subway.env import ACTION_NAMES, SubwayAction
 from dawn_rl.subway import features
-from dawn_rl.subway.features import extract_lane_grid
+from dawn_rl.subway.features import extract_lane_grid, runner_on_station
 from dawn_rl.subway.imitation import SubwayVisionBot
 from dawn_rl.subway.overlay import SubwayOverlayClient
 from dawn_rl.subway.policy import load_subway_checkpoint
@@ -41,6 +41,7 @@ def main() -> int:
     parser.add_argument("--lane-geometry", choices=["rails", "legacy"], default="rails")
     parser.add_argument("--bot-seek-ramps", action="store_true")
     parser.add_argument("--bot-approach", action="store_true", help="Use recent depth history to leave approaching-train lanes earlier")
+    parser.add_argument("--bot-station", action="store_true", help="Try station-lane entry by jump plus air lane change")
     parser.add_argument("--ring", type=int, default=12, help="frames kept before each death")
     parser.add_argument("--out", required=True)
     parser.add_argument("--vision-path", default=DEFAULT_VISION_PATH)
@@ -58,6 +59,7 @@ def main() -> int:
             hold_on_roof=args.bot_hold_on_roof,
             seek_ramps=args.bot_seek_ramps,
             use_approach=args.bot_approach,
+            use_station=args.bot_station,
         )
         if args.policy == "bot"
         else None
@@ -88,6 +90,7 @@ def main() -> int:
             quiet_steps = 0
             score = coins = None
             roof_steps = roof_entries = roof_swipes = 0
+            station_steps = 0
             off_roof_run = 99
             while True:
                 next_tick += rt.control_period
@@ -121,6 +124,7 @@ def main() -> int:
 
                 summary = extract_lane_grid(rgb, fallback_lane=lane, is_jumping=rt._jump_timer > 0.0)
                 hud = rt.read_hud(rgb)
+                station_steps += int(runner_on_station(rgb, lane, float(lane - 1)))
                 score = hud.score if hud.score is not None else score
                 coins = hud.coins if hud.coins is not None else coins
                 if summary.on_roof:
@@ -176,6 +180,7 @@ def main() -> int:
                 "roof_entries": roof_entries,
                 "roof_seconds": round(roof_steps * rt.control_period, 1),
                 "roof_swipes": roof_swipes,
+                "station_seconds": round(station_steps * rt.control_period, 1),
                 "actions": dict(counts),
                 "masked_actions": masked,
                 "late_ticks": late_ticks,
@@ -208,6 +213,7 @@ def main() -> int:
         "roof_entries": sum(item["roof_entries"] for item in episodes),
         "roof_seconds": round(sum(item["roof_seconds"] for item in episodes), 1),
         "roof_swipes": sum(item["roof_swipes"] for item in episodes),
+        "station_seconds": round(sum(item["station_seconds"] for item in episodes), 1),
         "actions": dict(total_actions),
         "late_ticks": sum(item["late_ticks"] for item in episodes),
     }

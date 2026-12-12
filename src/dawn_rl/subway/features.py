@@ -9,6 +9,7 @@ Calibrated to avoid:
 from __future__ import annotations
 
 from dataclasses import dataclass
+import cv2
 import numpy as np
 
 NUM_LANES = 3
@@ -321,6 +322,46 @@ def roof_gap_depth(rgb: np.ndarray, lane_idx: int, cam_offset: float) -> int | N
         if roof + locomotive < 0.20 and floor >= 0.35:
             return depth
     return None
+
+
+def station_lane_candidates(rgb: np.ndarray) -> list[tuple[int, int, int, int, int]]:
+    """Return clean station-lane planes as (side, left, top, right, bottom), nearest first.
+
+    Las Vegas station lanes are clean magenta planes (measured median about (167, 40, 74))
+    with a pale edge. Dark-red wagons are excluded by the brighter red and blue channels.
+    `side` is -1 for the left outer route and +1 for the right outer route.
+    """
+    canvas = reference_canvas(rgb).astype(np.int16)
+    r, g, b = canvas[:, :, 0], canvas[:, :, 1], canvas[:, :, 2]
+    mask = ((r > 145) & (r < 215) & (g >= 15) & (g < 75) & (b > 45) & (b < 115) & (r - g > 70) & (b - g > 15)).astype(np.uint8)
+    mask[:300] = 0
+    mask[760:] = 0
+    count, _, stats, _ = cv2.connectedComponentsWithStats(mask, 8)
+    candidates: list[tuple[int, int, int, int, int]] = []
+    for label in range(1, count):
+        left, top, width, height, area = (int(value) for value in stats[label])
+        if area < 300 or width < 30 or not 8 <= height <= 80 or width / height < 1.2:
+            continue
+        patch = canvas[top : top + height, left : left + width]
+        median = np.median(patch.reshape(-1, 3), axis=0)
+        if not (145 <= median[0] <= 210 and median[1] <= 75 and 40 <= median[2] <= 115):
+            continue
+        side = -1 if left + width / 2 < canvas.shape[1] / 2 else 1
+        candidates.append((side, left, top, left + width, top + height))
+    candidates.sort(key=lambda item: item[4], reverse=True)
+    return candidates
+
+
+def runner_on_station(rgb: np.ndarray, lane_idx: int, cam_offset: float) -> bool:
+    """True when a clean station-lane colour covers at least a third of the runner's feet."""
+    canvas = reference_canvas(rgb).astype(np.int16)
+    h, w, _ = canvas.shape
+    y0, y1 = (int(round(v * h / 1200.0)) for v in _ROOF_ROWS)
+    x0, x1 = _lane_x_bounds(lane_idx, 0.5 * (y0 + y1), cam_offset, width=w, height=h)
+    patch = canvas[y0:y1, x0:x1]
+    r, g, b = patch[:, :, 0], patch[:, :, 1], patch[:, :, 2]
+    station = (r > 145) & (r < 215) & (g >= 15) & (g < 75) & (b > 45) & (b < 115) & (r - g > 70) & (b - g > 15)
+    return bool(station.mean() >= 0.33)
 
 
 def estimate_player_lane_and_guard(

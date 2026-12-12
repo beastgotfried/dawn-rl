@@ -772,6 +772,7 @@ def _cmd_record(args: argparse.Namespace) -> int:
             hold_on_roof=args.bot_hold_on_roof,
             seek_ramps=args.bot_seek_ramps,
             use_approach=args.bot_approach,
+            use_station=args.bot_station,
         )
         if scripted
         else None
@@ -1305,6 +1306,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_rec.add_argument("--bot-hold-on-roof", action="store_true", help="Do nothing while the bot is on a ramp or train roof")
     p_rec.add_argument("--bot-seek-ramps", action="store_true", help="Prefer a reachable ramp as an escape route")
     p_rec.add_argument("--bot-approach", action="store_true", help="Use recent depth history to leave approaching-train lanes earlier")
+    p_rec.add_argument("--bot-station", action="store_true", help="Try station-lane entry by jump plus air lane change")
     p_rec.add_argument("--explore-rate", type=float, default=0.08,
                        help="explore: chance per quiet step of a random legal action")
     p_rec.add_argument("--seed", type=int, default=0)

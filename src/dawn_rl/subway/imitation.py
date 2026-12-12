@@ -17,7 +17,7 @@ import torch.nn.functional as F
 
 from .config import SubwayEnvConfig
 from .env import ACTION_NAMES, SubwayAction, SubwaySurfersEnv
-from .features import extract_lane_grid
+from .features import extract_lane_grid, runner_on_station, station_lane_candidates
 from .vision import SubwayScreenState, preprocess_observation
 
 # Horizontal flip permutation for Discrete(5): NOOP->NOOP, LEFT<->RIGHT, JUMP->JUMP, ROLL->ROLL
@@ -78,6 +78,7 @@ class SubwayVisionBot:
         hold_on_roof: bool = False,
         seek_ramps: bool = False,
         use_approach: bool = False,
+        use_station: bool = False,
     ) -> None:
         self._cooldown_steps = max(1, action_cooldown_steps)
         # hold_on_roof: on a ramp or roof the grid reads the roof as a train; do nothing there.
@@ -85,6 +86,9 @@ class SubwayVisionBot:
         self._hold_on_roof = bool(hold_on_roof)
         self._seek_ramps = bool(seek_ramps)
         self._use_approach = bool(use_approach)
+        self._use_station = bool(use_station)
+        self._station_actions: list[int] = []
+        self._station_target_age = 0
         self._approach = ApproachTracker()
         # The camera pans for a few frames after a lane change and the grid is not
         # reliable until it settles, so a second lateral move must wait.
@@ -100,6 +104,8 @@ class SubwayVisionBot:
         self._steps_since_lateral = 99
         self._tracked_lane = 1
         self._approach.reset()
+        self._station_actions = []
+        self._station_target_age = 0
 
     @classmethod
     def _free_depth(cls, grid: np.ndarray, lane: int) -> int:
@@ -132,6 +138,30 @@ class SubwayVisionBot:
                 self._steps_since_move = 0
                 return int(SubwayAction.JUMP)
             return int(SubwayAction.NOOP)
+
+        if self._use_station:
+            if runner_on_station(rgb, lane, float(lane - 1)):
+                return int(SubwayAction.NOOP)
+            self._station_target_age += 1
+            if self._station_actions and is_jumping and self._station_target_age <= 6:
+                action = self._station_actions.pop(0)
+                self._station_target_age = 0
+                return action
+            self._station_actions = []
+            if self._steps_since_move >= self._vertical_hold_steps:
+                for side, _, _, _, bottom in station_lane_candidates(rgb):
+                    target_lane = 0 if side < 0 else 2
+                    if not 480 <= bottom <= 720 or abs(target_lane - lane) > 2:
+                        continue
+                    if target_lane < lane:
+                        self._station_actions = [int(SubwayAction.LEFT)] * (lane - target_lane)
+                    elif target_lane > lane:
+                        self._station_actions = [int(SubwayAction.RIGHT)] * (target_lane - lane)
+                    else:
+                        self._station_actions = []
+                    self._station_target_age = 0
+                    self._steps_since_move = 0
+                    return int(SubwayAction.JUMP)
 
         # 1. Nearest barrier in the lane: channel 1 says jump, channel 2 says roll. Act about
         # 0.35 s ahead; earlier the jump ends before the barrier. A jump barrier is located by

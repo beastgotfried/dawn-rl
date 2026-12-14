@@ -714,6 +714,20 @@ def test_exploration_mixture_uses_the_behaviour_probability_and_lane_mask() -> N
     assert unchanged == (2, -1.0)
 
 
+def test_exploration_records_the_probability_of_the_actual_request() -> None:
+    from dawn_rl.subway.runner import mix_action_with_exploration
+
+    rng = np.random.default_rng(42)
+    mask = [True, False, True, True, True]
+    probs = [0.85, 0.0, 0.10, 0.03, 0.02]
+    seen = set()
+    for _ in range(50):
+        chosen, logp = mix_action_with_exploration(0, np.log(probs[0]), probs, mask, rng, 0.5)
+        seen.add(chosen)
+        assert np.exp(logp) == pytest.approx(0.5 * probs[chosen] + 0.5 / 4)
+    assert seen == {0, 2, 3, 4}
+
+
 def test_exploration_is_blocked_near_any_obstacle() -> None:
     from dawn_rl.subway.runner import exploration_is_safe
 

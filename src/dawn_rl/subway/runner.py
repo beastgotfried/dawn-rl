@@ -18,6 +18,7 @@ import torch
 from .config import SubwayEnvConfig, SubwayRewardConfig
 from .diagnostics import LatestOnlyWorker
 from .env import ACTION_NAMES, SubwayAction
+from .experience import save_episode
 from .features import LaneFeatureSummary, extract_lane_grid, pack_feature_vector
 from .hud import HudDeltaTracker, HudReading, SubwayHudReader
 from .imitation import HumanSwipeListener, KeyboardActionServer, SubwayVisionBot
@@ -495,8 +496,7 @@ def mix_action_with_exploration(
     if allowed.size == 0 or epsilon <= 0.0:
         return int(action), float(log_prob)
     chosen = int(rng.choice(allowed)) if rng.random() < epsilon else int(action)
-    policy = np.exp(float(log_prob))
-    behaviour = (1.0 - epsilon) * policy + epsilon / float(allowed.size)
+    behaviour = (1.0 - epsilon) * probs[chosen] + epsilon / float(allowed.size)
     return chosen, float(np.log(max(behaviour, 1e-12)))
 
 
@@ -590,6 +590,8 @@ class SubwayLiveRuntime:
         # Screen states met on the way into the current run; a normal restart passes the results screen.
         self.last_navigation: list[str] = []
         self.last_guard_close = 0.0
+        self.last_feature_summary: LaneFeatureSummary | None = None
+        self.last_observation_captured_at: float | None = None
         self.lane_tracker = LaneTracker()
         self._jump_timer = 0.0
         self._roll_timer = 0.0
@@ -693,6 +695,7 @@ class SubwayLiveRuntime:
             fallback_lane=self._tracked_lane,
             is_jumping=self._jump_timer > 0.0,
         )
+        self.last_feature_summary = summary
         self.lane_tracker.reconcile(
             summary.estimated_lane,
             summary.visual_confident,
@@ -787,6 +790,7 @@ class SubwayLiveRuntime:
             self._prev_action = int(SubwayAction.NOOP)
             self._lateral_hist.clear()
         frame, screen_stack = self.stream.latest()
+        self.last_observation_captured_at = getattr(frame, "captured_at", None)
         telemetry = self._encode_telemetry(frame.rgb, screen_stack=screen_stack)
         return screen_stack, telemetry, frame.rgb
 
@@ -1144,6 +1148,9 @@ def _cmd_train(args: argparse.Namespace) -> int:
     cfg = _load_cfg(args.config)
     run_dir = Path(args.run_dir)
     run_dir.mkdir(parents=True, exist_ok=True)
+    experience_dir = Path(args.experience_dir) if args.experience_dir else None
+    if not 0 <= args.explore_epsilon <= 1:
+        raise ValueError("--explore-epsilon must be between 0 and 1")
 
     ppo_cfg = SubwayPPOConfig(
         learning_rate=args.learning_rate,
@@ -1194,9 +1201,23 @@ def _cmd_train(args: argparse.Namespace) -> int:
                 episode_steps = 0
                 episode_counts = {ACTION_NAMES[a]: 0 for a in range(5)}
                 episode_stumbles = 0
+                experience_origin = rt.last_observation_captured_at
+                observation_captured_at = experience_origin
+                experience_times: list[float] = []
+                experience_on_roof: list[bool] = []
+                experience_ramps: list[list[bool]] = []
+                experience_gaps: list[int] = []
 
                 while True:
                     next_tick += rt.control_period
+                    if experience_dir is not None:
+                        assert observation_captured_at is not None and experience_origin is not None
+                        assert rt.last_feature_summary is not None
+                        summary = rt.last_feature_summary
+                        experience_times.append(observation_captured_at - experience_origin)
+                        experience_on_roof.append(bool(summary.on_roof))
+                        experience_ramps.append([extent is not None for extent in summary.ramp_extents])
+                        experience_gaps.append(-1 if summary.roof_gap_depth is None else int(summary.roof_gap_depth))
                     current_lane = rt._tracked_lane
                     action_mask = rt.current_action_mask()
                     action, log_prob, value, probs = _policy_decision(
@@ -1226,7 +1247,8 @@ def _cmd_train(args: argparse.Namespace) -> int:
                         time.sleep(sleep_seconds)
 
                     frame, next_screen = rt.stream.latest()
-                    crashed = rt.detector.classify(frame.rgb).state != SubwayScreenState.GAMEPLAY
+                    final_reading = rt.detector.classify(frame.rgb)
+                    crashed = final_reading.state != SubwayScreenState.GAMEPLAY
                     coin_delta = 0
                     if not crashed:
                         _, coin_delta = rt.hud_step(frame.rgb)
@@ -1266,13 +1288,43 @@ def _cmd_train(args: argparse.Namespace) -> int:
                     )
                     if not crashed and next_telemetry is not None:
                         screen, telemetry = next_screen, next_telemetry
+                        if experience_dir is not None:
+                            observation_captured_at = frame.captured_at
 
                     if crashed or truncated:
+                        survival = time.monotonic() - episode_start
+                        if experience_dir is not None:
+                            assert experience_origin is not None
+                            save_episode(
+                                experience_dir,
+                                screens=episode.screens,
+                                telemetry=episode.telemetry,
+                                requested_actions=episode.actions,
+                                action_masks=episode.action_masks,
+                                old_log_probs=episode.old_log_probs,
+                                values=episode.values,
+                                rewards_before_crash_attribution=episode.rewards,
+                                observation_times_seconds=experience_times,
+                                final_elapsed_seconds=frame.captured_at - experience_origin,
+                                final_next_screen=next_screen,
+                                termination_reason=final_reading.state.value if crashed else "safety_truncation",
+                                final_screen_state=final_reading.state.value,
+                                crash_backdate_steps=args.crash_backdate_steps,
+                                control_hz=args.control_hz,
+                                policy_version=learner.counters["policy_version"],
+                                observation_metadata=live_obs_meta,
+                                start_context=(
+                                    "from_results" if SubwayScreenState.RESULTS.value in rt.last_navigation
+                                    else "unverified"
+                                ),
+                                on_roof=experience_on_roof,
+                                ramp_visible=experience_ramps,
+                                roof_gap_depth=experience_gaps,
+                            )
                         if crashed:
                             episode.apply_crash_backdate(args.crash_backdate_steps, cfg.reward.crash_penalty)
                         rollout.extend(episode)
                         episode_number += 1
-                        survival = time.monotonic() - episode_start
                         survivals.append(survival)
                         median_10 = statistics.median(survivals[-10:])
                         best = max(survivals)
@@ -1493,6 +1545,7 @@ def build_parser() -> argparse.ArgumentParser:
                       help="recorded datasets of the start policy; the critic is fitted to their returns before PPO")
     p_tr.add_argument("--critic-pretrain-epochs", type=int, default=4)
     p_tr.add_argument("--save-rollouts", action="store_true", help="Save every on-policy batch for offline analysis")
+    p_tr.add_argument("--experience-dir", default=None, help="Save immutable completed episodes for offline experience training")
     p_tr.add_argument("--control-hz", type=float, default=10.0)
     p_tr.add_argument("--learning-rate", type=float, default=1e-4)
     p_tr.add_argument("--critic-learning-rate", type=float, default=2e-3)

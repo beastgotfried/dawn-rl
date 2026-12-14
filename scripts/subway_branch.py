@@ -166,7 +166,8 @@ def _record(
     previous = -1
     frames = []
     with (output / "frames.jsonl").open("x") as trace:
-        for tick in range(math.ceil((plan.gates[-1].stop + 3) * 30)):
+        # A second collision can precede the revive screen by more than a second.
+        for tick in range(math.ceil((plan.gates[-1].stop + 5) * 30)):
             due = start + tick / 30
             if time.monotonic() - due > 1 / 30:
                 continue

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
+import hashlib
 import json
 from pathlib import Path
 import time
@@ -318,6 +319,140 @@ class SubwayPPOLearner:
         )
 
 
+@dataclass(frozen=True)
+class _BCDataset:
+    path: Path
+    screens: np.ndarray
+    telemetry: np.ndarray
+    actions: np.ndarray
+    observation: dict[str, Any] | None
+    episode_steps: list[int]
+    episode_ids: list[int | str]
+
+
+def _validated_episode_steps(raw: Any, *, source: str, action_rows: int) -> list[int]:
+    if isinstance(raw, np.ndarray):
+        if raw.ndim != 1:
+            raise ValueError(f"Episode steps in {source} must be a one-dimensional array")
+        raw = raw.tolist()
+    if not isinstance(raw, (list, tuple)) or not raw:
+        raise ValueError(f"Episode steps in {source} must be a non-empty list")
+    if any(
+        isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, np.integer)) or value <= 0
+        for value in raw
+    ):
+        raise ValueError(f"Episode steps in {source} must be strictly positive integers")
+    steps = [int(value) for value in raw]
+    if sum(steps) != action_rows:
+        raise ValueError(f"Episode steps in {source} sum to {sum(steps)}, expected {action_rows} action rows")
+    return steps
+
+
+def _load_bc_dataset(path: Path) -> _BCDataset:
+    with np.load(path, allow_pickle=False) as data:
+        if "actions" not in data:
+            raise ValueError(f"BC dataset has no actions array: {path}")
+        actions = np.asarray(data["actions"])
+        if actions.ndim != 1 or not np.issubdtype(actions.dtype, np.integer):
+            raise ValueError(f"BC actions must be a one-dimensional integer array: {path}")
+        if np.any((actions < 0) | (actions >= len(ACTION_NAMES))):
+            raise ValueError(f"BC actions contain labels outside 0..{len(ACTION_NAMES) - 1}: {path}")
+
+        if "screens" in data:
+            screens = np.asarray(data["screens"])
+        elif "obs" in data:
+            screens = np.asarray(data["obs"])
+        else:
+            raise ValueError(f"BC dataset has no screens or obs array: {path}")
+        if screens.ndim != 4 or any(size <= 0 for size in screens.shape) or screens.shape[1] % 3 != 0:
+            raise ValueError(f"BC screens must have shape (N, 3*frames, H, W): {path}")
+        if screens.dtype != np.uint8:
+            raise ValueError(f"BC screens must contain uint8 pixels: {path}")
+        if len(actions) != len(screens):
+            raise ValueError(f"BC screen/telemetry/action rows do not match in {path}")
+
+        if "telemetry" in data:
+            telemetry = np.asarray(data["telemetry"])
+        else:
+            telemetry = np.zeros((len(screens), SINGLE_STEP_FEATURE_DIM), dtype=np.float32)
+        if telemetry.ndim != 2 or telemetry.shape[1] <= 0:
+            raise ValueError(f"BC telemetry must have shape (N, features): {path}")
+        if len(telemetry) != len(screens):
+            raise ValueError(f"BC screen/telemetry/action rows do not match in {path}")
+        telemetry = telemetry.astype(np.float32, copy=False)
+        if not np.isfinite(telemetry).all():
+            raise ValueError(f"BC telemetry must contain only finite values: {path}")
+
+        observation: dict[str, Any] | None = None
+        if "observation_meta" in data:
+            raw_meta = data["observation_meta"]
+            if raw_meta.size != 1:
+                raise ValueError(f"Observation metadata must be one JSON value: {path}")
+            meta_text = str(raw_meta.item() if raw_meta.ndim == 0 else raw_meta.reshape(-1)[0])
+            try:
+                observation = json.loads(meta_text)
+            except json.JSONDecodeError as error:
+                raise ValueError(f"Invalid observation metadata in BC dataset: {path}") from error
+            if not isinstance(observation, dict):
+                raise ValueError(f"Observation metadata must be a JSON object: {path}")
+            for key, size in zip(("frame_stack", "obs_height", "obs_width"), (screens.shape[1] // 3, *screens.shape[2:])):
+                if key in observation and observation[key] != size:
+                    raise ValueError(f"BC observation metadata {key} does not match screens: {path}")
+        embedded_raw = data["episode_steps"] if "episode_steps" in data else None
+
+    summary_path = path.with_suffix(".json")
+    sidecar_steps: list[int] | None = None
+    episode_ids: list[int | str] = []
+    if summary_path.exists():
+        try:
+            summary = json.loads(summary_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as error:
+            raise ValueError(f"Invalid BC episode summary: {summary_path}") from error
+        if not isinstance(summary, dict) or not isinstance(summary.get("episodes"), list):
+            raise ValueError(f"BC episode summary must contain an episodes list: {summary_path}")
+        raw_episodes = summary["episodes"]
+        sidecar_steps = _validated_episode_steps(
+            [episode.get("steps") if isinstance(episode, dict) else None for episode in raw_episodes],
+            source=str(summary_path),
+            action_rows=len(actions),
+        )
+        episode_ids = [episode.get("episode", i) for i, episode in enumerate(raw_episodes, 1)]
+        if any(type(key) not in (int, str) or not str(key).strip() for key in episode_ids):
+            raise ValueError(f"Invalid BC episode ID in {summary_path}")
+        if len(set(map(str, episode_ids))) != len(episode_ids):
+            raise ValueError(f"Duplicate BC episode ID in {summary_path}")
+
+    embedded_steps = (
+        _validated_episode_steps(embedded_raw, source=str(path), action_rows=len(actions))
+        if embedded_raw is not None
+        else None
+    )
+    if sidecar_steps is not None and embedded_steps is not None and sidecar_steps != embedded_steps:
+        raise ValueError(f"Embedded and sidecar episode steps do not match in {path}")
+    episode_steps = sidecar_steps or embedded_steps or [len(actions)]
+    if not episode_ids:
+        episode_ids = list(range(1, len(episode_steps) + 1))
+    return _BCDataset(
+        path=path,
+        screens=screens,
+        telemetry=telemetry,
+        actions=actions.astype(np.int64, copy=False),
+        observation=observation,
+        episode_steps=episode_steps,
+        episode_ids=episode_ids,
+    )
+
+
+def _bc_dataset_digest(dataset: _BCDataset) -> str:
+    digest = hashlib.sha256()
+    for array in (dataset.screens, dataset.telemetry, dataset.actions):
+        contiguous = np.ascontiguousarray(array)
+        digest.update(str(contiguous.shape).encode("ascii"))
+        digest.update(contiguous.dtype.str.encode("ascii"))
+        digest.update(memoryview(contiguous).cast("B"))
+    return digest.hexdigest()
+
+
 def train_dawn_bc(
     dataset_paths: list[str | Path],
     *,
@@ -331,10 +466,16 @@ def train_dawn_bc(
     seed: int = 0,
     progress_path: str | Path | None = None,
 ) -> dict[str, Any]:
-    """Supervised Behavior Cloning directly into native Dawn-RL SubwayImpalaActorCritic.
+    """Train BC on whole-episode splits; validation rows are never augmented.
 
+    A sidecar supplies recorder episode lengths. Embedded `episode_steps` are also accepted.
+    Without either source, each file is one indivisible legacy episode.
     With `progress_path`, one JSON line of metrics is appended after each epoch.
     """
+    if not dataset_paths:
+        raise ValueError("BC requires at least one dataset")
+    if epochs < 1 or batch_size < 1:
+        raise ValueError("BC epochs and batch_size must be positive")
     if progress_path is not None:
         Path(progress_path).parent.mkdir(parents=True, exist_ok=True)
         Path(progress_path).write_text("", encoding="utf-8")
@@ -342,82 +483,139 @@ def train_dawn_bc(
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed)
 
-    screens_parts: list[np.ndarray] = []
-    tel_parts: list[np.ndarray] = []
-    act_parts: list[np.ndarray] = []
-    observation_metadata: dict[str, Any] | None = None
-    for p in dataset_paths:
-        data = np.load(p, allow_pickle=False)
-        if "observation_meta" in data:
-            raw_meta = data["observation_meta"]
-            meta_text = str(raw_meta.item() if raw_meta.ndim == 0 else raw_meta.reshape(-1)[0])
-            dataset_meta = json.loads(meta_text)
-            if observation_metadata is not None and dataset_meta != observation_metadata:
-                raise ValueError(f"Observation metadata mismatch in BC dataset: {p}")
-            observation_metadata = dataset_meta
-        scr = data["screens"] if "screens" in data else data["obs"]
-        screens_parts.append(scr.astype(np.uint8, copy=False))
-        if "telemetry" in data:
-            tel_parts.append(data["telemetry"].astype(np.float32, copy=False))
-        else:
-            tel_parts.append(np.zeros((len(scr), SINGLE_STEP_FEATURE_DIM), dtype=np.float32))
-        act_parts.append(data["actions"].astype(np.int64, copy=False))
+    datasets: list[_BCDataset] = []
+    seen_paths: dict[Path, Path] = {}
+    seen_digests: dict[str, Path] = {}
+    for raw_path in dataset_paths:
+        path = Path(raw_path)
+        resolved = path.resolve()
+        if resolved in seen_paths:
+            raise ValueError(f"Duplicate BC dataset path: {path} and {seen_paths[resolved]}")
+        seen_paths[resolved] = path
+        dataset = _load_bc_dataset(path)
+        digest = _bc_dataset_digest(dataset)
+        if digest in seen_digests:
+            raise ValueError(f"Duplicate BC dataset content: {path} and {seen_digests[digest]}")
+        seen_digests[digest] = path
+        datasets.append(dataset)
 
-    scr_raw = np.concatenate(screens_parts, axis=0)
-    tel_raw = np.concatenate(tel_parts, axis=0)
-    act_raw = np.concatenate(act_parts, axis=0)
+    observation_metadata: dict[str, Any] | None = datasets[0].observation
+    screen_shape = datasets[0].screens.shape[1:]
+    telemetry_dim = datasets[0].telemetry.shape[1]
+    for dataset in datasets[1:]:
+        if dataset.observation != observation_metadata:
+            raise ValueError(f"Observation metadata mismatch in BC dataset: {dataset.path}")
+        if dataset.screens.shape[1:] != screen_shape:
+            raise ValueError(f"BC screen shape mismatch in dataset: {dataset.path}")
+        if dataset.telemetry.shape[1] != telemetry_dim:
+            raise ValueError(f"BC telemetry shape mismatch in dataset: {dataset.path}")
+    if horizontal_flip_aug and telemetry_dim != SINGLE_STEP_FEATURE_DIM:
+        raise ValueError(f"Horizontal flip requires {SINGLE_STEP_FEATURE_DIM} telemetry features")
+    if policy_config is not None:
+        expected_shape = (
+            policy_config.frame_stack * policy_config.channels_per_frame,
+            policy_config.image_height,
+            policy_config.image_width,
+        )
+        if tuple(screen_shape) != expected_shape or telemetry_dim != policy_config.telemetry_dim:
+            raise ValueError("BC dataset shapes do not match policy_config")
+
+    groups: list[dict[str, Any]] = []
+    seen_episodes: set[str] = set()
+    for dataset_index, dataset in enumerate(datasets):
+        row_start = 0
+        for episode_index, (steps, original_episode) in enumerate(zip(dataset.episode_steps, dataset.episode_ids)):
+            row_stop = row_start + steps
+            # The same clip can appear in another archive with corrected labels.
+            pixels = np.ascontiguousarray(dataset.screens[row_start:row_stop])
+            episode_hash = hashlib.sha256(memoryview(pixels).cast("B")).hexdigest()
+            if episode_hash in seen_episodes:
+                raise ValueError(f"Duplicate BC episode content: {dataset.path} episode {original_episode}")
+            seen_episodes.add(episode_hash)
+            groups.append({
+                "id": episode_hash,
+                "dataset": str(dataset.path),
+                "dataset_index": dataset_index,
+                "episode_index": episode_index,
+                "episode": original_episode,
+                "steps": steps,
+                "row_start": row_start,
+                "row_stop": row_stop,
+            })
+            row_start = row_stop
+    if len(groups) < 2:
+        raise ValueError("BC needs at least two episode groups for independent validation")
+
+    group_order = rng.permutation(len(groups))
+    validation_group_count = min(len(groups) - 1, max(1, int(round(0.15 * len(groups)))))
+    validation_group_indices = set(int(index) for index in group_order[:validation_group_count])
+    train_episodes = [group for index, group in enumerate(groups) if index not in validation_group_indices]
+    validation_episodes = [group for index, group in enumerate(groups) if index in validation_group_indices]
+
+    def selected_rows(entries: list[dict[str, Any]], key: str) -> np.ndarray:
+        return np.concatenate([
+            getattr(datasets[entry["dataset_index"]], key)[entry["row_start"]:entry["row_stop"]]
+            for entry in entries
+        ])
+
+    scr_train_raw = selected_rows(train_episodes, "screens")
+    tel_train_raw = selected_rows(train_episodes, "telemetry")
+    act_train_raw = selected_rows(train_episodes, "actions")
+    scr_val = selected_rows(validation_episodes, "screens")
+    tel_val = selected_rows(validation_episodes, "telemetry")
+    act_val = selected_rows(validation_episodes, "actions")
+    act_raw = np.concatenate([act_train_raw, act_val])
+    # Release the source recordings before allocating any mirrored pixels.
+    del dataset, datasets, pixels
     num_raw = int(len(act_raw))
+    num_train_raw = int(len(act_train_raw))
+    num_validation_raw = int(len(act_val))
     class_counts = {ACTION_NAMES[a]: int((act_raw == a).sum()) for a in range(5)}
+    train_class_counts = {ACTION_NAMES[a]: int((act_train_raw == a).sum()) for a in range(5)}
+    validation_class_counts = {ACTION_NAMES[a]: int((act_val == a).sum()) for a in range(5)}
 
-    if horizontal_flip_aug and scr_raw.ndim == 4:
-        scr_all = np.concatenate([scr_raw, np.ascontiguousarray(scr_raw[:, :, :, ::-1])], axis=0)
-        tel_all = np.concatenate([tel_raw, flip_telemetry_horizontal(tel_raw)], axis=0)
-        act_all = np.concatenate([act_raw, _HFLIP_ACT[act_raw]], axis=0)
+    if horizontal_flip_aug:
+        scr_all = np.concatenate([scr_train_raw, scr_train_raw[:, :, :, ::-1]], axis=0)
+        tel_all = np.concatenate([tel_train_raw, flip_telemetry_horizontal(tel_train_raw)], axis=0)
+        act_all = np.concatenate([act_train_raw, _HFLIP_ACT[act_train_raw]], axis=0)
     else:
-        scr_all, tel_all, act_all = scr_raw, tel_raw, act_raw
+        scr_all, tel_all, act_all = scr_train_raw, tel_train_raw, act_train_raw
+    del scr_train_raw
     num_aug = int(len(act_all))
 
-    perm = rng.permutation(num_aug)
-    val_n = max(1, int(round(0.15 * num_aug))) if num_aug >= 10 else 0
-    val_idx = perm[:val_n]
-    tr_idx = perm[val_n:] if val_n > 0 else perm
-
-    counts_vec = np.bincount(act_all[tr_idx], minlength=5).astype(np.float32)
+    counts_vec = np.bincount(act_all, minlength=5).astype(np.float32)
     # Mild inverse-sqrt weighting capped at 4.0x so rare actions (e.g. ROLL/JUMP) get signal
     # without overpowering NOOP and causing spastic over-firing on live gameplay.
     raw_w = np.where(counts_vec > 0, 1.0 / np.sqrt(np.maximum(counts_vec, 1.0)), 0.0)
     min_pos = float(raw_w[raw_w > 0].min()) if np.any(raw_w > 0) else 1.0
-    weights = np.minimum(raw_w, 4.0 * min_pos)
+    # Unseen classes can still occur in a held-out episode. Zero weight would hide their errors.
+    weights = np.where(counts_vec > 0, np.minimum(raw_w, 4.0 * min_pos), 4.0 * min_pos)
     if weights.sum() > 0:
         weights = weights * (5.0 / weights.sum())
     dev = torch.device(device)
     class_weights_t = torch.tensor(weights, dtype=torch.float32, device=dev)
 
     cfg = policy_config or SubwayPolicyConfig(
-        frame_stack=int(scr_raw.shape[1] // 3),
-        image_height=int(scr_raw.shape[2]),
-        image_width=int(scr_raw.shape[3]),
-        telemetry_dim=int(tel_raw.shape[1]),
+        frame_stack=int(screen_shape[0] // 3),
+        image_height=int(screen_shape[1]),
+        image_width=int(screen_shape[2]),
+        telemetry_dim=int(telemetry_dim),
     )
     model = SubwayImpalaActorCritic(cfg).to(dev)
     opt = torch.optim.Adam(model.parameters(), lr=learning_rate, weight_decay=5e-4)
 
-    eval_idx = val_idx if len(val_idx) > 0 else tr_idx
-    x_val_scr = torch.as_tensor(scr_all[eval_idx], dtype=torch.uint8, device=dev)
-    x_val_tel = torch.as_tensor(tel_all[eval_idx], dtype=torch.float32, device=dev)
-    y_val_t = torch.as_tensor(act_all[eval_idx], dtype=torch.long, device=dev)
-    y_val_np = act_all[eval_idx]
-    non_noop_mask = y_val_np != 0
+    y_val_t = torch.as_tensor(act_val, dtype=torch.long, device=dev)
+    non_noop_mask = act_val != 0
 
     best_val_loss = float("inf")
     best_state: dict[str, Tensor] | None = None
     best_epoch = 0
-    best_metrics: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    best_metrics: tuple[float, float, float | None] = (0.0, 0.0, None)
     train_loss = 0.0
 
     for ep in range(1, epochs + 1):
         model.train()
-        ep_perm = rng.permutation(tr_idx)
+        ep_perm = rng.permutation(num_aug)
         losses: list[float] = []
         for s in range(0, len(ep_perm), batch_size):
             idx = ep_perm[s : s + batch_size]
@@ -435,11 +633,16 @@ def train_dawn_bc(
 
         model.eval()
         with torch.no_grad():
-            val_logits, _ = model(x_val_scr, x_val_tel)
+            chunks = []
+            for start in range(0, num_validation_raw, batch_size):
+                rows = slice(start, start + batch_size)
+                logits, _ = model(torch.as_tensor(scr_val[rows], device=dev), torch.as_tensor(tel_val[rows], device=dev))
+                chunks.append(logits)
+            val_logits = torch.cat(chunks)
             v_loss = float(F.cross_entropy(val_logits, y_val_t, weight=class_weights_t).item())
             preds = val_logits.argmax(dim=-1).cpu().numpy()
-            v_acc = float((preds == y_val_np).mean())
-            v_nn_acc = float((preds[non_noop_mask] == y_val_np[non_noop_mask]).mean()) if non_noop_mask.any() else v_acc
+            v_acc = float((preds == act_val).mean())
+            v_nn_acc = float((preds[non_noop_mask] == act_val[non_noop_mask]).mean()) if non_noop_mask.any() else None
         if progress_path is not None:
             with Path(progress_path).open("a", encoding="utf-8") as handle:
                 handle.write(json.dumps({
@@ -448,7 +651,7 @@ def train_dawn_bc(
                     "train_loss": round(train_loss, 5),
                     "val_loss": round(v_loss, 5),
                     "val_accuracy": round(v_acc, 4),
-                    "val_non_noop_accuracy": round(v_nn_acc, 4),
+                    "val_non_noop_accuracy": round(v_nn_acc, 4) if v_nn_acc is not None else None,
                     "wall_seconds": round(time.perf_counter() - t0, 1),
                 }) + "\n")
         if v_loss < best_val_loss:
@@ -457,14 +660,29 @@ def train_dawn_bc(
             best_metrics = (v_loss, v_acc, v_nn_acc)
             best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
 
-    if best_state is not None:
-        model.load_state_dict({k: v.to(dev) for k, v in best_state.items()})
+    if best_state is None:
+        raise RuntimeError("BC training did not produce a finite validation loss")
+    model.load_state_dict({k: v.to(dev) for k, v in best_state.items()})
     model.eval()
     val_loss, val_acc, val_non_noop_acc = best_metrics
 
+    split_metadata = {
+        "method": "whole_episode",
+        "seed": int(seed),
+        "validation_fraction": 0.15,
+        "train_episodes": train_episodes,
+        "validation_episodes": validation_episodes,
+        "train_raw_samples": num_train_raw,
+        "validation_raw_samples": num_validation_raw,
+    }
     checkpoint_metadata = {
         "source": "dawn_bc",
-        "datasets": [str(p) for p in dataset_paths],
+        "datasets": [str(path) for path in dataset_paths],
+        "num_samples": num_raw,
+        "num_train_samples": num_train_raw,
+        "num_validation_samples": num_validation_raw,
+        "num_augmented_samples": num_aug,
+        "split": split_metadata,
         "val_accuracy": val_acc,
         "val_non_noop_accuracy": val_non_noop_acc,
     }
@@ -474,19 +692,26 @@ def train_dawn_bc(
         output_checkpoint,
         model=model,
         optimizer=opt,
-        counters={"policy_version": 1, "optimizer_steps": epochs * max(1, len(tr_idx) // max(1, batch_size)), "transitions_processed": num_aug},
+        counters={"policy_version": 1, "optimizer_steps": epochs * ((num_aug + batch_size - 1) // batch_size), "transitions_processed": num_aug},
         metadata=checkpoint_metadata,
     )
     return {
         "saved_checkpoint": str(saved),
         "num_samples": num_raw,
+        "num_train_samples": num_train_raw,
+        "num_validation_samples": num_validation_raw,
+        "num_train_episodes": len(train_episodes),
+        "num_validation_episodes": len(validation_episodes),
         "num_augmented_samples": num_aug,
         "epochs": epochs,
         "best_epoch": best_epoch,
         "train_loss": round(train_loss, 4),
         "val_loss": round(val_loss, 4),
         "val_accuracy": round(val_acc, 4),
-        "val_non_noop_accuracy": round(val_non_noop_acc, 4),
+        "val_non_noop_accuracy": round(val_non_noop_acc, 4) if val_non_noop_acc is not None else None,
         "class_counts": class_counts,
+        "train_class_counts": train_class_counts,
+        "validation_class_counts": validation_class_counts,
+        "split": split_metadata,
         "wall_seconds": round(time.perf_counter() - t0, 2),
     }

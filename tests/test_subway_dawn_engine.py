@@ -57,7 +57,8 @@ def test_flip_telemetry_horizontal_swaps_lanes_and_lateral_actions() -> None:
 
 def test_dawn_bc_pretrain_and_native_ppo_update_and_resume(tmp_path: Path) -> None:
     rng = np.random.default_rng(7)
-    n = 48
+    episode_steps = [8] * 6
+    n = sum(episode_steps)
     screens = rng.integers(0, 256, size=(n, 12, 120, 84), dtype=np.uint8)
     telemetry = rng.random((n, SINGLE_STEP_FEATURE_DIM), dtype=np.float32)
     # Keep labels consistent when augmentation mirrors telemetry lanes 0 and 2.
@@ -84,6 +85,13 @@ def test_dawn_bc_pretrain_and_native_ppo_update_and_resume(tmp_path: Path) -> No
         actions=actions,
         observation_meta=np.asarray(json.dumps(observation_meta)),
     )
+    ds_path.with_suffix(".json").write_text(
+        json.dumps({"episodes": [
+            {"episode": episode + 1, "steps": steps}
+            for episode, steps in enumerate(episode_steps)
+        ]}),
+        encoding="utf-8",
+    )
 
     bc_ckpt = tmp_path / "checkpoint-bc.pt"
     bc_res = train_dawn_bc(
@@ -97,8 +105,13 @@ def test_dawn_bc_pretrain_and_native_ppo_update_and_resume(tmp_path: Path) -> No
         seed=0,
     )
     assert Path(bc_res["saved_checkpoint"]).is_file()
-    assert bc_res["num_augmented_samples"] == 2 * n
+    assert bc_res["num_samples"] == n
+    assert bc_res["num_train_samples"] + bc_res["num_validation_samples"] == n
+    assert bc_res["num_augmented_samples"] == 2 * bc_res["num_train_samples"]
     assert bc_res["val_accuracy"] >= 0.9
+    _, bc_raw = load_subway_checkpoint(bc_ckpt, device="cpu")
+    assert bc_raw["metadata"]["observation"] == observation_meta
+    assert bc_raw["metadata"]["split"] == bc_res["split"]
 
     # Resume native Dawn-RL PPO learner directly from the BC checkpoint
     learner = SubwayPPOLearner.from_checkpoint(

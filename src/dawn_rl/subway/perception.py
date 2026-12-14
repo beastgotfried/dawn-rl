@@ -14,7 +14,7 @@ import torch
 from torch import Tensor, nn
 import torch.nn.functional as F
 
-from .features import SINGLE_STEP_FEATURE_DIM
+from .features import SINGLE_STEP_FEATURE_DIM, _DEPTH_BANDS_540x1200, _lane_x_bounds
 from .learner import _load_bc_dataset
 
 MODEL_TYPE = "dawn_subway_perception_cnn"
@@ -165,6 +165,45 @@ def _load_perception_dataset(path: Path) -> _PerceptionDataset:
     )
 
 
+class LocalBarrierHead(nn.Module):
+    """Share one classifier across lane cells instead of predicting small bars from the entire scene."""
+
+    def __init__(self, observation: dict[str, Any]) -> None:
+        super().__init__()
+        # The 540x960 view occupies rows 120:1080 on the detector's reference canvas.
+        crop_top = round(960 * float(observation["crop_top_fraction"]))
+        first = 120 + crop_top
+        height = 960 - crop_top - round(960 * float(observation["crop_bottom_fraction"]))
+        if height <= 0:
+            raise ValueError("The crop leaves no visible rows for the barrier classifier")
+        grids = []
+        for camera in (-1, 0, 1):
+            cells = []
+            for lane in range(3):
+                for top, bottom in _DEPTH_BANDS_540x1200:
+                    left, right = _lane_x_bounds(lane, (top + bottom) / 2, camera)
+                    span = right - left
+                    x = torch.linspace(left - 0.4 * span, right + 0.4 * span, 24)
+                    y = torch.linspace(top - (bottom - top), bottom + 0.5 * (bottom - top), 24)
+                    yy, xx = torch.meshgrid(y, x, indexing="ij")
+                    cells.append(torch.stack([2 * xx / 540 - 1, 2 * (yy - first) / height - 1], dim=-1))
+            grids.append(torch.cat(cells))
+        self.register_buffer("grids", torch.stack(grids))
+        self.classifier = nn.Sequential(
+            nn.Conv2d(3, 12, 3, padding=1), nn.ReLU(), nn.MaxPool2d(2),
+            nn.Conv2d(12, 24, 3, padding=1), nn.ReLU(), nn.MaxPool2d(2),
+            nn.Conv2d(24, 32, 3, padding=1), nn.ReLU(), nn.MaxPool2d(2),
+            nn.Flatten(), nn.Linear(32 * 3 * 3, 32), nn.ReLU(), nn.Linear(32, 2),
+        )
+
+    def forward(self, pixels: Tensor, lane_logits: Tensor) -> Tensor:
+        grid = self.grids.index_select(0, lane_logits.argmax(dim=1))
+        # Only the predicted lane selects a projection. The teacher never supplies the crop.
+        strips = F.grid_sample(pixels[:, -3:], grid, align_corners=False)
+        cells = strips.reshape(-1, 3, 18, 24, 24).transpose(1, 2).reshape(-1, 3, 24, 24)
+        return self.classifier(cells).reshape(-1, 3, 6, 2)
+
+
 class SubwayPerceptionCNN(nn.Module):
     """Convolutional multitask perception model with pixels as its only input."""
 
@@ -181,16 +220,23 @@ class SubwayPerceptionCNN(nn.Module):
         self.grid_head = nn.Linear(128, 3 * 6 * 4)
         self.roof_head = nn.Linear(128, 1)
         self.ramp_head = nn.Linear(128, 3)
+        self.barriers: LocalBarrierHead | None = None
 
     def forward(self, screen: Tensor) -> dict[str, Tensor]:
         if screen.ndim != 4 or tuple(screen.shape[1:]) != OBSERVATION_SHAPE:
             raise ValueError("screen must have shape (B, 12, 120, 84)")
         if screen.dtype != torch.uint8:
             raise TypeError("screen must contain uint8 RGB pixels")
-        hidden = self.trunk(self.encoder(screen.float().div_(255.0)))
+        pixels = screen.float().div_(255.0)
+        hidden = self.trunk(self.encoder(pixels))
+        lane = self.lane_head(hidden)
+        grid = self.grid_head(hidden).reshape(-1, 3, 6, 4)
+        if self.barriers is not None:
+            local = self.barriers(pixels, lane)
+            grid = torch.cat((grid[..., :1], local, grid[..., 3:]), dim=-1)
         return {
-            "lane_logits": self.lane_head(hidden),
-            "grid_logits": self.grid_head(hidden).reshape(-1, 3, 6, 4),
+            "lane_logits": lane,
+            "grid_logits": grid,
             "roof_logits": self.roof_head(hidden),
             "ramp_logits": self.ramp_head(hidden),
         }
@@ -376,6 +422,7 @@ def train_perception(
     device: str | torch.device = "cpu",
     seed: int = 0,
     batch_size: int = 32,
+    refine_barriers_from: str | Path | None = None,
 ) -> dict[str, Any]:
     """Fit fixed-epoch pixel-only perception and return its held-episode report."""
     if epochs < 1 or batch_size < 1:
@@ -393,13 +440,22 @@ def train_perception(
     dev = _device(device)
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed)
-    model = SubwayPerceptionCNN().to(dev)
+    if refine_barriers_from is None:
+        model = SubwayPerceptionCNN().to(dev)
+    else:
+        model, prior = load_perception_checkpoint(refine_barriers_from, device=dev)
+        if prior["split"] != data.split or prior["observation"] != data.observation:
+            raise ValueError("Refinement requires the original training split and observation settings")
+        if model.barriers is not None:
+            raise ValueError("Select the original perception checkpoint, not a refinement")
+        model.requires_grad_(False)
+        model.barriers = LocalBarrierHead(data.observation).to(dev)
     weights = {
         "grid": _positive_weights(data.grid[data.train_indices], dev),
         "roof": _positive_weights(data.roof[data.train_indices, None], dev),
         "ramp": _positive_weights(data.ramp[data.train_indices], dev),
     }
-    optimizer = torch.optim.Adam(model.parameters(), lr=1e-3)
+    optimizer = torch.optim.Adam([p for p in model.parameters() if p.requires_grad], lr=1e-3)
 
     if progress is not None:
         progress.parent.mkdir(parents=True, exist_ok=True)
@@ -445,6 +501,7 @@ def train_perception(
             "epochs": epochs, "seed": seed, "batch_size": batch_size,
             "optimizer": "Adam", "learning_rate": 1e-3, "gradient_clip_norm": 1.0,
             "augmentation": None, "device": final["device"], "optimizer_steps": optimizer_steps,
+            "barrier_refinement": model.barriers is not None,
         },
         "pre_fit": pre_fit,
         "final": final,
@@ -489,6 +546,8 @@ def load_perception_checkpoint(
     if not isinstance(metadata, dict) or not {"observation", "split", "label_source"} <= set(metadata):
         raise ValueError("Perception checkpoint lacks required metadata")
     model = SubwayPerceptionCNN()
+    if metadata.get("training", {}).get("barrier_refinement"):
+        model.barriers = LocalBarrierHead(_validate_observation(metadata["observation"]))
     model.load_state_dict(raw["model_state"], strict=True)
     model.to(dev).eval()
     return model, metadata
@@ -519,6 +578,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dataset", required=True)
     parser.add_argument("--output", required=True)
     parser.add_argument("--progress")
+    parser.add_argument("--refine-barriers-from", type=Path, help="Freeze a 9:16 checkpoint and learn local jump/roll labels")
     parser.add_argument("--epochs", type=int, default=10)
     parser.add_argument("--device", choices=("cpu", "mps"), default="cpu")
     parser.add_argument("--seed", type=int, default=0)
@@ -530,6 +590,7 @@ def main(argv: list[str] | None = None) -> int:
         epochs=args.epochs,
         device=args.device,
         seed=args.seed,
+        refine_barriers_from=args.refine_barriers_from,
     )
     print(json.dumps(report, allow_nan=False))
     return 0

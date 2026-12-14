@@ -74,6 +74,25 @@ Precision is null without predicted positives. Recall is null without target pos
 
 The command refuses to overwrite an existing checkpoint or progress file. The report records the model device and cumulative optimizer steps. MPS means Apple GPU execution, not a utilization percentage.
 
+## Refine barrier predictions
+
+For the 9:16 Android layout, use the original dataset and a new output file. The model freezes the first network. A shared CNN sees a local patch for each of the 18 lane and depth cells. The predicted lane selects the perspective projection. Only the jump and roll grid outputs change. The input must use the 540 × 960 capture geometry. Old metadata records crop fractions but cannot verify the original display ratio.
+
+```bash
+PYTHONPATH=src python -m dawn_rl.subway.perception \
+  --dataset "$RUN/demo.npz" --refine-barriers-from "$RUN/perception.pt" \
+  --output "$RUN/local.pt" --progress "$RUN/local.jsonl" --epochs 12 --device mps
+```
+
+Record a new set of at least five complete episodes with the same settings. Reserve the entire set for comparison. The following command evaluates both checkpoints on the same images. It rejects exact copies of training or validation episodes.
+
+```bash
+PYTHONPATH=src python scripts/subway_perception_eval.py --dataset "$RUN/test.npz" \
+  --checkpoints "$RUN/perception.pt" "$RUN/local.pt" --device cpu
+```
+
+The report lists detector agreement per cell and separately by lane. It cannot verify that a different action would prevent a crash. It is not a gameplay promotion test.
+
 ## Monitor
 
 ```bash

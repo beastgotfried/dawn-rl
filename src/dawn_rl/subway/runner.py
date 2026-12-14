@@ -32,7 +32,7 @@ from .policy import (
     load_subway_checkpoint,
 )
 from .stream import SubwayStreamClient
-from .vision import SubwayScreenDetector, SubwayScreenState, find_close_button, tap_to_continue_point
+from .vision import SubwayScreenDetector, SubwayScreenState, find_close_button, preprocess_observation, tap_to_continue_point
 from .vision_debug import render_vision, write_jpeg_atomic
 
 
@@ -934,6 +934,7 @@ def _cmd_record(args: argparse.Namespace) -> int:
     all_scr: list[np.ndarray] = []
     all_tel: list[np.ndarray] = []
     all_act: list[int] = []
+    teacher_rows: list[tuple[bool, bool, tuple[bool, ...], int]] = []
     episode_summaries: list[dict[str, Any]] = []
     dropped = 0
     failure: BaseException | None = None
@@ -967,6 +968,7 @@ def _cmd_record(args: argparse.Namespace) -> int:
             episode_scr: list[np.ndarray] = []
             episode_tel: list[np.ndarray] = []
             episode_act: list[int] = []
+            episode_labels = []
             start = time.monotonic()
             next_tick = start
             steps = 0
@@ -1015,7 +1017,21 @@ def _cmd_record(args: argparse.Namespace) -> int:
                     assert listener is not None
                     action = listener.pop_recent_action(max_age_seconds=max(0.18, rt.control_period * 3.0))
 
-                episode_scr.append(screen.copy())
+                snapshot = screen.copy()
+                if args.perception_labels:
+                    # The history runs at 30 Hz. Match the last image to the 60 Hz frame the detector saw.
+                    newest = preprocess_observation(rgb, cfg.observation)
+                    snapshot[-len(newest):] = newest
+                    teacher = rt.last_feature_summary
+                    if teacher is None:
+                        raise RuntimeError("No detector output for the captured frame")
+                    episode_labels.append((
+                        teacher.visual_confident,
+                        teacher.on_roof,
+                        tuple(extent is not None for extent in teacher.ramp_extents),
+                        -1 if teacher.roof_gap_depth is None else teacher.roof_gap_depth,
+                    ))
+                episode_scr.append(snapshot)
                 episode_tel.append(telemetry.copy())
                 episode_act.append(action)
                 rt._apply_local_timers(timer_action if keys is not None else action, rt.control_period)
@@ -1059,6 +1075,7 @@ def _cmd_record(args: argparse.Namespace) -> int:
             all_scr.extend(episode_scr)
             all_tel.extend(episode_tel)
             all_act.extend(episode_act)
+            teacher_rows.extend(episode_labels[:len(episode_act)])
             counts = {ACTION_NAMES[a]: int(sum(1 for x in episode_act if x == a)) for a in range(5)}
             episode_summaries.append({
                 "episode": episode,
@@ -1101,12 +1118,23 @@ def _cmd_record(args: argparse.Namespace) -> int:
     telemetry_array = np.stack(all_tel, axis=0)
     action_array = np.asarray(all_act, dtype=np.int64)
     obs_meta = observation_metadata(cfg, args.control_hz)
+    extra = {}
+    if args.perception_labels:
+        confident, roof, ramps, gaps = zip(*teacher_rows)
+        extra = {
+            "visual_confident": np.asarray(confident, dtype=bool),
+            "on_roof": np.asarray(roof, dtype=bool),
+            "ramp_visible": np.asarray(ramps, dtype=bool),
+            "roof_gap_depth": np.asarray(gaps, dtype=np.int16),
+            "label_source": np.asarray("lane_detector_v1"),
+        }
     np.savez_compressed(
         out_path,
         screens=screen_array,
         telemetry=telemetry_array,
         actions=action_array,
         observation_meta=np.asarray(json.dumps(obs_meta)),
+        **extra,
     )
     summary = {
         "dataset_path": str(out_path),
@@ -1503,6 +1531,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_rec.add_argument("--bot-approach", action="store_true", help="Use recent depth history to leave approaching-train lanes earlier")
     p_rec.add_argument("--bot-station", action="store_true", help="Try station-lane entry by jump plus air lane change")
     p_rec.add_argument("--bot-lookahead", type=int, default=2)
+    p_rec.add_argument("--perception-labels", action="store_true", help="Save aligned weak detector labels for Objective A")
     p_rec.add_argument("--explore-rate", type=float, default=0.08,
                        help="explore: chance per quiet step of a random legal action")
     p_rec.add_argument("--seed", type=int, default=0)

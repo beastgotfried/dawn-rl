@@ -3,14 +3,17 @@
     python -m dawn_rl.subway.dashboard --run-dir artifacts/subway-dawn-ppo-005 --port 8777
 
 It only reads files that the pipeline writes (events.jsonl, BC progress, test summaries,
-the vision picture). It never talks to the emulator.
+the vision picture). Objective A mode reads native capture and perception progress instead.
+It never talks to the emulator.
 """
 from __future__ import annotations
 
 import argparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import math
 from pathlib import Path
+import re
 import time
 from typing import Any
 
@@ -65,6 +68,70 @@ let hasVision=false;setInterval(tick,2000);tick();setInterval(()=>{if(hasVision)
 </script></body></html>"""
 
 
+_PERCEPTION_PAGE = """<!doctype html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Objective A · Dawn-RL</title>
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box}body{margin:0;background:#0c101c;color:#d2def5;font:14px ui-monospace,Menlo,monospace}
+main{max-width:1280px;margin:auto;padding:20px}header{display:flex;gap:16px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+h1{font-size:22px;margin:0 0 6px;color:#fff}h2{font-size:14px;color:#8fa3c8;margin:0 0 12px}p{line-height:1.5}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:14px;margin:14px 0}
+.card{background:#141c2d;border:1px solid #33415a;border-radius:10px;padding:16px;margin-bottom:14px}.grid .card{margin:0}
+.badge{border:1px solid #52617d;border-radius:999px;padding:8px 12px;font-weight:700}.badge.ok{color:#5eead4;border-color:#5eead4}.badge.stale{color:#facc15;border-color:#facc15}
+.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px}.metric{background:#101726;padding:9px;border-radius:7px;color:#8fa3c8}
+.metric b{display:block;color:#fff;font-size:18px;margin-top:4px}.notice{color:#a9bad8}.notice strong{color:#facc15}small{color:#8fa3c8;line-height:1.5}
+canvas{width:100%;height:190px;background:#101726;border-radius:7px;display:block;margin-top:12px}.key{color:#8fa3c8;margin:6px 0}
+.blue{color:#60a5fa}.green{color:#4ade80}img:not([hidden]){display:block;width:min(100%,480px);max-height:360px;object-fit:contain;background:#000;border-radius:7px}
+.tablewrap{overflow-x:auto}table{border-collapse:collapse;width:100%;min-width:690px}th,td{text-align:right;padding:9px;border-bottom:1px solid #29364e}th:first-child,td:first-child{text-align:left}th{color:#8fa3c8}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:190px;overflow:auto;margin:0;color:#a9bad8}.empty{color:#8fa3c8}
+@media(max-width:560px){main{padding:12px}.card{padding:12px}.metric b{font-size:16px}}
+</style></head><body><main>
+<header><div><h1>Objective A · Perception</h1><small>Android capture · Supervised visual model</small></div><div id="phaseKind" class="badge">WAITING</div></header>
+<section class="card"><h2>ACTUAL PIPELINE PHASE</h2><div id="phaseText">No pipeline phase reported.</div><small id="phaseAge">No pipeline log available.</small></section>
+<div class="grid"><section class="card"><h2>NATIVE CAPTURE</h2><div class="metrics">
+<div class="metric">Kept episodes<b id="kept">0</b></div><div class="metric">Target episodes<b id="target">—</b></div>
+<div class="metric">Frame-stack samples<b id="samples">0</b></div></div>
+<p id="captureEmpty" class="empty">No kept episodes reported yet.</p><small id="captureAge"></small></section>
+<section class="card"><h2>LATEST VISION JPEG</h2><p class="notice">Rule detector view — <strong>NOT learned output</strong>.</p>
+<img id="vision" alt="Latest rule detector frame" hidden><p id="visionEmpty" class="empty">No vision JPEG is available.</p>
+<small id="visionAge">No vision file available.</small></section></div>
+<section class="card"><h2>TRAINING AGAINST TEACHER LABELS</h2>
+<p class="notice">Comparisons to heuristic teacher labels on separate episodes — <strong>NOT gameplay improvement</strong>.</p>
+<div class="metrics"><div class="metric">Model device<b id="device">—</b></div><div class="metric">Weight updates<b id="updates">—</b></div><div class="metric">Epoch<b id="epoch">—</b></div><div class="metric">Train loss<b id="trainLoss">—</b></div>
+<div class="metric">Validation loss<b id="valLoss">—</b></div><div class="metric">Lane agreement<b id="lane">untested</b></div>
+<div class="metric">Wall seconds<b id="wall">—</b></div></div>
+<canvas id="loss"></canvas><div class="key"><span class="blue">Blue: train loss</span> · <span class="green">Green: validation loss</span></div>
+<small id="trainingAge"></small></section>
+<section class="card"><h2>LATEST PER-TASK VALIDATION</h2><div class="tablewrap"><table><thead><tr><th>Task</th><th>Precision</th><th>Recall</th><th>F1</th><th>Teacher positives</th><th>Model predictions</th></tr></thead>
+<tbody id="taskRows"><tr><td colspan="6">No completed training epoch.</td></tr></tbody></table></div></section>
+<section class="card"><h2>PIPELINE LOG TAIL</h2><pre id="log">No pipeline log available.</pre></section>
+</main><script>
+const $=id=>document.getElementById(id);let latestHistory=[];
+function setText(id,value){$(id).textContent=value}
+function percent(value){return value==null?'untested':(100*value).toFixed(1)+'%'}
+function count(value){return value==null?'untested':String(value)}
+function age(file){if(!file.available)return 'No file available.';return `Updated ${new Date(file.modified_at*1000).toLocaleString()} · ${Math.round(file.age_seconds)} s ago${file.stale?' · STALE':''}`}
+function cell(row,value){const c=document.createElement('td');c.textContent=value;row.appendChild(c)}
+function tasks(row){const body=$('taskRows');body.replaceChildren();if(!row){const r=document.createElement('tr');cell(r,'No completed training epoch.');r.firstChild.colSpan=6;body.appendChild(r);return}
+ for(const name of ['blocked','jump','roll','coin','roof','ramp']){const m=row.metrics[name],r=document.createElement('tr');cell(r,name);for(const key of ['precision','recall','f1'])cell(r,m?percent(m[key]):'untested');cell(r,m?count(m.positives):'untested');cell(r,m?count(m.predictions):'untested');body.appendChild(r)}}
+function drawLoss(history){const c=$('loss'),r=window.devicePixelRatio||1;c.width=c.clientWidth*r;c.height=c.clientHeight*r;const g=c.getContext('2d');g.scale(r,r);const W=c.clientWidth,H=c.clientHeight;g.font='11px ui-monospace,Menlo';g.fillStyle='#8fa3c8';if(!history.length){g.fillText('No completed training epoch.',20,35);return}
+ const hi=Math.max(0.001,...history.flatMap(e=>[e.train_loss,e.val_loss]))*1.1,x=(i,n)=>42+(W-52)*(n<=1?0.5:i/(n-1)),y=v=>10+(H-34)*(1-v/hi);
+ for(let i=0;i<=4;i++){const Y=10+(H-34)*i/4;g.strokeStyle='#29364e';g.beginPath();g.moveTo(42,Y);g.lineTo(W-10,Y);g.stroke();g.fillStyle='#8fa3c8';g.fillText((hi*(4-i)/4).toFixed(2),3,Y+4)}
+ for(const [key,color] of [['train_loss','#60a5fa'],['val_loss','#4ade80']]){g.strokeStyle=color;g.lineWidth=2;g.beginPath();history.forEach((e,i)=>{const X=x(i,history.length),Y=y(e[key]);i?g.lineTo(X,Y):g.moveTo(X,Y)});g.stroke()}}
+function visionState(v){setText('visionAge',age(v));const img=$('vision');if(!v.available){img.hidden=true;img.removeAttribute('src');$('visionEmpty').hidden=false;setText('visionEmpty','No vision JPEG is available.');return}
+ $('visionEmpty').hidden=true;img.hidden=false;if(!img.hasAttribute('src')||!v.stale)img.src='/vision.jpg?'+Date.now()}
+async function tick(){let s;try{s=await (await fetch('/api/state')).json()}catch(e){setText('phaseKind','OFFLINE');$('phaseKind').className='badge stale';setText('phaseText','Dashboard state is unavailable.');return}const p=s.perception,phase=p.phase;
+ const labels={capture:'CAPTURE',training:'TRAINING',completed:'COMPLETED',stopped:'STOPPED',idle:'WAITING'};let label=labels[phase.kind]||'WAITING';
+ if(phase.active)label+=' · ACTIVE';else if(['capture','training'].includes(phase.kind))label+=phase.stale?' · STALE':' · NOT LIVE';
+ setText('phaseKind',label);$('phaseKind').className='badge '+(phase.active?'ok':phase.stale?'stale':'');setText('phaseText',phase.text);setText('phaseAge',age(phase));
+ setText('kept',p.capture.kept_episodes);setText('target',p.capture.target_episodes??'—');setText('samples',p.capture.frame_stack_samples);setText('captureAge',age(p.capture));
+ setText('captureEmpty',!p.capture.kept_episodes?'No kept episodes reported yet.':p.capture.completed?'Final native summary. Dropped runs are excluded.':'Distinct kept native records. Dropped runs are excluded.');visionState(p.vision);
+ latestHistory=p.training.history;const e=latestHistory[latestHistory.length-1];setText('epoch',e?`${e.epoch}/${e.epochs}`:'—');setText('trainLoss',e?e.train_loss.toFixed(4):'—');setText('valLoss',e?e.val_loss.toFixed(4):'—');
+ setText('device',e?.device?.startsWith('mps')?'Apple GPU':(e?.device??'—'));setText('updates',e?.optimizer_steps??'—');setText('lane',e?percent(e.lane_accuracy):'untested');setText('wall',e&&e.wall_seconds!=null?e.wall_seconds.toFixed(1):'untested');setText('trainingAge',age(p.training));tasks(e);drawLoss(latestHistory);setText('log',s.pipeline_log.length?s.pipeline_log.join('\\n'):'No pipeline log available.')}
+$('vision').onerror=()=>{const img=$('vision');img.hidden=true;img.removeAttribute('src');$('visionEmpty').hidden=false;setText('visionEmpty','Vision JPEG could not be read.')};
+window.addEventListener('resize',()=>drawLoss(latestHistory));setInterval(tick,2000);tick();
+</script></body></html>"""
+
+
 def _read_jsonl(path: Path) -> list[dict[str, Any]]:
     if not path.is_file():
         return []
@@ -78,6 +145,177 @@ def _read_jsonl(path: Path) -> list[dict[str, Any]]:
     return rows
 
 
+_TAIL_BYTES = 1_000_000
+_FILE_STALE_SECONDS = 60.0
+_VISION_STALE_SECONDS = 5.0
+_TASKS = ("blocked", "jump", "roll", "coin", "roof", "ramp")
+_RECORD_LINE = re.compile(
+    r"^\[record ep\s+(\d+)/(\d+)\]\s+steps=\s*(\d+)\s+surv=\s*[0-9.]+s "
+    r"start_score=\S+ route=\S* actions=\{.*\}$"
+)
+
+
+def _read_tail(path: Path) -> str:
+    """Read complete lines from a bounded file tail without loading a large log."""
+    try:
+        with path.open("rb") as stream:
+            stream.seek(0, 2)
+            size = stream.tell()
+            stream.seek(max(0, size - _TAIL_BYTES))
+            data = stream.read(_TAIL_BYTES)
+        if size > _TAIL_BYTES:
+            newline = data.find(b"\n")
+            data = data[newline + 1:] if newline >= 0 else b""
+        return data.decode("utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def _file_state(path: Path, now: float, stale_after: float = _FILE_STALE_SECONDS) -> dict[str, Any]:
+    try:
+        modified_at = path.stat().st_mtime if path.is_file() else None
+    except OSError:
+        modified_at = None
+    if modified_at is None:
+        return {"available": False, "modified_at": None, "age_seconds": None, "stale": False}
+    age = max(0.0, now - modified_at)
+    return {
+        "available": True,
+        "modified_at": round(modified_at, 3),
+        "age_seconds": round(age, 1),
+        "stale": age > stale_after,
+    }
+
+
+def _number(value: Any, *, maximum: float | None = None) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        return None
+    if value < 0 or (maximum is not None and value > maximum):
+        return None
+    return float(value)
+
+
+def _count(value: Any) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return None
+    return value
+
+
+def _metric(value: Any) -> dict[str, Any] | None:
+    if not isinstance(value, dict):
+        return None
+    return {
+        **{key: _number(value.get(key), maximum=1.0) for key in ("precision", "recall", "f1")},
+        **{key: _count(value.get(key)) for key in ("positives", "predictions")},
+    }
+
+
+def _training_history(path: Path) -> list[dict[str, Any]]:
+    history = []
+    for line in _read_tail(path).splitlines():
+        if not line.startswith("{"):
+            continue
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(row, dict):
+            continue
+        epoch, epochs = _count(row.get("epoch")), _count(row.get("epochs"))
+        train_loss, val_loss = _number(row.get("train_loss")), _number(row.get("val_loss"))
+        if not epoch or not epochs or epoch > epochs or train_loss is None or val_loss is None:
+            continue
+        source_metrics = row.get("metrics")
+        source_metrics = source_metrics if isinstance(source_metrics, dict) else {}
+        history.append({
+            "epoch": epoch,
+            "epochs": epochs,
+            "device": row.get("device") if isinstance(row.get("device"), str) else None,
+            "optimizer_steps": _count(row.get("optimizer_steps")),
+            "train_loss": train_loss,
+            "val_loss": val_loss,
+            "lane_accuracy": _number(row.get("lane_accuracy"), maximum=1.0),
+            "metrics": {task: _metric(source_metrics.get(task)) for task in _TASKS},
+            "wall_seconds": _number(row.get("wall_seconds")),
+        })
+    return history
+
+
+def _valid_capture_summary(value: Any) -> dict[str, int] | None:
+    if not isinstance(value, dict):
+        return None
+    kept, samples = _count(value.get("kept_episodes")), _count(value.get("total_transitions"))
+    if kept is None or samples is None:
+        return None
+    return {"kept_episodes": kept, "total_transitions": samples}
+
+
+def _capture_progress(path: Path, now: float) -> dict[str, Any]:
+    text = _read_tail(path)
+    records = []
+    for line in dict.fromkeys(text.splitlines()):
+        match = _RECORD_LINE.fullmatch(line)
+        if match:
+            records.append(tuple(int(value) for value in match.groups()))
+    summary = None
+    decoder = json.JSONDecoder()
+    for match in re.finditer(r"(?m)^\{", text):
+        try:
+            candidate = _valid_capture_summary(decoder.raw_decode(text, match.start())[0])
+        except json.JSONDecodeError:
+            continue
+        if candidate is not None:
+            summary = candidate
+    kept = summary["kept_episodes"] if summary else len(records)
+    samples = summary["total_transitions"] if summary else sum(record[2] for record in records)
+    return {
+        **_file_state(path, now),
+        "kept_episodes": kept,
+        "target_episodes": records[-1][1] if records else None,
+        "frame_stack_samples": samples,
+        "completed": summary is not None,
+    }
+
+
+def _phase_kind(text: str) -> str:
+    lowered = text.lower()
+    if any(word in lowered for word in ("stop", "fail", "error", "interrupt", "cancel")):
+        return "stopped"
+    if any(word in lowered for word in ("complete", "finished", "saved", "done", "success")):
+        return "completed"
+    if any(word in lowered for word in ("capture", "record", "collect")):
+        return "capture"
+    if "train" in lowered:
+        return "training"
+    return "idle"
+
+
+def _perception_state(
+    *, run_dir: Path, pipeline_log: Path, vision_path: Path, progress: Path, phase: str, now: float,
+) -> dict[str, Any]:
+    capture = _capture_progress(run_dir / "record.log", now)
+    training = {**_file_state(progress, now), "history": _training_history(progress)}
+    vision = _file_state(vision_path, now, _VISION_STALE_SECONDS)
+    pipeline = _file_state(pipeline_log, now)
+    kind = _phase_kind(phase)
+    source = capture if kind == "capture" else training if kind == "training" else None
+    # The log records phase changes, not heartbeats. Use only evidence from this phase.
+    signals = [source] if source else []
+    if kind == "capture":
+        signals.append(vision)
+    fresh = [f for f in signals if f["available"] and f["modified_at"] >= (pipeline["modified_at"] or 0)]
+    latest = max(fresh, key=lambda f: f["modified_at"], default=pipeline)
+    activity = {key: latest[key] for key in pipeline}
+    active = bool(fresh and not activity["stale"] and not (kind == "capture" and capture["completed"]))
+    return {
+        "phase": {**activity, "kind": kind, "text": phase, "active": active,
+                  "stale": bool(source and activity["stale"])},
+        "capture": capture,
+        "training": training,
+        "vision": vision,
+    }
+
+
 def collect_state(
     *,
     run_dir: Path,
@@ -87,19 +325,33 @@ def collect_state(
     baselines: list[tuple[str, Path]],
     vision_path: Path,
     now: float,
+    perception_progress: Path | None = None,
 ) -> dict[str, Any]:
-    """Gather everything the page shows from files on disk."""
+    """Gather everything the selected page shows from files on disk."""
+    if pipeline_log.is_file():
+        log_text = pipeline_log.read_text(encoding="utf-8", errors="replace") if perception_progress is None else _read_tail(pipeline_log)
+        log_lines = log_text.splitlines()[-12:]
+    else:
+        log_lines = []
+    phase = "idle"
+    if log_lines:
+        phase = log_lines[-1].split("] ", 1)[-1][:90]
+    if perception_progress is not None:
+        return {
+            "phase": phase,
+            "pipeline_log": log_lines,
+            "perception": _perception_state(
+                run_dir=run_dir, pipeline_log=pipeline_log, vision_path=vision_path,
+                progress=perception_progress, phase=phase, now=now,
+            ),
+        }
     events = _read_jsonl(run_dir / "events.jsonl")
-    log_lines = pipeline_log.read_text(encoding="utf-8", errors="replace").splitlines()[-12:] if pipeline_log.is_file() else []
     baseline_rows = []
     for label, directory in baselines:
         summary_file = directory / "summary.json"
         if summary_file.is_file():
             summary = json.loads(summary_file.read_text(encoding="utf-8"))
             baseline_rows.append({"label": label, "median": float(summary["median_survival_seconds"]), "episodes": int(summary["episodes"])})
-    phase = "idle"
-    if log_lines:
-        phase = log_lines[-1].split("] ", 1)[-1][:90]
     return {
         "phase": phase,
         "pipeline_log": log_lines,
@@ -123,11 +375,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--baseline", action="append", default=[], metavar="LABEL=DIR",
                         help="a subway_ablate.py output directory drawn as a reference line; repeatable")
     parser.add_argument("--vision-path", default="artifacts/subway-live/vision.jpg")
+    parser.add_argument("--perception-progress", metavar="PATH",
+                        help="show the dedicated Objective A dashboard from this training JSONL")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8777)
     args = parser.parse_args(argv)
     baselines = [(item.split("=", 1)[0], Path(item.split("=", 1)[1])) for item in args.baseline]
     vision_path = Path(args.vision_path)
+    perception_progress = Path(args.perception_progress) if args.perception_progress else None
+    page = _PERCEPTION_PAGE if perception_progress is not None else _PAGE
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, format: str, *log_args: Any) -> None:
@@ -144,11 +400,12 @@ def main(argv: list[str] | None = None) -> int:
         def do_GET(self) -> None:
             route = self.path.split("?", 1)[0]
             if route == "/":
-                self._send(200, _PAGE.encode("utf-8"), "text/html; charset=utf-8")
+                self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
             elif route == "/api/state":
                 state = collect_state(
                     run_dir=Path(args.run_dir), bc_progress=Path(args.bc_progress), pipeline_log=Path(args.pipeline_log),
                     test_dir=Path(args.test_dir), baselines=baselines, vision_path=vision_path, now=time.time(),
+                    perception_progress=perception_progress,
                 )
                 self._send(200, json.dumps(state).encode("utf-8"), "application/json")
             elif route == "/vision.jpg" and vision_path.is_file():

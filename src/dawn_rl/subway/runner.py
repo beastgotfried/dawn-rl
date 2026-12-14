@@ -3,8 +3,9 @@ from __future__ import annotations
 
 import argparse
 from collections import deque
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from functools import partial
 import json
 from pathlib import Path
 import statistics
@@ -15,8 +16,9 @@ import numpy as np
 import torch
 
 from .config import SubwayEnvConfig, SubwayRewardConfig
+from .diagnostics import LatestOnlyWorker
 from .env import ACTION_NAMES, SubwayAction
-from .features import extract_lane_grid, pack_feature_vector
+from .features import LaneFeatureSummary, extract_lane_grid, pack_feature_vector
 from .hud import HudDeltaTracker, HudReading, SubwayHudReader
 from .imitation import HumanSwipeListener, KeyboardActionServer, SubwayVisionBot
 from .learner import SubwayPPOConfig, SubwayPPOLearner, SubwayRolloutBatch, train_dawn_bc
@@ -35,6 +37,20 @@ from .vision_debug import render_vision, write_jpeg_atomic
 
 DEFAULT_VISION_PATH = "artifacts/subway-live/vision.jpg"
 _FRESH_RUN_MAX_SCORE = 60
+
+
+def _write_vision(
+    path: str | Path,
+    rgb: np.ndarray,
+    summary: LaneFeatureSummary,
+    tracked_lane: int,
+    *,
+    model_input: np.ndarray | None,
+) -> None:
+    """Render and write one captured diagnostic job outside the control thread."""
+    picture = render_vision(rgb, summary, tracked_lane, model_input=model_input)
+    write_jpeg_atomic(path, picture)
+
 
 _OBSERVATION_METADATA_KEYS = (
     "control_hz",
@@ -545,9 +561,13 @@ class SubwayLiveRuntime:
         control_hz: float = 10.0,
         stream: SubwayStreamClient | None = None,
         vision_path: str | Path | None = None,
+        overlay: SubwayOverlayClient | None = None,
     ) -> None:
         self.config = config
         self._vision_path = Path(vision_path) if vision_path else None
+        self._overlay = overlay
+        self._vision_worker: LatestOnlyWorker | None = None
+        self._overlay_worker: LatestOnlyWorker | None = None
         self.control_hz = float(control_hz)
         self.control_period = 1.0 / self.control_hz
         self._owns_stream = stream is None
@@ -586,10 +606,65 @@ class SubwayLiveRuntime:
 
     def start(self) -> None:
         self.stream.start()
+        # Each sink needs its own slot: an overlay reconnect must not drop every vision image.
+        if self._vision_path is not None and self._vision_worker is None:
+            self._vision_worker = LatestOnlyWorker("subway-vision")
+            self._vision_worker.start()
+        if self._overlay is not None and self._overlay.enabled and self._overlay_worker is None:
+            self._overlay_worker = LatestOnlyWorker("subway-overlay", on_stop=self._overlay.close)
+            self._overlay_worker.start()
 
     def close(self) -> None:
-        if self._owns_stream:
-            self.stream.close()
+        try:
+            for worker in (self._vision_worker, self._overlay_worker):
+                if worker is not None and not worker.close():
+                    print(f"WARNING: {worker.name} did not stop before the deadline.", flush=True)
+        finally:
+            if self._owns_stream:
+                self.stream.close()
+
+    def publish_overlay(
+        self,
+        *,
+        action_probs: Sequence[float],
+        current_lane: int,
+        chosen_action: int,
+        value_estimate: float | None,
+        tag: str = "DAWN-RL",
+        action_mask: Sequence[bool] | None = None,
+    ) -> bool:
+        """Queue one overlay decision without connecting or sending on the control thread."""
+        if self._overlay is None or self._overlay_worker is None:
+            return False
+        job = partial(
+            self._overlay.publish,
+            action_probs=tuple(action_probs),
+            current_lane=int(current_lane),
+            chosen_action=int(chosen_action),
+            value_estimate=None if value_estimate is None else float(value_estimate),
+            tag=str(tag),
+            action_mask=None if action_mask is None else tuple(action_mask),
+        )
+        return self._overlay_worker.submit(job)
+
+    def publish_scripted_overlay(
+        self,
+        *,
+        chosen_action: int,
+        current_lane: int,
+        tag: str,
+        action_mask: Sequence[bool] | None = None,
+    ) -> bool:
+        """Queue a scripted choice with the existing one-hot overlay protocol."""
+        one_hot = [1.0 if index == int(chosen_action) else 0.0 for index in range(len(ACTION_NAMES))]
+        return self.publish_overlay(
+            action_probs=one_hot,
+            current_lane=current_lane,
+            chosen_action=chosen_action,
+            value_estimate=None,
+            tag=tag,
+            action_mask=action_mask,
+        )
 
     def hud_step(self, rgb: np.ndarray) -> tuple[int, int]:
         """Read the HUD and return the plausible (score_delta, coin_delta)."""
@@ -606,7 +681,13 @@ class SubwayLiveRuntime:
         """Consume this step's ramp entries and return the configured roof reward."""
         return compute_roof_reward(self.config.reward, self.roof.on_roof, self.roof.take_pending_entries())
 
-    def _encode_telemetry(self, rgb: np.ndarray, *, now: float | None = None) -> np.ndarray:
+    def _encode_telemetry(
+        self,
+        rgb: np.ndarray,
+        *,
+        screen_stack: np.ndarray | None = None,
+        now: float | None = None,
+    ) -> np.ndarray:
         summary = extract_lane_grid(
             rgb,
             fallback_lane=self._tracked_lane,
@@ -619,14 +700,22 @@ class SubwayLiveRuntime:
         )
         self.last_guard_close = float(summary.guard_close)
         self.roof.update(bool(summary.on_roof))
-        if self._vision_path is not None:
-            # One picture per control tick (about 1.2 ms) for the host dashboard.
-            _, stack = self.stream.latest()
-            newest = np.transpose(stack[-3:], (1, 2, 0)) if stack.shape[0] >= 3 else stack[-1]
-            write_jpeg_atomic(
+        if self._vision_path is not None and self._vision_worker is not None:
+            newest = None
+            if screen_stack is not None:
+                newest = (
+                    np.transpose(screen_stack[-3:], (1, 2, 0))
+                    if screen_stack.shape[0] >= 3
+                    else screen_stack[-1]
+                )
+            self._vision_worker.submit(partial(
+                _write_vision,
                 self._vision_path,
-                render_vision(rgb, summary, self._tracked_lane, model_input=newest),
-            )
+                rgb,
+                summary,
+                self._tracked_lane,
+                model_input=newest,
+            ))
         lane_probs = (
             1.0 if self._tracked_lane == 0 else 0.0,
             1.0 if self._tracked_lane == 1 else 0.0,
@@ -698,7 +787,7 @@ class SubwayLiveRuntime:
             self._prev_action = int(SubwayAction.NOOP)
             self._lateral_hist.clear()
         frame, screen_stack = self.stream.latest()
-        telemetry = self._encode_telemetry(frame.rgb)
+        telemetry = self._encode_telemetry(frame.rgb, screen_stack=screen_stack)
         return screen_stack, telemetry, frame.rgb
 
     def wait_for_game_over(self, *, timeout_seconds: float = 25.0) -> None:
@@ -765,7 +854,7 @@ def _cmd_check(args: argparse.Namespace) -> int:
         frame, stack = rt.stream.latest()
         reading = rt.detector.classify(frame.rgb)
         start = time.perf_counter()
-        telemetry = rt._encode_telemetry(frame.rgb)
+        telemetry = rt._encode_telemetry(frame.rgb, screen_stack=stack)
         feature_ms = (time.perf_counter() - start) * 1000.0
 
         model = SubwayImpalaActorCritic(SubwayPolicyConfig(telemetry_dim=int(telemetry.shape[0]))).to(args.device)
@@ -797,7 +886,15 @@ def _cmd_check(args: argparse.Namespace) -> int:
 
 def _cmd_record(args: argparse.Namespace) -> int:
     cfg = _load_cfg(args.config)
-    rt = SubwayLiveRuntime(cfg, control_hz=args.control_hz, vision_path=args.vision_path)
+    overlay = SubwayOverlayClient(
+        enabled=args.source in ("bot", "explore", "keys") and not args.no_overlay
+    )
+    rt = SubwayLiveRuntime(
+        cfg,
+        control_hz=args.control_hz,
+        vision_path=args.vision_path,
+        overlay=overlay,
+    )
     rt.start()
     listener = HumanSwipeListener(serial=args.serial) if args.source == "human" else None
     scripted = args.source in ("bot", "explore")
@@ -828,7 +925,6 @@ def _cmd_record(args: argparse.Namespace) -> int:
     if keys is not None:
         keys.start()
         print(f"keyboard page on http://127.0.0.1:{args.keys_port}", flush=True)
-    overlay = SubwayOverlayClient(enabled=(bot is not None or keys is not None) and not args.no_overlay)
     record_start = time.monotonic()
 
     all_scr: list[np.ndarray] = []
@@ -885,7 +981,7 @@ def _cmd_record(args: argparse.Namespace) -> int:
                             action, action_mask, steps_since_action, explore_rng, rate=args.explore_rate
                         )
                     steps_since_action = 0 if action != SubwayAction.NOOP else steps_since_action + 1
-                    overlay.publish_scripted(
+                    rt.publish_scripted_overlay(
                         chosen_action=action,
                         current_lane=rt._tracked_lane,
                         tag="BOT rules" if args.source == "bot" else "BOT + random",
@@ -898,7 +994,7 @@ def _cmd_record(args: argparse.Namespace) -> int:
                     action_mask = rt.current_action_mask()
                     timer_action = pending if action_mask[pending] else int(SubwayAction.NOOP)
                     action = place_key_label(episode_act, pending, action_mask)
-                    overlay.publish_scripted(
+                    rt.publish_scripted_overlay(
                         chosen_action=timer_action,
                         current_lane=rt._tracked_lane,
                         tag="HUMAN keys",
@@ -928,7 +1024,7 @@ def _cmd_record(args: argparse.Namespace) -> int:
                 rgb = frame.rgb
                 if rt.detector.classify(rgb).state != SubwayScreenState.GAMEPLAY:
                     break
-                telemetry = rt._encode_telemetry(rgb)
+                telemetry = rt._encode_telemetry(rgb, screen_stack=screen)
                 steps += 1
 
             if keys is not None:
@@ -983,14 +1079,13 @@ def _cmd_record(args: argparse.Namespace) -> int:
         if keys is not None:
             keys.end_run()
             keys.set_status(state="saving, wait ...")
-        overlay.close()
+        rt.close()
 
     def finish_keys(message: str) -> None:
         if keys is not None:
             keys.set_status(state=message, final=True)
             time.sleep(1.5)
             keys.stop()
-        rt.close()
 
     if not all_scr:
         finish_keys("nothing was recorded")
@@ -1074,9 +1169,14 @@ def _cmd_train(args: argparse.Namespace) -> int:
             handle.write(json.dumps(pretrain) + "\n")
         print(f"[critic pretrain] {json.dumps(pretrain)}", flush=True)
 
-    rt = SubwayLiveRuntime(cfg, control_hz=args.control_hz, vision_path=args.vision_path)
-    rt.start()
     overlay = SubwayOverlayClient(enabled=not args.no_overlay)
+    rt = SubwayLiveRuntime(
+        cfg,
+        control_hz=args.control_hz,
+        vision_path=args.vision_path,
+        overlay=overlay,
+    )
+    rt.start()
     events_path = run_dir / "events.jsonl"
     survivals: list[float] = []
     episode_number = 0
@@ -1109,7 +1209,7 @@ def _cmd_train(args: argparse.Namespace) -> int:
                         explore_rng=explore_rng,
                         explore_allowed=exploration_is_safe(telemetry),
                     )
-                    overlay.publish(
+                    rt.publish_overlay(
                         action_probs=probs,
                         current_lane=current_lane,
                         chosen_action=action,
@@ -1139,7 +1239,7 @@ def _cmd_train(args: argparse.Namespace) -> int:
                     next_telemetry: np.ndarray | None = None
                     next_value = 0.0
                     if not crashed:
-                        next_telemetry = rt._encode_telemetry(frame.rgb)
+                        next_telemetry = rt._encode_telemetry(frame.rgb, screen_stack=next_screen)
                         if rt.stumble.update(rt.last_guard_close):
                             episode_stumbles += 1
                             reward += cfg.reward.stumble_penalty
@@ -1254,7 +1354,6 @@ def _cmd_train(args: argparse.Namespace) -> int:
                 flush=True,
             )
     finally:
-        overlay.close()
         rt.close()
     return 0
 
@@ -1268,9 +1367,14 @@ def _cmd_eval(args: argparse.Namespace) -> int:
     )
     model.eval()
     policy_version = int((raw.get("counters") or {}).get("policy_version", 0))
-    rt = SubwayLiveRuntime(cfg, control_hz=args.control_hz, vision_path=args.vision_path)
-    rt.start()
     overlay = SubwayOverlayClient(enabled=not args.no_overlay)
+    rt = SubwayLiveRuntime(
+        cfg,
+        control_hz=args.control_hz,
+        vision_path=args.vision_path,
+        overlay=overlay,
+    )
+    rt.start()
     survivals: list[float] = []
     episodes_out: list[dict[str, Any]] = []
     try:
@@ -1292,7 +1396,7 @@ def _cmd_eval(args: argparse.Namespace) -> int:
                     device=args.device,
                     deterministic=args.deterministic,
                 )
-                overlay.publish(
+                rt.publish_overlay(
                     action_probs=probs,
                     current_lane=current_lane,
                     chosen_action=action,
@@ -1310,7 +1414,7 @@ def _cmd_eval(args: argparse.Namespace) -> int:
                 if rt.detector.classify(frame.rgb).state != SubwayScreenState.GAMEPLAY:
                     break
                 rt.hud_step(frame.rgb)
-                telemetry = rt._encode_telemetry(frame.rgb)
+                telemetry = rt._encode_telemetry(frame.rgb, screen_stack=screen)
                 steps += 1
             survival = time.monotonic() - start
             survivals.append(survival)
@@ -1319,7 +1423,6 @@ def _cmd_eval(args: argparse.Namespace) -> int:
             episodes_out.append({"episode": episode, "steps": steps, "survival_seconds": round(survival, 2), "score": score, "coins": coins, "actions": counts})
             print(f"[eval ep {episode}/{args.episodes}] steps={steps:4d} surv={survival:5.2f}s score={score} coins={coins} actions={counts}", flush=True)
     finally:
-        overlay.close()
         rt.close()
 
     print(json.dumps({

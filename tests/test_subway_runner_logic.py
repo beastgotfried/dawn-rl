@@ -358,7 +358,7 @@ def test_overlay_line_for_a_scripted_choice_has_no_value_and_a_safe_tag() -> Non
         value_estimate=None,
         tag="BOT,rules\n",
     )
-    assert line == "v2,0.0000,0.0000,0.0000,1.0000,0.0000,nan,2,3,11111,BOTrules\n"
+    assert line == "v2,0.0000,0.0000,0.0000,1.0000,0.0000,NaN,2,3,11111,BOTrules\n"
     with pytest.raises(ValueError):
         format_overlay_line(action_probs=[1.0], current_lane=1, chosen_action=0, value_estimate=0.0, tag="x")
 

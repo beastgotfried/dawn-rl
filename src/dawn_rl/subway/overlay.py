@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import math
 import socket
+import time
 from typing import Sequence
 
 NUM_ACTIONS = 5
@@ -30,7 +31,8 @@ def format_overlay_line(
     if not 0 <= int(chosen_action) < NUM_ACTIONS:
         raise ValueError(f"chosen_action out of range: {chosen_action}")
     probs = ",".join(f"{min(1.0, max(0.0, float(p))):.4f}" for p in action_probs)
-    value = "nan" if value_estimate is None or not math.isfinite(value_estimate) else f"{float(value_estimate):.3f}"
+    # Android parses this field with Float.parseFloat, which rejects lowercase "nan".
+    value = "NaN" if value_estimate is None or not math.isfinite(value_estimate) else f"{float(value_estimate):.3f}"
     mask = "".join("1" if allowed else "0" for allowed in (action_mask or [True] * NUM_ACTIONS))
     safe_tag = "".join(ch for ch in str(tag) if ch.isascii() and ch.isprintable() and ch != ",")[:24]
     lane = max(0, min(2, int(current_lane)))
@@ -38,26 +40,42 @@ def format_overlay_line(
 
 
 class SubwayOverlayClient:
-    """Non-blocking TCP client that pushes one decision line per control tick."""
+    """Synchronous TCP client that pushes one decision line per call."""
 
-    def __init__(self, host: str = "127.0.0.1", port: int = 18555, *, enabled: bool = True) -> None:
+    def __init__(
+        self,
+        host: str = "127.0.0.1",
+        port: int = 18555,
+        *,
+        enabled: bool = True,
+        retry_delay_seconds: float = 1.0,
+    ) -> None:
         self.host = host
         self.port = int(port)
         self.enabled = bool(enabled)
+        self.retry_delay_seconds = float(retry_delay_seconds)
+        if not math.isfinite(self.retry_delay_seconds) or self.retry_delay_seconds < 0.0:
+            raise ValueError("retry_delay_seconds must be finite and non-negative")
         self._sock: socket.socket | None = None
+        self._next_connect_at = 0.0
 
     def _ensure_connected(self) -> bool:
         if not self.enabled:
             return False
         if self._sock is not None:
             return True
+        now = time.monotonic()
+        if now < self._next_connect_at:
+            return False
         try:
             s = socket.create_connection((self.host, self.port), timeout=0.2)
             s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             s.setblocking(False)
             self._sock = s
+            self._next_connect_at = 0.0
             return True
         except OSError:
+            self._next_connect_at = now + self.retry_delay_seconds
             return False
 
     def publish(
@@ -86,6 +104,7 @@ class SubwayOverlayClient:
             return True
         except OSError:
             self.close()
+            self._next_connect_at = time.monotonic() + self.retry_delay_seconds
             return False
 
     def publish_scripted(self, *, chosen_action: int, current_lane: int, tag: str, action_mask: Sequence[bool] | None = None) -> bool:
@@ -107,3 +126,4 @@ class SubwayOverlayClient:
             except OSError:
                 pass
             self._sock = None
+        self._next_connect_at = 0.0

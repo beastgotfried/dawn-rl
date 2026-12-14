@@ -45,7 +45,8 @@ def main() -> int:
     parser.add_argument("--bot-lookahead", type=int, default=2)
     parser.add_argument("--ring", type=int, default=12, help="frames kept before each death")
     parser.add_argument("--out", required=True)
-    parser.add_argument("--vision-path", default=DEFAULT_VISION_PATH)
+    parser.add_argument("--vision-path", default=DEFAULT_VISION_PATH, help="debug picture; empty to disable")
+    parser.add_argument("--no-overlay", action="store_true")
     parser.add_argument("--config", default="configs/subway/subway-surfers-android-v1.json")
     args = parser.parse_args()
 
@@ -53,7 +54,13 @@ def main() -> int:
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
     cfg = SubwayEnvConfig.from_file(args.config)
-    rt = SubwayLiveRuntime(cfg, control_hz=args.control_hz, vision_path=args.vision_path)
+    overlay = SubwayOverlayClient(enabled=not args.no_overlay)
+    rt = SubwayLiveRuntime(
+        cfg,
+        control_hz=args.control_hz,
+        vision_path=args.vision_path,
+        overlay=overlay,
+    )
     bot = (
         SubwayVisionBot(
             action_cooldown_steps=max(2, int(round(args.control_hz * 0.22))),
@@ -73,7 +80,6 @@ def main() -> int:
         model, _ = load_subway_checkpoint(args.checkpoint, device="cpu")
         model.eval()
 
-    overlay = SubwayOverlayClient()
     hud_tag = {"noop": "NO-OP test", "bot": "BOT rules", "ckpt": f"CKPT {Path(args.checkpoint or '').stem.replace('checkpoint-', '')[:18]}"}[args.policy]
     rt.start()
     episodes: list[dict] = []
@@ -117,12 +123,12 @@ def main() -> int:
                     action = int(SubwayAction.NOOP)
                 quiet_steps = args.refractory_steps if action != SubwayAction.NOOP else max(0, quiet_steps - 1)
                 if model is not None:
-                    overlay.publish(
+                    rt.publish_overlay(
                         action_probs=probs, current_lane=lane, chosen_action=action,
                         value_estimate=value, tag=hud_tag, action_mask=mask,
                     )
                 else:
-                    overlay.publish_scripted(chosen_action=action, current_lane=lane, tag=hud_tag, action_mask=mask)
+                    rt.publish_scripted_overlay(chosen_action=action, current_lane=lane, tag=hud_tag, action_mask=mask)
 
                 summary = extract_lane_grid(rgb, fallback_lane=lane, is_jumping=rt._jump_timer > 0.0)
                 hud = rt.read_hud(rgb)
@@ -163,7 +169,7 @@ def main() -> int:
                 steps += 1
                 if rt.detector.classify(rgb).state != SubwayScreenState.GAMEPLAY:
                     break
-                telemetry = rt._encode_telemetry(rgb)
+                telemetry = rt._encode_telemetry(rgb, screen_stack=screen)
 
             survival = time.monotonic() - start
             death_dir = out_dir / f"ep_{episode:02d}"
@@ -190,7 +196,6 @@ def main() -> int:
             episodes.append(record)
             print(json.dumps(record), flush=True)
     finally:
-        overlay.close()
         rt.close()
 
     survivals = [item["survival_seconds"] for item in episodes]

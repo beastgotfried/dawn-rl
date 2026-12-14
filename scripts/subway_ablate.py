@@ -1,7 +1,7 @@
 """Live A/B harness for Subway Surfers policies: one variant per run, same loop for all.
 
 Measures survival seconds per episode and saves the last frames before each death.
-Variants: `noop` (never acts), `bot` (scripted SubwayVisionBot), `ckpt` (a Dawn-RL checkpoint).
+Variants: `noop`, `bot` (scripted), `ckpt` (Dawn-RL actor-critic), and `ego` (lane-relative actor).
 """
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ from dawn_rl.subway.vision import SubwayScreenState
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--policy", choices=["noop", "bot", "ckpt"], required=True)
+    parser.add_argument("--policy", choices=["noop", "bot", "ckpt", "ego"], required=True)
     parser.add_argument("--checkpoint", default=None)
     parser.add_argument("--deterministic", action="store_true")
     parser.add_argument("--bot-lane", choices=["own", "runtime"], default="runtime",
@@ -54,6 +54,15 @@ def main() -> int:
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
     cfg = SubwayEnvConfig.from_file(args.config)
+    ego = None
+    if args.policy == "ego":
+        from dawn_rl.subway.ego import EgoPolicy
+
+        if not args.checkpoint or args.control_hz != 10 or args.lane_geometry != "rails":
+            parser.error("ego requires --checkpoint, --control-hz 10 and --lane-geometry rails")
+        if args.bot_lane != "runtime" or args.refractory_steps:
+            parser.error("ego uses runtime lanes and its own action history")
+        ego = EgoPolicy.load(args.checkpoint)
     overlay = SubwayOverlayClient(enabled=not args.no_overlay)
     rt = SubwayLiveRuntime(
         cfg,
@@ -80,11 +89,18 @@ def main() -> int:
         model, _ = load_subway_checkpoint(args.checkpoint, device="cpu")
         model.eval()
 
-    hud_tag = {"noop": "NO-OP test", "bot": "BOT rules", "ckpt": f"CKPT {Path(args.checkpoint or '').stem.replace('checkpoint-', '')[:18]}"}[args.policy]
+    hud_tag = {
+        "ego": "EGO learned",
+        "noop": "NO-OP test",
+        "bot": "BOT rules",
+        "ckpt": f"CKPT {Path(args.checkpoint or '').stem.replace('checkpoint-', '')[:18]}",
+    }[args.policy]
     rt.start()
     episodes: list[dict] = []
     try:
         for episode in range(1, args.episodes + 1):
+            if ego is not None:
+                ego.reset()
             if bot is not None:
                 bot.reset()
             screen, telemetry, rgb = rt.wait_for_gameplay()
@@ -104,7 +120,9 @@ def main() -> int:
                 next_tick += rt.control_period
                 lane = rt._tracked_lane
                 mask = rt.current_action_mask()
-                if bot is not None:
+                if ego is not None:
+                    action = ego.act(rgb, is_jumping=rt._jump_timer > 0.0, lane=lane)
+                elif bot is not None:
                     action = bot.act(
                         rgb,
                         is_jumping=rt._jump_timer > 0.0,
@@ -205,7 +223,7 @@ def main() -> int:
     summary_out = {
         "policy": args.policy,
         "checkpoint": args.checkpoint,
-        "deterministic": args.deterministic,
+        "deterministic": args.deterministic or ego is not None,
         "refractory_steps": args.refractory_steps,
         "bot_lane": args.bot_lane if args.policy == "bot" else None,
         "control_hz": args.control_hz,

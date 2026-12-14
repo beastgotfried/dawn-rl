@@ -53,11 +53,11 @@ function hline(g,c,m,v,col,label){g.strokeStyle=col;g.setLineDash([6,5]);g.begin
 function med(a){if(!a.length)return null;const s=[...a].sort((x,y)=>x-y),k=s.length>>1;return s.length%2?s[k]:(s[k-1]+s[k])/2}
 function tile(k,v){return `<div class="tile">${k}<b>${v??'-'}</b></div>`}
 async function tick(){let s;try{s=await (await fetch('/api/state')).json()}catch(e){return}
- const eps=s.ppo.episodes,src=eps.length?eps:s.test.episodes,sv=src.map(e=>e.survival_seconds),last=eps[eps.length-1]||{},up=s.ppo.updates,lu=up[up.length-1]||{};
- $('tiles').innerHTML=`<div class="tile wide">now<b>${s.phase}</b></div>`+tile(eps.length?'PPO episodes':'test episodes',src.length)+tile('median last 20',(med(sv.slice(-20))??0).toFixed(1)+' s')+tile('best',sv.length?Math.max(...sv).toFixed(1)+' s':'-')
-  +tile('policy version',lu.policy_version!=null?'v'+lu.policy_version:'-')+tile('env steps',eps.reduce((a,e)=>a+e.steps,0))+tile('last score',last.score)+tile('last coins',last.coins);
+ const eps=s.ppo.episodes,src=eps.length?eps:s.test.episodes,sv=src.map(e=>e.survival_seconds),last=src[src.length-1]||{},up=s.ppo.updates,lu=up[up.length-1]||{};
+ $('tiles').innerHTML=`<div class="tile wide">now<b>${s.phase}</b></div>`+tile(eps.length?'PPO episodes':'test episodes',src.length)+tile('mean survival',sv.length?(sv.reduce((a,b)=>a+b,0)/sv.length).toFixed(2)+' s':'-')+tile('best',sv.length?Math.max(...sv).toFixed(1)+' s':'-')
+  +tile('policy version',lu.policy_version!=null?'v'+lu.policy_version:'-')+tile('env steps',src.reduce((a,e)=>a+e.steps,0))+tile('last score',last.score)+tile('last coins',last.coins);
  let c=$('surv'),g=prep(c),hi=Math.max(20,...sv,...s.baselines.map(b=>b.median))*1.1,m=axes(g,c,0,hi);
- s.baselines.forEach((b,i)=>hline(g,c,m,b.median,i?'#a78bfa':'#f87171',b.label));
+ s.baselines.forEach((b,i)=>hline(g,c,m,b.median,i?'#a78bfa':'#f87171',b.label+' median'));
  g.fillStyle='#5eead4';sv.forEach((v,i)=>{g.beginPath();g.arc(m.x(i,sv.length),m.y(v),2.5,0,7);g.fill()});
  line(g,m,sv.map((_,i)=>med(sv.slice(Math.max(0,i-19),i+1))),'#facc15');
  $('survkey').textContent=(eps.length?'PPO run':'checkpoint test')+' - dots: episodes, yellow: median of last 20';

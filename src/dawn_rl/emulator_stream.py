@@ -293,6 +293,28 @@ def native_touch_point(config: EmulatorStreamConfig, x: int, y: int) -> tuple[in
     return x, y
 
 
+def expected_stream_geometry(config: EmulatorStreamConfig) -> tuple[int, int, int | None]:
+    """Return source width, source height, and the calibrated source rotation."""
+    if config.rotate_quarter_turns % 2:
+        width, height = config.height, config.width
+    else:
+        width, height = config.width, config.height
+    return width, height, config.expected_rotation
+
+
+def validate_stream_image_format(config: EmulatorStreamConfig, image_format: Any) -> None:
+    """Reject a stream whose source geometry is not the configured source."""
+    from .emulator_proto import RGB888
+
+    width, height, expected_rotation = expected_stream_geometry(config)
+    if (image_format.format != RGB888 or image_format.width != width
+            or image_format.height != height or image_format.display != config.display):
+        raise ValueError("stream image format or geometry changed")
+    rotation = int(image_format.rotation.rotation)
+    if rotation not in range(4) or (expected_rotation is not None and rotation != expected_rotation):
+        raise ValueError("source rotation changed or differs from calibration")
+
+
 class FrameDecoder:
     """Validate real source metadata; convert bottom-up raw rows explicitly."""
 
@@ -309,16 +331,15 @@ class FrameDecoder:
         self._rotation = config.expected_rotation
 
     def _validate_and_source_buf(self, message: Any, *, receipt: ClockSample | None = None):
-        from .emulator_proto import RGB888
         delivered = message if isinstance(message, _ReceivedImage) else None
         if delivered is not None:
             message = delivered.message
         cfg = self.config
-        source_width, source_height = ((cfg.height, cfg.width) if cfg.rotate_quarter_turns % 2
-                                       else (cfg.width, cfg.height))
-        if (message.format.format != RGB888 or message.format.width != source_width
-                or message.format.height != source_height or message.format.display != cfg.display):
-            raise ValueError("stream image format or geometry changed")
+        source_width, source_height, _ = expected_stream_geometry(cfg)
+        validate_stream_image_format(cfg, message.format)
+        rotation = int(message.format.rotation.rotation)
+        if self._rotation is not None and rotation != self._rotation:
+            raise ValueError("source rotation changed or differs from calibration")
         expected_bytes = cfg.width * cfg.height * 3
         raw_bytes = message.image
         if len(raw_bytes) == 0 and self._mmap_view is not None and cfg.transport_channel != "grpc":
@@ -327,9 +348,6 @@ class FrameDecoder:
             src_buf = raw_bytes
         else:
             raise ValueError("RGB888 frame has an invalid complete-payload length")
-        rotation = int(message.format.rotation.rotation)
-        if rotation not in range(4) or (self._rotation is not None and rotation != self._rotation):
-            raise ValueError("source rotation changed or differs from calibration")
         seq, timestamp = int(message.seq), int(message.timestampUs)
         if self._last is not None and (seq <= self._last[0] or timestamp <= self._last[1]):
             raise ValueError("source sequence and timestamp must increase")
@@ -1608,4 +1626,7 @@ class EmulatorStreamTransport:
         self.close()
 
 
-__all__ = ["EmulatorStreamConfig", "EmulatorStreamTransport", "FrameDecoder", "HeldPedals", "RawFrame"]
+__all__ = [
+    "EmulatorStreamConfig", "EmulatorStreamTransport", "FrameDecoder", "HeldPedals", "RawFrame",
+    "expected_stream_geometry", "validate_stream_image_format",
+]

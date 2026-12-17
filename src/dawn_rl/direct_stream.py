@@ -18,12 +18,42 @@ from typing import Any
 
 import numpy as np
 
-from .emulator_stream import EmulatorStreamConfig, native_touch_point
+from .emulator_stream import (
+    EmulatorStreamConfig,
+    expected_stream_geometry,
+    native_touch_point,
+    validate_stream_image_format,
+)
 from .fast_inference import NativeBnnsPolicyRunner
 from .hcr import HCRAction
 from .hud_observations import FUEL_SHAPE, RPM_SHAPE, HudCalibration
 from .hud_policy import HudImpalaActorCritic
 from . import native_fast as _native_fast
+
+
+def orient_source_frame(
+    source: np.ndarray,
+    config: EmulatorStreamConfig,
+    destination: np.ndarray | None = None,
+) -> np.ndarray:
+    """Convert source bytes into the calibrated landscape model frame."""
+    source_width, source_height, _ = expected_stream_geometry(config)
+    expected_shape = (source_height, source_width, 3)
+    if source.shape != expected_shape or source.dtype != np.uint8:
+        raise ValueError("source frame shape or dtype does not match stream geometry")
+    view = source[::-1] if config.row_order == "bottom_up" else source
+    if config.rotate_quarter_turns:
+        view = np.rot90(view, config.rotate_quarter_turns)
+    if view.shape != (config.height, config.width, 3):
+        raise ValueError("oriented frame shape does not match model geometry")
+    if destination is None and view.flags.c_contiguous:
+        return view
+    if destination is None:
+        destination = np.empty((config.height, config.width, 3), dtype=np.uint8)
+    if destination.shape != (config.height, config.width, 3) or destination.dtype != np.uint8:
+        raise ValueError("destination frame shape or dtype does not match model geometry")
+    np.copyto(destination, view)
+    return destination
 
 
 class DirectEmulatorModelStream:
@@ -83,6 +113,9 @@ class DirectEmulatorModelStream:
         self._mmap_path: str | None = None
         self._mmap_obj: mmap.mmap | None = None
         self._mmap_arr: np.ndarray | None = None
+        self._model_frame: np.ndarray | None = None
+        self._source_view: np.ndarray | None = None
+        self._source_rotation: int | None = None
         self._raw_payloads: dict[HCRAction, bytes] = {}
         self._raw_stream_payloads: dict[HCRAction, bytes] = {}
         self._metadata = (() if stream_config.authorization is None
@@ -109,7 +142,17 @@ class DirectEmulatorModelStream:
         self._mmap_fd = fd
         self._mmap_path = path
         self._mmap_obj = mm
-        self._mmap_arr = np.frombuffer(mm, dtype=np.uint8, count=frame_bytes).reshape(cfg.height, cfg.width, 3)
+        source_width, source_height, _ = expected_stream_geometry(cfg)
+        self._mmap_arr = np.frombuffer(mm, dtype=np.uint8, count=frame_bytes).reshape(
+            source_height, source_width, 3)
+        source_view = self._mmap_arr[::-1] if cfg.row_order == "bottom_up" else self._mmap_arr
+        if cfg.rotate_quarter_turns:
+            source_view = np.rot90(source_view, cfg.rotate_quarter_turns)
+        self._source_view = source_view
+        if source_view.shape == (cfg.height, cfg.width, 3) and source_view.flags.c_contiguous:
+            self._model_frame = None
+        else:
+            self._model_frame = np.empty((cfg.height, cfg.width, 3), dtype=np.uint8)
 
         opts = [
             ("grpc.max_receive_message_length", frame_bytes + 65536),
@@ -161,10 +204,11 @@ class DirectEmulatorModelStream:
             request_serializer=ImageFormat.SerializeToString,
             response_deserializer=Image.FromString,
         )
+        source_width, source_height, _ = expected_stream_geometry(cfg)
         req = ImageFormat(
             format=RGB888,
-            width=cfg.width,
-            height=cfg.height,
+            width=source_width,
+            height=source_height,
             display=cfg.display,
             transport=ImageTransport(channel=TRANSPORT_MMAP, handle=f"file://{path}"),
         )
@@ -196,6 +240,14 @@ class DirectEmulatorModelStream:
         self._valid_frames = min(4, self._valid_frames + 1)
         action = HCRAction(int(np.argmax(self._out_logits)))
         return action, self._out_logits.copy(), float(self._out_value[0])
+
+    def _model_input_frame(self) -> np.ndarray:
+        if self._source_view is None:
+            raise RuntimeError("connect() did not prepare a source frame")
+        if self._model_frame is None:
+            return self._source_view
+        np.copyto(self._model_frame, self._source_view)
+        return self._model_frame
 
     def dispatch_action(self, action: HCRAction, *, force: bool = False) -> None:
         """Dispatch pre-serialized atomic action packet with zero protobuf overhead."""
@@ -242,17 +294,23 @@ class DirectEmulatorModelStream:
             recv_mono = time.perf_counter()
             if msg.format.width == 0 or msg.timestampUs == 0:
                 continue
+            validate_stream_image_format(self.config, msg.format)
+            rotation = int(msg.format.rotation.rotation)
+            if self._source_rotation is None:
+                self._source_rotation = rotation
+            elif rotation != self._source_rotation:
+                raise ValueError("source rotation changed or differs from calibration")
             frame_idx += 1
             if frame_idx <= warmup_frames:
                 # Warm up history ring on initial frames
-                self.step_raw_buffer(self._mmap_arr)
+                self.step_raw_buffer(self._model_input_frame())
                 continue
             if (frame_idx - warmup_frames) % frame_stride != 0:
                 continue
 
             src_age = (recv_wall - msg.timestampUs / 1_000_000.0) * 1000.0
             t0 = time.perf_counter()
-            action, _logits, _val = self.step_raw_buffer(self._mmap_arr)
+            action, _logits, _val = self.step_raw_buffer(self._model_input_frame())
             t1 = time.perf_counter()
             self.dispatch_action(HCRAction.COAST if dry_run_release_only else action, force=True)
             t2 = time.perf_counter()
@@ -323,7 +381,10 @@ class DirectEmulatorModelStream:
             except Exception:
                 pass
             self._channel = None
+        self._source_view = None
+        self._model_frame = None
         self._mmap_arr = None
+        self._source_rotation = None
         if self._mmap_obj is not None:
             try:
                 self._mmap_obj.close()

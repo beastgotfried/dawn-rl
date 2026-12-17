@@ -178,6 +178,44 @@ def test_frame_decoder_zero_copy_mmap_and_direct_slot_decode():
     np.testing.assert_array_equal(np.frombuffer(dst_slot, dtype=np.uint8), raw)
 
 
+def test_direct_source_orientation_matches_landscape_model_geometry():
+    from dawn_rl.direct_stream import orient_source_frame
+
+    cfg = EmulatorStreamConfig(
+        "127.0.0.1:12345", "top_down", 0.001, width=4, height=2,
+        rotate_quarter_turns=1,
+    )
+    source = np.arange(24, dtype=np.uint8).reshape(4, 2, 3)
+    expected = np.rot90(source, 1)
+    result = orient_source_frame(source, cfg)
+    np.testing.assert_array_equal(result, expected)
+    assert result.shape == (2, 4, 3)
+    assert result.flags.c_contiguous
+
+
+def test_direct_stream_close_releases_oriented_mmap_views():
+    import mmap
+    from dawn_rl.direct_stream import DirectEmulatorModelStream
+
+    stream = object.__new__(DirectEmulatorModelStream)
+    stream._raw_touch = None
+    stream._raw_payloads = {}
+    stream._input_queue = None
+    stream._input_future = None
+    stream._stream_call = None
+    stream._channel = None
+    stream._source_view = np.frombuffer(mmap.mmap(-1, 24), dtype=np.uint8).reshape(2, 4, 3)
+    stream._model_frame = np.empty((2, 4, 3), dtype=np.uint8)
+    stream._mmap_arr = stream._source_view
+    stream._source_rotation = 0
+    stream._mmap_obj = stream._source_view.base
+    stream._mmap_fd = None
+    stream._mmap_path = None
+    stream._metadata = ()
+    stream.close()
+    assert stream._mmap_obj is None
+
+
 @pytest.mark.skipif(not native_fast.available(), reason="libdawn_fast native engine unavailable")
 def test_direct_emulator_model_stream_step_raw_buffer_matches_pytorch():
     from dawn_rl.direct_stream import DirectEmulatorModelStream

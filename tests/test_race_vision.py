@@ -196,6 +196,29 @@ def test_terminal_state_confidence_cannot_promote_uncertain_distance(simple_cali
     assert reward.distance_m == 10 and reward.finished
 
 
+def test_vehicle_calibration_handles_trophy_truck_hud_and_paused_state():
+    from pathlib import Path
+
+    root = Path(__file__).parents[1]
+    calibration = RaceCalibration.load(root / "configs/calibrations/hcr1-1200x540-v9-trophy-truck.json")
+    evidence = Path("/tmp/dawn-rl-test-subagent-emulator-5556")
+    frame_path = evidence / "native-baseline-end.png"
+    if not frame_path.is_file():
+        pytest.skip("isolated Trophy Truck evidence is not present")
+    vision = RaceVision(calibration)
+    paused = vision.analyze(np.asarray(Image.open(frame_path).convert("RGB"), dtype=np.uint8))
+    assert paused.state == "paused"
+    assert paused.distance_m is None
+    assert paused.state_confidence >= 0.99
+    for name, expected in (("native-baseline-start.png", 0.0),
+                           ("native-baseline-mid.png", 16.0),
+                           ("native-stock-ocr-27m.png", 27.0)):
+        reading = vision.analyze(np.asarray(Image.open(evidence / name).convert("RGB"), dtype=np.uint8))
+        assert reading.state == "gameplay"
+        assert reading.distance_m == expected
+        assert reading.state_confidence >= 0.99
+
+
 def test_calibration_round_trip_and_readiness(tmp_path, simple_calibration):
     cal, frame = simple_calibration
     path = cal.save(tmp_path / "calibration.json")

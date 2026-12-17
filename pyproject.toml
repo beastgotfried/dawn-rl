@@ -26,8 +26,6 @@ dawn-rl-policy-check = "dawn_rl.policy_check:main"
 dawn-rl-realtime-check = "dawn_rl.realtime_check:main"
 dawn-rl-dashboard = "dawn_rl.dashboard:main"
 dawn-rl-live = "dawn_rl.live_cli:main"
-dawn-rl-subway = "dawn_rl.subway.cli:main"
-dawn-rl-subway-live = "dawn_rl.subway.runner:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -35,7 +33,6 @@ where = ["src"]
 [tool.setuptools.package-data]
 dawn_rl = ["dashboard_static/*.html", "dashboard_static/*.js", "dashboard_static/*.css"]
 "dawn_rl.emulator_proto" = ["NOTICE.md"]
-"dawn_rl.subway" = ["hud_templates/*.png"]
 
 [tool.pytest.ini_options]
 addopts = "-q"

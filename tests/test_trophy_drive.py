@@ -1,3 +1,4 @@
+import json
 from types import SimpleNamespace
 
 import numpy as np
@@ -6,7 +7,7 @@ from PIL import Image, ImageDraw
 
 from dawn_rl.hcr import HCRAction
 from dawn_rl.live_env import TerminalBeforeDispatch
-from scripts.drive_trophy_truck import PitchAssist, choose_action, drive, pitch
+from scripts.drive_trophy_truck import PitchAssist, choose_action, drive, pitch, resume_after_gap
 
 
 def truck(angle):
@@ -73,6 +74,62 @@ def test_good_decision_retains_evidence_without_the_capture_trace(monkeypatch):
     drive(env, runner, report)
     assert report['cancelled_before_dispatch'] == {'sequence': 12, 'action': HCRAction.ACCELERATE}
     assert not report['actions']
+
+
+@pytest.mark.parametrize('fault', [None, 'unknown', 'invalidated', 'expired', 'rejected', 'jump'])
+def test_frozen_driver_requires_released_pedals_and_new_history(monkeypatch, fault):
+    import scripts.drive_trophy_truck as driver
+    from dawn_rl.race_vision import ProgressReward, RaceReading
+
+    monkeypatch.setattr(driver, 'time', SimpleNamespace(monotonic=lambda: 100.2))
+    gap = decision(count=1)
+    early, fresh = decision(), decision()
+    early.sequence_id, early.frame_timestamps = 19, (100.0, 100.04, 100.08, 100.11)
+    fresh.sequence_id, fresh.frame_timestamps = 24, (100.08, 100.11, 100.15, 100.18)
+    early.captured_at, fresh.captured_at = 100.11, 100.18
+    if fault == 'unknown':
+        early.reading.state = 'unknown'
+    elif fault == 'invalidated':
+        fresh.invalidations += 1
+    elif fault == 'jump':
+        fresh.reading.distance_m = 700
+    queue = iter([early, fresh])
+    release = dict(accepted=fault != 'rejected', applied_action=0, accepted_at=100.05,
+                   lease_expirations=int(fault == 'expired'))
+    reward = ProgressReward()
+    reward.reset(RaceReading('gameplay', 44, 1), 99.9)
+    env = SimpleNamespace(transport=SimpleNamespace(release=lambda: release),
+                          capture=SimpleNamespace(latest=lambda **kwargs: next(queue)),
+                          config=SimpleNamespace(frame_timeout_seconds=.25, max_episode_seconds=180),
+                          timing=SimpleNamespace(max_frame_age_seconds=.04, control_hz=10),
+                          _episode_started=90., _lease_expirations=0, reward=reward, visual_reward=None,
+                          _decision=None, _copy_images=lambda sample: {}, _info=lambda sample: {})
+    if fault:
+        with pytest.raises(ValueError):
+            resume_after_gap(env, gap)
+        assert env._decision is None and reward.distance_m == 44
+    else:
+        resume_after_gap(env, gap)
+        assert env._decision is fresh and reward.distance_m == 45
+        assert env._next_tick == pytest.approx(100.3)
+
+
+def test_failed_release_preserves_inference_log_but_not_images(tmp_path):
+    from scripts.drive_trophy_truck import close_and_report
+
+    def fail():
+        raise RuntimeError('private diagnostic')
+
+    env = SimpleNamespace(close=fail, metrics=fail, transport=SimpleNamespace(diagnostics=fail))
+    report = {'result': 'terminal', 'inferences': [{'sequence': 42}]}
+    with pytest.raises(RuntimeError, match='private diagnostic'):
+        close_and_report(env, tmp_path, report)
+    saved = json.loads((tmp_path / 'report.json').read_text())
+    assert saved['inferences'] == report['inferences']
+    assert saved['result'] == 'failed' and saved['closed'] is False
+    assert saved['episode_outcome'] == 'terminal' and saved['uninterrupted'] is False
+    assert 'private diagnostic' not in str(saved)
+    assert not list(tmp_path.glob('*.png'))
 
 
 def test_assist_controls_pitch_and_defers_to_policy_without_a_body():

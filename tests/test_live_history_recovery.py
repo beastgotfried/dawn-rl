@@ -6,7 +6,7 @@ import pytest
 
 from dawn_rl.hcr import HCRAction
 from dawn_rl.hud_observations import FreshHeadHudObservationBuilder
-from dawn_rl.live_env import LiveEnvironmentError, LiveTimingError
+from dawn_rl.live_env import LiveEnvironmentError, LiveTimingError, GameplayGap
 from dawn_rl.realtime import TimingConfig
 from test_live_env import CALIBRATION, clocked_env  # Shared deterministic clock fixture.
 
@@ -50,6 +50,32 @@ def test_peek_cannot_reuse_stale_or_invalidated_gameplay(clocked_env, outcome):
         assert info['action_lease_expires_at'] == pytest.approx(100.18)
     assert len(env.transport.applied) == 1
     assert all(deadline <= 100.18 for _, deadline in calls)
+
+
+@pytest.mark.parametrize('state, generations, expected', [
+    ('gameplay', 1, True), ('gameplay', 2, False), ('unknown', 1, False), ('terminal', 1, False),
+])
+def test_only_an_isolated_source_gap_is_distinct_from_an_invalid_screen(
+        clocked_env, state, generations, expected):
+    env, now, snapshot = clocked_env
+    previous = env._decision
+    env.timing = TimingConfig(capture_hz=60, history_hz=30, control_hz=10,
+                              max_frame_age_seconds=.04, max_action_age_seconds=.2)
+    env._next_tick = 100.1
+
+    def latest(*, after_sequence=-1, timeout=.25):
+        if after_sequence < 0:
+            return previous
+        sample = replace(snapshot(4, now[0] - .005), invalidations=1,
+                         generation=previous.generation + generations, valid_frames=1)
+        sample.reading.state = state
+        return sample
+
+    env.capture.latest = latest
+    with pytest.raises(LiveEnvironmentError) as error:
+        env.step(HCRAction.ACCELERATE)
+    assert isinstance(error.value, GameplayGap) is expected
+    assert env.transport.releases == 1 and env._decision is None
 
 
 def test_real_frame_hole_recovers_inside_original_lease(clocked_env):

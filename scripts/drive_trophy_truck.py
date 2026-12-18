@@ -13,7 +13,7 @@ from dawn_rl.emulator_stream import EmulatorStreamConfig, EmulatorStreamTranspor
 from dawn_rl.hcr import HCRAction
 from dawn_rl.hud_observations import HudCalibration
 from dawn_rl.live_cli import read_configuration
-from dawn_rl.live_env import LiveEnvConfig, LiveRaceEnv, RaceControls, TerminalBeforeDispatch
+from dawn_rl.live_env import GameplayGap, LiveEnvConfig, LiveRaceEnv, RaceControls, TerminalBeforeDispatch
 from dawn_rl.menu_controls import BoundDeviceMenus
 from dawn_rl.race_vision import ProgressReward, RaceCalibration, RaceVision
 from dawn_rl.realtime import TimingConfig
@@ -92,6 +92,46 @@ def choose_action(sample, images, runner, assist, now, max_age):
     return policy, assist.correct(sample.diagnostic_pixels, sample.captured_at, distance, policy)
 
 
+def resume_after_gap(env, gap):
+    """Start a new frozen decision segment, without credit for uncontrolled travel."""
+    release = env.transport.release()
+    if (release['accepted'] is not True or type(release['applied_action']) is not int
+            or release['applied_action'] != HCRAction.COAST
+            or type(release['lease_expirations']) is not int
+            or release['lease_expirations'] != env._lease_expirations
+            or not gap.captured_at < release['accepted_at'] <= time.monotonic()):
+        raise ValueError('unconfirmed release after source gap')
+    deadline = min(release['accepted_at'] + env.config.frame_timeout_seconds,
+                   env._episode_started + env.config.max_episode_seconds)
+    sequence = gap.sequence_id
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise ValueError('no fresh history after release')
+        sample = env.capture.latest(after_sequence=sequence, timeout=remaining)
+        sequence = sample.sequence_id
+        reading = sample.reading
+        if (sample.invalidations != gap.invalidations or sample.generation != gap.generation
+                or reading.state != 'gameplay' or not .9 <= reading.state_confidence <= 1):
+            raise ValueError('screen changed after source gap')
+        if (sample.valid_frames == 4 and len(sample.frame_timestamps) == 4
+                and sample.frame_timestamps[0] > release['accepted_at']
+                and reading.distance_m is not None and reading.confidence >= env.reward.min_confidence):
+            break
+    now = time.monotonic()
+    dt = sample.captured_at - env.reward.measured_at
+    if (now >= deadline or not 0 <= now - sample.captured_at < env.timing.max_frame_age_seconds
+            or not 0 < dt <= .5 or abs(reading.distance_m - env.reward.distance_m)
+            > env.reward.max_speed_mps * dt + env.reward.quantization_slack_m):
+        raise ValueError('stale or implausible observation after release')
+    env.reward.reset(reading, sample.captured_at)
+    if env.visual_reward is not None:
+        env.visual_reward.reset()
+    env._decision = sample
+    env._next_tick = now + 1 / env.timing.control_hz
+    return env._copy_images(sample), env._info(sample), release['accepted_at']
+
+
 def drive(env, runner, report):
     assist = PitchAssist()
     env.capture.latest(after_sequence=6, timeout=1.0)
@@ -121,6 +161,20 @@ def drive(env, runner, report):
                                      'history': sample.frame_sequence_ids})
         try:
             images, _, terminal, truncated, info = env.step(action)
+        except GameplayGap as exc:
+            gaps = report.setdefault('source_interruptions', [])
+            if len(gaps) >= 3:
+                raise
+            event = {'sequence': sample.sequence_id, 'action': int(action),
+                     'accepted_at': exc.receipt['accepted_at'], 'gap_sequence': exc.sample.sequence_id,
+                     'previous_distance_m': env.reward.distance_m}
+            gaps.append(event)
+            images, info, released = resume_after_gap(env, exc.sample)
+            event.update(released_at=released, resumed_sequence=info['source_sequence_id'],
+                         resumed_distance_m=info['distance_m'],
+                         uncredited_delta_m=info['distance_m'] - event['previous_distance_m'])
+            assist = PitchAssist()
+            continue
         except TerminalBeforeDispatch as exc:
             report['cancelled_before_dispatch'] = {'sequence': sample.sequence_id, 'action': int(action)}
             info, terminal, truncated = exc.info, True, False
@@ -133,6 +187,27 @@ def drive(env, runner, report):
         if terminal or truncated:
             report['result'] = 'terminal' if terminal else info['truncation_reason']
             return
+
+
+def close_and_report(env, output, report):
+    report['closed'] = False
+    try:
+        env.close()
+        report['closed'] = True
+    finally:
+        report['episode_outcome'] = report['result']
+        report['uninterrupted'] = (report['closed'] and report.get('halt') is True
+                                   and report['result'] == 'terminal' and not report.get('source_interruptions'))
+        if not report['closed'] or not report.get('halt'):
+            report['result'] = 'failed'
+        try:
+            report['transport'] = env.transport.diagnostics()
+            report['metrics'] = env.metrics()
+            report['trace'] = env.capture.diagnostic_trace_snapshot()
+        except Exception:
+            report['diagnostics_unavailable'] = True
+        (output / 'report.json').write_text(json.dumps(report, allow_nan=False) + '\n')
+    env.save_failure_frames(output / 'failure-frames')
 
 
 def main():
@@ -181,7 +256,6 @@ def main():
         finally:
             try:
                 env.halt()
-                report['halt'] = True
                 stopped = env.capture.latest()
                 if stopped.reading.state == 'terminal':
                     deadline = time.monotonic() + 2
@@ -190,19 +264,17 @@ def main():
                 report['stopped'] = stopped.reading.terminal_reason or stopped.reading.state
                 if report['result'] == 'terminal' and stopped.reading.state != 'terminal':
                     raise ValueError('unverified result screen')
+                report['halt'] = True
             finally:
                 try:
-                    env.close()
+                    close_and_report(env, args.output, report)
                 finally:
                     if restore_gc:
                         gc.enable()
-                report['metrics'] = env.metrics()
-                report['trace'] = env.capture.diagnostic_trace_snapshot()
-                (args.output / 'report.json').write_text(json.dumps(report, allow_nan=False) + '\n')
-                env.save_failure_frames(args.output / 'failure-frames')
                 if stopped is not None and stopped.diagnostic_pixels is not None:
                     Image.fromarray(stopped.diagnostic_pixels).save(args.output / 'stopped.png')
-    print(report['result'], report['maximum_m'], 'm', report['stopped'])
+    print(report['result'], report['maximum_m'], 'm', report['stopped'],
+          'interruptions:', len(report.get('source_interruptions', [])))
 
 
 if __name__ == '__main__':

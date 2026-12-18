@@ -63,3 +63,11 @@ The command requires the `fast` extra and Apple BNNS. The profile selects visual
 The local audit is `artifacts/tt-best/audit.csv`. Seven of 15 attempts reach a game result. Two of those fail the stop check before calibration of the new result screens. Eight attempts stop on timing or transport errors. The last race has no expired actions or source sequence gaps. The longest action interval is 169.3 ms. No unknown frame reaches inference. The final trace retains 1,325 of the 1,391 decision frames. All 95 retained unknown frames follow the terminal. The script now logs each inference separately from the bounded capture trace.
 
 The final screenshot is `artifacts/tt-best/15-driver/stopped.png`. The local checkpoint SHA-256 is `427ecdfd8cb47cd3b31af7f3c032fd99364f824fb2fbf3efab0c8616a39ac923`.
+
+## Source interruptions and the hill trial
+
+The game shows 1,191 m in `artifacts/tt-hill/result03.png`. This trial uses an experimental front-wheel contact rule. The driver loses its release acknowledgement before it saves the log. A separate release succeeds. Do not count this result as an uninterrupted run or attribute it to the model alone.
+
+The frozen driver can start a new decision segment after one isolated capture gap. It requires a confirmed release and four new gameplay frames after release. It checks the new distance against the last trusted distance. It awards no progress across the gap. It records interrupted commands under `source_interruptions`, not `actions`. An interrupted run is not a clean benchmark. PPO still discards the entire failed rollout.
+
+`maximum_m` is the maximum observed odometer value, not a score for controlled travel. Each gap records `uncredited_delta_m`. Exclude runs with `uninterrupted=false` from distance comparisons. Check `episode_outcome` for the game outcome before cleanup. A failed cleanup preserves the decision log but does not permit image export.

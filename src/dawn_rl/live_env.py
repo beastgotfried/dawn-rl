@@ -30,6 +30,15 @@ class LiveTimingError(LiveEnvironmentError):
     """A missed live deadline; retry only after a confirmed halt and reset."""
 
 
+class GameplayGap(LiveEnvironmentError):
+    """One source gap interrupted an acknowledged action between gameplay frames."""
+
+    def __init__(self, sample, receipt):
+        super().__init__('invalid screen or source gap during an action')
+        self.sample = sample
+        self.receipt = receipt
+
+
 class TerminalBeforeDispatch(RuntimeError):
     """A verified terminal extends the preceding action; no new input ran."""
 
@@ -1408,6 +1417,11 @@ class LiveRaceEnv:
                 raise LiveTimingError("held-action lease expired before the outcome observation")
             terminal = sample.reading.state == "terminal"
             if sample.invalidations != previous.invalidations:
+                if (sample.reading.state == 'gameplay'
+                        and sample.invalidations == previous.invalidations + 1
+                        and sample.generation == previous.generation + 1
+                        and sample.captured_at - previous.captured_at > self.timing.max_history_gap_seconds):
+                    raise GameplayGap(sample, receipt)
                 raise LiveEnvironmentError("invalid screen or source gap during an action")
             if not terminal and (sample.reading.state != "gameplay"
                                  or sample.generation != previous.generation or sample.valid_frames != 4):

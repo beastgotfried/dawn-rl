@@ -31,8 +31,10 @@ def test_no_inference_on_other_screens(state):
 def test_stale_and_incomplete_histories_cannot_run_inference():
     with pytest.raises(ValueError, match='history'):
         choose_action(decision(count=3), {}, None, PitchAssist(), 100.01, .04)
+    stale = decision()
+    stale.frame_sequence_ids = (6, 8, 10, 12)
     with pytest.raises(ValueError, match='stale'):
-        choose_action(decision(), {}, None, PitchAssist(), 100.05, .04)
+        choose_action(stale, {}, None, PitchAssist(), 100.05, .04)
 
 
 def test_intervening_unknown_blocks_inference_before_dispatch():
@@ -57,7 +59,7 @@ def test_good_decision_retains_evidence_without_the_capture_trace(monkeypatch):
                           timing=SimpleNamespace(max_frame_age_seconds=.04),
                           reset=lambda: ({}, {'distance_m': 0, 'source_sequence_id': 12}),
                           capture=SimpleNamespace(latest=lambda **kwargs: sample),
-                          step=lambda action: ({}, -5, True, False, {'distance_m': None,
+                          step=lambda action, *, release_on_history_loss: ({}, -5, True, False, {'distance_m': None,
                                                 'source_age_at_schedule_ms': 12, 'lease_expirations': 0}))
     report = {'actions': [], 'inferences': []}
     drive(env, runner, report)
@@ -66,7 +68,8 @@ def test_good_decision_retains_evidence_without_the_capture_trace(monkeypatch):
                                      'history': (6, 8, 10, 12)}]
     assert report['actions'][0]['action'] == HCRAction.ACCELERATE
 
-    def terminal_before_dispatch(action):
+    def terminal_before_dispatch(action, *, release_on_history_loss):
+        assert release_on_history_loss is True
         raise TerminalBeforeDispatch(-5, {'distance_m': None})
 
     env.step = terminal_before_dispatch

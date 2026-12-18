@@ -80,8 +80,9 @@ def choose_action(sample, images, runner, assist, now, max_age):
     reading = sample.reading
     if reading.state != 'gameplay' or not .9 <= reading.state_confidence <= 1:
         raise ValueError('inference requires verified gameplay')
-    if sample.valid_frames != 4:
-        raise ValueError('incomplete scene history')
+    if sample.valid_frames != 4 or len(getattr(sample, 'frame_sequence_ids', ())) != 4:
+        raise ValueError('inference requires four distinct history frames')
+
     if not 0 <= now - sample.captured_at < max_age:
         raise ValueError('stale input')
     logits, value = runner.forward_numpy(images)
@@ -160,7 +161,7 @@ def drive(env, runner, report):
                                      'confidence': sample.reading.state_confidence,
                                      'history': sample.frame_sequence_ids})
         try:
-            images, _, terminal, truncated, info = env.step(action)
+            images, _, terminal, truncated, info = env.step(action, release_on_history_loss=True)
         except GameplayGap as exc:
             gaps = report.setdefault('source_interruptions', [])
             if len(gaps) >= 3:
@@ -233,7 +234,7 @@ def main():
     config = LiveEnvConfig(**cfg['environment'])
     if trainer.model.config.observation_shapes != {
         'screen': (12, 72, 160), 'fuel': (3, 16, 96), 'rpm': (3, 48, 64),
-    } or timing.control_hz != 10:
+    } or timing.control_hz != 10 or timing.history_hz not in (15, 30):
         parser.error('expected a visual-only 10 Hz Trophy Truck checkpoint and profile')
     visual = VisualRewardShaper(VisualRewardConfig(**cfg['visual_reward']))
     if args.authorization_file.stat().st_size > 16384:

@@ -1278,7 +1278,7 @@ class LiveRaceEnv:
     def step_with_outcome_callback(self, action, callback):
         return self.step(action, outcome_callback=callback)
 
-    def step(self, action, *, outcome_callback=None):
+    def step(self, action, *, outcome_callback=None, release_on_history_loss=False):
         if not isinstance(action, HCRAction):
             raise ValueError("action must be HCRAction")
         previous = self._decision
@@ -1392,6 +1392,9 @@ class LiveRaceEnv:
                             and sample.generation == previous.generation
                             and sample.invalidations == previous.invalidations
                             and sample.valid_frames < 4):
+                        # A frozen driver can discard this action and coast while it rebuilds history.
+                        if release_on_history_loss and sample.valid_frames == 1:
+                            raise GameplayGap(sample, receipt)
                         # A brief source hole below the discontinuity limit
                         # can leave one history target without a real frame.
                         # A later native head may regain four genuine slots.

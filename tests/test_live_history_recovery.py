@@ -78,6 +78,31 @@ def test_only_an_isolated_source_gap_is_distinct_from_an_invalid_screen(
     assert env.transport.releases == 1 and env._decision is None
 
 
+def test_frozen_driver_releases_before_unready_history_exhausts_lease(clocked_env):
+    env, now, snapshot = clocked_env
+    env.timing = TimingConfig(capture_hz=60, history_hz=30, control_hz=10,
+                              max_frame_age_seconds=.04, max_action_age_seconds=.2)
+    env._next_tick = 100.1
+    previous = env._decision
+    calls = []
+
+    def latest(*, after_sequence=-1, timeout=.25):
+        if after_sequence < 0:
+            return previous
+        calls.append(after_sequence)
+        now[0] = 100.131
+        return replace(snapshot(7, 100.115), valid_frames=1)
+
+    env.capture.latest = latest
+    with pytest.raises(GameplayGap) as failure:
+        env.step(HCRAction.ACCELERATE, release_on_history_loss=True)
+    assert calls == [previous.sequence_id]
+    assert failure.value.sample.sequence_id == 7
+    assert now[0] < previous.captured_at + .2
+    assert env._decision is None and env.transport.releases == 1
+    assert env.reward.previous == 1
+
+
 def test_real_frame_hole_recovers_inside_original_lease(clocked_env):
     env, now, snapshot = clocked_env
     builder = FreshHeadHudObservationBuilder(CALIBRATION, history_hz=30)

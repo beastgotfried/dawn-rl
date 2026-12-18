@@ -1350,6 +1350,20 @@ class LiveRaceEnv:
                     raise LiveTimingError("no post-action observation before the control/lease deadline")
                 sample = self.capture.latest(after_sequence=after_sequence, timeout=remaining)
                 observed_at = time.monotonic()
+                # A newer screen supersedes gameplay. Even a timeout ages the fallback frame.
+                if (phase_lock_active and sample.reading.state == "gameplay"
+                        and sample.generation == previous.generation
+                        and sample.invalidations == previous.invalidations
+                        and sample.captured_at > accepted_at
+                        and observed_at - sample.published_at > 0.65 * source_period
+                        and sample.captured_at - previous.captured_at < control_period - 0.5 * source_period):
+                    peek_budget = min(0.006, outcome_deadline - observed_at - 0.005)
+                    if peek_budget > 0.0005:
+                        try:
+                            sample = self.capture.latest(after_sequence=sample.sequence_id, timeout=peek_budget)
+                        except LiveTimingError:
+                            pass
+                        observed_at = time.monotonic()
                 if observed_at >= outcome_deadline:
                     self._trace_selection(sample, observed_at, accepted_at, outcome_deadline,
                                           expires_at, "deadline_rejected")
@@ -1365,32 +1379,6 @@ class LiveRaceEnv:
                     selection_age = min(selection_age, self.config.max_visual_selection_age_seconds)
                 if (sample.captured_at > accepted_at
                         and 0 <= age < selection_age):
-                    # Stall-proof phase-locked fresh-frame selection: at 60 Hz capture /
-                    # 20 Hz control, if wakeup landed just before the 3rd 60 Hz frame,
-                    # peek up to 6 ms for the imminent fresh frame, falling back cleanly
-                    # to this already-valid sample if the emulator hiccups.
-                    if (phase_lock_active
-                            and sample.reading.state == "gameplay"
-                            and (observed_at - sample.published_at) > 0.65 * source_period
-                            and (sample.captured_at - previous.captured_at) < (control_period - 0.5 * source_period)):
-                        peek_budget = min(0.006, outcome_deadline - observed_at - 0.005)
-                        if peek_budget > 0.0005:
-                            try:
-                                fresher = self.capture.latest(
-                                    after_sequence=sample.sequence_id, timeout=peek_budget,
-                                )
-                                fresher_obs = time.monotonic()
-                                fresher_age = fresher_obs - fresher.captured_at
-                                if (fresher_obs < outcome_deadline
-                                        and fresher.captured_at > accepted_at
-                                        and 0 <= fresher_age < selection_age
-                                        and fresher.reading.state == "gameplay"
-                                        and fresher.generation == previous.generation
-                                        and fresher.invalidations == previous.invalidations
-                                        and fresher.valid_frames == 4):
-                                    sample, observed_at, age = fresher, fresher_obs, fresher_age
-                            except LiveTimingError:
-                                pass
                     if (sample.reading.state == "gameplay"
                             and sample.generation == previous.generation
                             and sample.invalidations == previous.invalidations

@@ -11,6 +11,47 @@ from dawn_rl.realtime import TimingConfig
 from test_live_env import CALIBRATION, clocked_env  # Shared deterministic clock fixture.
 
 
+@pytest.mark.parametrize('outcome', ['timeout', 'unknown', 'terminal'])
+def test_peek_cannot_reuse_stale_or_invalidated_gameplay(clocked_env, outcome):
+    env, now, snapshot = clocked_env
+    env.timing = TimingConfig(capture_hz=60, history_hz=30, control_hz=10,
+                              max_frame_age_seconds=.04, max_action_age_seconds=.2)
+    env._next_tick = 100.1
+    calls = []
+
+    def latest(*, after_sequence=-1, timeout=.25):
+        if after_sequence < 0:
+            return env.capture.sample
+        calls.append((after_sequence, now[0] + timeout))
+        if len(calls) == 1:
+            return snapshot(2, 100.064)
+        if len(calls) == 2:
+            if outcome == 'timeout':
+                now[0] += timeout
+                raise LiveTimingError('continuous frame stream timed out')
+            now[0] += .002
+            frame = replace(snapshot(3, 100.092), valid_frames=0, generation=2,
+                            invalidations=int(outcome == 'unknown'))
+            frame.reading.state = outcome
+            frame.reading.distance_m = None
+            return frame
+        now[0] = 100.115
+        return snapshot(4, 100.089)
+
+    env.capture.latest = latest
+    if outcome == 'unknown':
+        with pytest.raises(LiveEnvironmentError, match='invalid screen'):
+            env.step(HCRAction.ACCELERATE)
+        assert env.transport.releases == 1
+    else:
+        _, _, terminal, _, info = env.step(HCRAction.ACCELERATE)
+        assert terminal == (outcome == 'terminal')
+        assert info['source_sequence_id'] == (3 if terminal else 4)
+        assert info['action_lease_expires_at'] == pytest.approx(100.18)
+    assert len(env.transport.applied) == 1
+    assert all(deadline <= 100.18 for _, deadline in calls)
+
+
 def test_real_frame_hole_recovers_inside_original_lease(clocked_env):
     env, now, snapshot = clocked_env
     builder = FreshHeadHudObservationBuilder(CALIBRATION, history_hz=30)

@@ -450,6 +450,7 @@ class RaceCapture:
         self._last_gameplay_capture: float | None = None
         self._metrics = deque(maxlen=18000)
         self._recent_frames = deque(maxlen=32)
+        self.recent_unknowns: tuple[RaceSnapshot, ...] = ()
         self._diagnostic_frames = deque(maxlen=8192) if diagnostic_trace else None
         self._diagnostic_frame_total = 0
         self._thread_qos: dict[str, int] = {}
@@ -606,6 +607,8 @@ class RaceCapture:
                                            self._latest.grpc_deserialize_cpu_seconds,
                                            self._latest.grpc_next_started_at,
                                            self._latest.grpc_iterator_returned_at)))
+                    if reading.state == "unknown":
+                        self.recent_unknowns = (*self.recent_unknowns[-1:], self._latest)
                     metadata = _snapshot_metadata(self._latest)
                     self._recent_frames.append(metadata)
                     if self._diagnostic_frames is not None:
@@ -1621,7 +1624,13 @@ class LiveRaceEnv:
             return
         retained = []
         try:
-            for role in ("previous", "current", "halt_entry", "halt_menu_frame"):
+            # The source can leave and return to gameplay between two decisions.
+            previous, current = samples.get("previous"), samples.get("current")
+            if previous is not None and current is not None and "halt_entry" not in samples:
+                for i, frame in enumerate(getattr(self.capture, "recent_unknowns", ())):
+                    if previous.sequence_id < frame.sequence_id < current.sequence_id:
+                        samples[f"unknown_{i}"] = frame
+            for role in ("previous", "current", "halt_entry", "halt_menu_frame", "unknown_0", "unknown_1"):
                 sample = samples.get(role)
                 pixels = getattr(sample, "diagnostic_pixels", None)
                 if (isinstance(pixels, np.ndarray) and pixels.dtype == np.uint8

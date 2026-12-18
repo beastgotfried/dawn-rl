@@ -107,6 +107,27 @@ def test_failure_pixels_survive_release_and_only_export_after_cleanup(clocked_en
     assert "diagnostic_pixels" not in json.dumps(env.diagnostics())
 
 
+def test_failure_exports_unknown_frames_between_gameplay_decisions(
+        clocked_env, run_capture_synchronously, tmp_path):
+    env, _, snapshot = clocked_env
+    capture, _ = run_capture_synchronously(
+        [100.0 + i / 30 for i in range(6)],
+        states=['unknown', 'gameplay', 'unknown', 'unknown', 'gameplay', 'gameplay'])
+    env.capture = capture
+    env._latch_step_failure(snapshot(1, 100.03), capture._latest, HCRAction.ACCELERATE,
+                            LiveEnvironmentError('invalid screen or source gap during an action'))
+    capture.close = lambda: None
+    env.transport.close = lambda: None
+    env.close()
+    directory = tmp_path / 'evidence'
+    frames = env.save_failure_frames(directory)['frames']
+    unknown = [row for row in frames if row['metadata']['state'] == 'unknown']
+    assert [row['metadata']['sequence_id'] for row in unknown] == [2, 3]
+    for row in unknown:
+        with Image.open(directory / row['file']) as image:
+            assert image.getpixel((0, 0))[2] == row['metadata']['sequence_id']
+
+
 def test_failed_cleanup_never_permits_image_export(clocked_env, tmp_path):
     env, _, _ = clocked_env
     env.capture.close = lambda: None

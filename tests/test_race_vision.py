@@ -227,7 +227,7 @@ def test_trophy_truck_1711_lifecycle_and_missing_anchors():
     vision = RaceVision(RaceCalibration.load(root / config["race_calibration"]))
     # Each tile retains the original HUD pixels at native capture coordinates.
     with Image.open(Path(__file__).with_name("hcr1_1711_patches.png")) as image:
-        tiles = np.split(np.array(image), 10)
+        tiles = np.split(np.array(image), 12)
     expected = [
         ("menu", None, None),  # Trophy Truck
         ("menu", None, None),  # Countryside
@@ -239,6 +239,8 @@ def test_trophy_truck_1711_lifecycle_and_missing_anchors():
         ("terminal", None, "driver_down"),
         ("terminal", None, "out_of_fuel"),
         ("bonus", None, None),
+        ("terminal", None, "terminal"),  # Driver down and out of fuel
+        ("terminal", None, "driver_down"),  # Record crown
     ]
     for frame, target in zip(tiles, expected, strict=True):
         result = vision.analyze(frame)
@@ -246,7 +248,8 @@ def test_trophy_truck_1711_lifecycle_and_missing_anchors():
         assert result.state_confidence >= 0.9
 
     for index, box in [(0, (830, 402, 970, 480)), (4, (110, 0, 155, 40)),
-                       (7, (640, 120, 692, 173)), (9, (797, 76, 835, 114))]:
+                       (7, (640, 120, 692, 173)), (9, (797, 76, 835, 114)),
+                       (10, (747, 61, 975, 111)), (11, (640, 120, 692, 173))]:
         left, top, right, bottom = box
         tiles[index][top:bottom, left:right] = 0
         assert vision.analyze(tiles[index]).state == "unknown"

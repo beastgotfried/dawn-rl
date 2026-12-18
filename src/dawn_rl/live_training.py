@@ -30,7 +30,7 @@ import torch
 from .fast_inference import get_or_sync_onnx_runner
 from .hcr import HCRAction
 from .fuel_vision import FULL_TOPUP_MINIMUM_FRACTION, FULL_TOPUP_MINIMUM_INCREASE
-from .live_env import LiveEnvironmentError, LiveTimingError, TerminalBeforeDispatch
+from .live_env import LiveEnvironmentError, LiveRaceEnv, LiveTimingError, TerminalBeforeDispatch
 from .ppo import PPOTrainer, RolloutBatch
 from .telemetry import DrivingTelemetryTracker, SUPPORTED_TELEMETRY_DIMS, TELEMETRY_DIM
 from .race_vision import RewardUnavailable
@@ -1011,6 +1011,8 @@ def _collect_rollout(
             raise CollectionCancelled("collection cancelled; pending rollout discarded")
 
     def check_observation(info: dict):
+        if ("game_state" in info or isinstance(env, LiveRaceEnv)) and info.get("game_state") != "gameplay":
+            raise CollectionError("inference requires verified gameplay")
         if "observation_captured_at" not in info:
             return  # Non-device test adapters may omit provenance metadata.
         try:

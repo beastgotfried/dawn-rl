@@ -768,6 +768,17 @@ def test_source_age_is_checked_before_inference(trainer, monkeypatch, maximum, a
     assert failed.value.halt_confirmed and failed.value.discarded_steps == 0
 
 
+@pytest.mark.parametrize('state', ['unknown', 'paused', 'menu', 'terminal', None])
+def test_non_gameplay_never_reaches_inference(trainer, monkeypatch, state):
+    env = FakeRace(trainer)
+    env.reset = lambda: (env.observation(), {'game_state': state, 'history_valid_frames': 4})
+    monkeypatch.setattr(trainer.model, 'get_action_and_value',
+                        lambda *a, **kw: pytest.fail('unverified input reached the model'))
+    with pytest.raises(CollectionError, match='verified gameplay'):
+        collect_rollout(trainer, env)
+    assert env.halted and not env.actions
+
+
 def test_deferred_progress_remains_explicit_in_rollout_and_audit(trainer):
     env = FakeRace(trainer, length=2)
     original_step = env.step

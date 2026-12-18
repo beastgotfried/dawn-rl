@@ -43,3 +43,23 @@ The first training launch discards 141 steps after a time error. The second coll
 The original three-second stall rule misses the 580 m bridge stall because accepted pose samples break into short groups. The Trophy Truck profile now requires a measured angle of at least 135° in either direction and unchanged trusted distance for 0.4 s. The cost is one unit per additional second with a two-unit episode cap. Replay changes the stall cost at 580 m from zero to 0.8 units. It changes the cost at 283 m from 0.09 to 2 units. Motion or missing measurements reset the timer.
 
 The next launch passes 100 validation transitions. It collects 290 transitions at 10 Hz with a maximum action interval of 102.7 ms. Policy 165 reaches 411 m during collection. The KL limit stops optimization after 96 distinct rows and three optimizer steps. The new checkpoint is `artifacts/hcr1-trophy-166b/checkpoint-latest.pt`. This rollout has no stall penalty. It does not establish a bridge improvement for policy 166.
+
+## Policy 166 with pitch assistance
+
+The game confirms **1,088 m** on attempt 15. The truck overturns on a bridge and runs out of fuel. This is a hybrid result, not a model-only result. Pitch assistance changes 668 of 1,391 commands. It uses the orange body angle, its rate of change and recent measured speed. It does not update the model.
+
+Run the session probe above before a race. Supply the local policy 166 checkpoint and the bound menu command. Use a new output directory.
+
+```sh
+PYTHONPATH=src .venv/bin/python scripts/drive_trophy_truck.py \
+  --config artifacts/trophy-session.json \
+  --checkpoint artifacts/hcr1-trophy-166b/checkpoint-latest.pt \
+  --authorization-file "$AUTH_FILE" --menu-command "$MENU_COMMAND" \
+  --output artifacts/trophy-race-01
+```
+
+The command requires the `fast` extra and Apple BNNS. The profile selects visual inputs younger than 25 ms. The clock mapper subtracts the full 8 ms drift budget from each source timestamp. The 40 ms frame limit and 200 ms action limit remain in force.
+
+The local audit is `artifacts/tt-best/audit.csv`. Seven of 15 attempts reach a game result. Two of those fail the stop check before calibration of the new result screens. Eight attempts stop on timing or transport errors. The last race has no expired actions or source sequence gaps. The longest action interval is 169.3 ms. No unknown frame reaches inference. The final trace retains 1,325 of the 1,391 decision frames. All 95 retained unknown frames follow the terminal. The script now logs each inference separately from the bounded capture trace.
+
+The final screenshot is `artifacts/tt-best/15-driver/stopped.png`. The local checkpoint SHA-256 is `427ecdfd8cb47cd3b31af7f3c032fd99364f824fb2fbf3efab0c8616a39ac923`.

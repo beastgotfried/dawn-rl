@@ -24,9 +24,8 @@ OLD_CONFIG = ROOT / "configs/hcr-live-10hz-visual-v4.json"
 
 
 def failure_evidence():
-    error = json.loads((RUN / 'launch-error.json').read_text())
-    profile = json.loads((RUN / 'runtime-profile.json').read_text())
-    return error, error['environment_diagnostics'], profile
+    # The tracked timeline preserves the original timestamps without the private run logs.
+    return json.loads((RUN / 'failure-timeline-analysis.json').read_text())
 
 
 def set_profile(env, maximum=.25):
@@ -37,17 +36,17 @@ def set_profile(env, maximum=.25):
 
 def actual_pre_dispatch(clocked_env, maximum):
     env, now, snapshot = clocked_env
-    _, failure, _ = failure_evidence()
+    path = failure_evidence()['critical_path']
     set_profile(env, maximum)
-    original_source = failure['held_until']-.2
-    env._decision = snapshot(failure['previous']['sequence_id'], failure['previous']['captured_at'])
-    env.capture.sample = snapshot(failure['current']['sequence_id'], failure['current']['captured_at'])
+    previous, current = path['selected_policy_frame'], path['current_pre_dispatch_frame']
+    env._decision = snapshot(previous['sequence_id'], previous['captured_at'])
+    env.capture.sample = snapshot(current['sequence_id'], current['captured_at'])
     env.reward.reset(env._decision.reading, env._decision.captured_at)
-    env._episode_started = failure['failed_at']-1
-    env._next_tick = failure['next_control_tick']
+    env._episode_started = path['failure_latched_at']-1
+    env._next_tick = path['next_control_tick']
     env._held_action = HCRAction.ACCELERATE
-    env._held_until = original_source+maximum
-    now[0] = failure['failed_at']
+    env._held_until = path['prior_lease_origin_frame']['captured_at']+maximum
+    now[0] = path['failure_latched_at']
     return env, now, snapshot
 
 
@@ -66,21 +65,24 @@ def test_candidate_changes_exactly_two_lease_settings():
 
 
 def test_recorded024_failure_remains_failure_with_no_invented_learning():
-    error, failure, profile = failure_evidence()
-    assert error['status'] == 'failed' and error['training_started'] is False
+    timeline = failure_evidence()
+    error, path = timeline['failure'], timeline['critical_path']
+    assert timeline['kind'] == 'read_only_startup_lease_failure_timeline'
+    assert error['training_started'] is False and not error['checkpoint_files_present']
     assert error['collection_failure']['completed_partial_steps'] == 13
     assert error['diagnostic'] == 'previous held-action lease expired between decisions'
     assert all(not (RUN / name).exists() for name in
         ('status.json', 'events.jsonl', 'checkpoint-initial.pt', 'checkpoint-latest.pt'))
-    start, end = profile['inference'][-1]
+    start, end = path['policy_inference']
     assert (end-start)*1000 == pytest.approx(41.99425, abs=.00001)
-    assert (failure['held_until']-end)*1000 == pytest.approx(.77585367, abs=.00001)
-    assert failure['held_until'] < failure['failed_at'] < failure['next_control_tick']
-    assert 0 < start-failure['previous']['captured_at'] < .08
+    assert path['held_until'] == path['prior_lease_origin_frame']['captured_at'] + .2
+    assert (path['held_until']-end)*1000 == pytest.approx(.77585367, abs=.00001)
+    assert path['held_until'] < path['failure_latched_at'] < path['next_control_tick']
+    assert 0 < start-path['selected_policy_frame']['captured_at'] < .08
     # Projection of unchanged recorded work only: no inference/ACK was rerun.
-    proposed_old_lease = failure['held_until']+.05
-    assert (proposed_old_lease-failure['failed_at'])*1000 == pytest.approx(49.82610365, abs=.00001)
-    assert proposed_old_lease > failure['next_control_tick']
+    proposed_old_lease = path['held_until']+.05
+    assert (proposed_old_lease-path['failure_latched_at'])*1000 == pytest.approx(49.82610365, abs=.00001)
+    assert proposed_old_lease > path['next_control_tick']
 
 
 def test_original200ms_guard_still_rejects_recorded_expiry(clocked_env):

@@ -219,6 +219,39 @@ def test_vehicle_calibration_handles_trophy_truck_hud_and_paused_state():
         assert reading.state_confidence >= 0.99
 
 
+def test_trophy_truck_1711_lifecycle_and_missing_anchors():
+    from dawn_rl.live_cli import read_configuration
+
+    root = Path(__file__).parents[1]
+    config = read_configuration(root / "configs/hcr-live-10hz-trophy-truck-1711.json")
+    vision = RaceVision(RaceCalibration.load(root / config["race_calibration"]))
+    # Each tile retains the original HUD pixels at native capture coordinates.
+    with Image.open(Path(__file__).with_name("hcr1_1711_patches.png")) as image:
+        tiles = np.split(np.array(image), 10)
+    expected = [
+        ("menu", None, None),  # Trophy Truck
+        ("menu", None, None),  # Countryside
+        ("menu", None, None),  # Tune
+        ("gameplay", 0, None),
+        ("gameplay", 239, None),
+        ("paused", None, None),
+        ("terminal", None, "revive_prompt"),
+        ("terminal", None, "driver_down"),
+        ("terminal", None, "out_of_fuel"),
+        ("bonus", None, None),
+    ]
+    for frame, target in zip(tiles, expected, strict=True):
+        result = vision.analyze(frame)
+        assert (result.state, result.distance_m, result.terminal_reason) == target
+        assert result.state_confidence >= 0.9
+
+    for index, box in [(0, (830, 402, 970, 480)), (4, (110, 0, 155, 40)),
+                       (7, (640, 120, 692, 173)), (9, (797, 76, 835, 114))]:
+        left, top, right, bottom = box
+        tiles[index][top:bottom, left:right] = 0
+        assert vision.analyze(tiles[index]).state == "unknown"
+
+
 def test_calibration_round_trip_and_readiness(tmp_path, simple_calibration):
     cal, frame = simple_calibration
     path = cal.save(tmp_path / "calibration.json")

@@ -262,11 +262,11 @@ def fake_cli_launch(tmp_path, monkeypatch, *, fail_start=False, fail_close=False
         "training_started": False, "scope": "synthetic_cli_test",
     })
 
-    class FakeModel:
+    class FakeModel(torch.nn.Module):
         config = SimpleNamespace(observation_shapes={"screen": (1, 1, 1), "fuel": (1, 1, 1), "rpm": (1, 1, 1)})
         sampled_warmups = 0
 
-        def __call__(self, _):
+        def forward(self, _):
             return None
 
         def get_action_and_value(self, _, *, deterministic):

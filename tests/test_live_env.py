@@ -211,6 +211,24 @@ def live():
         env.close()
 
 
+def test_reset_refuses_promotion_without_verified_regular_start():
+    class PromotionVision(Vision):
+        def analyze(self, pixels):
+            result = super().analyze(pixels)
+            result.state = "promotion"
+            return result
+
+    controls = RaceControls(start_regular=None)
+    transport = Transport()
+    env = LiveRaceEnv(transport, PromotionVision(), Reward(), CALIBRATION, controls=controls)
+    try:
+        with pytest.raises(LiveEnvironmentError, match="promotion reset position"):
+            env.reset()
+        assert not any(event[0] == "tap" for event in transport.events)
+    finally:
+        env.close()
+
+
 def test_reset_enters_race_from_menu_and_waits_for_four_real_frames(live):
     env, transport = live
     obs, info = env.reset()

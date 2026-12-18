@@ -59,7 +59,7 @@ class RaceControls:
     """Verified original-display coordinates, independent of stream resolution."""
 
     start: tuple[int, int] = (1798, 730)
-    start_regular: tuple[int, int] = (1260, 930)
+    start_regular: tuple[int, int] | None = (1260, 930)
     pause: tuple[int, int] = (2234, 80)
     restart: tuple[int, int] = (1260, 470)
     terminal_restart: tuple[int, int] | None = None
@@ -68,7 +68,7 @@ class RaceControls:
 
     def __post_init__(self):
         for name, point in vars(self).items():
-            if point is None and name in {"terminal_restart", "bonus_dismiss", "revive_dismiss"}:
+            if point is None and name in {"start_regular", "terminal_restart", "bonus_dismiss", "revive_dismiss"}:
                 continue
             if (not isinstance(point, (list, tuple)) or len(point) != 2
                     or any(type(value) is not int or value < 0 for value in point)):

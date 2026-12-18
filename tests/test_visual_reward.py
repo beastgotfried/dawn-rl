@@ -1,6 +1,8 @@
 """Visual addends are tested with measured-value stubs, never images or devices."""
 from copy import deepcopy
 from dataclasses import FrozenInstanceError, fields
+import json
+from pathlib import Path
 
 import pytest
 
@@ -91,6 +93,25 @@ def test_stall_charges_only_elapsed_time_after_three_seconds(angle):
     assert h.step(dt=.25) == pytest.approx(-.05 * .25)
     assert h.shaper.last_info['stall_penalty_episode_total'] == pytest.approx(.05 * .375)
     assert h.shaper.last_info['near_vertical_stall_seconds'] == 3.375
+
+
+def test_trophy_truck_penalizes_a_measured_bridge_stall_but_not_forward_progress():
+    profile = Path(__file__).parents[1] / 'configs/hcr-live-10hz-trophy-truck-1711.json'
+    config = VisualRewardConfig(**json.loads(profile.read_text())['visual_reward'])
+    h = Harness(config=config)
+    # The 580 m bridge trace has short groups of accepted angles between pose losses.
+    angles = (162.5, 162.6, 163.0, 163.2, 162.5, 164.6, 164.8, 165.5)
+    for i, angle in enumerate(angles):
+        h.pose.result['body_angle_deg'] = angle
+        assert h.step(dt=.1, distance_m=572 + i) == 0
+    costs = []
+    for angle in angles:
+        h.pose.result['body_angle_deg'] = angle
+        costs.append(h.step(dt=.1, distance_m=580))
+    assert costs[:4] == [0.] * 4
+    assert -config.stall_episode_cap <= sum(costs) < 0
+    h.pose.result['pose_accepted'] = False
+    assert h.step(dt=.1, distance_m=580) == 0
 
 
 def test_grace_boundary_charges_fraction_of_interval_not_whole_interval():

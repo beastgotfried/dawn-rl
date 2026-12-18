@@ -75,10 +75,10 @@
   },
   "visual_reward": {
     "refuel_bonus": 1.0,
-    "stall_cost_per_second": 0.05,
-    "stall_grace_seconds": 3.0,
+    "stall_cost_per_second": 1.0,
+    "stall_grace_seconds": 0.4,
     "stall_episode_cap": 2.0,
-    "near_vertical_degrees": 80.0,
+    "near_vertical_degrees": 135.0,
     "max_sample_gap_seconds": 0.25,
     "pending_refuel_seconds": 4.0
   }

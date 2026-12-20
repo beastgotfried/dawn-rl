@@ -66,6 +66,7 @@ class VisualRewardConfig:
     stable_landing_episode_cap: float = 0.5
     stationary_inversion_seconds: float = 0.0
     uphill_rollback_cost_per_second: float = 0.0
+    rapid_lift_cost_per_second: float = 0.0
 
     def __post_init__(self):
         for name, value in vars(self).items():
@@ -81,6 +82,8 @@ class VisualRewardConfig:
             raise ValueError("driving confirmation grace must be positive")
         if self.uphill_rollback_cost_per_second and (self.pose_detector_version != 2 or self.driving_reward_version != 2):
             raise ValueError('uphill rollback requires Trophy v2 and driving v2')
+        if self.rapid_lift_cost_per_second and (self.pose_detector_version != 2 or self.driving_reward_version != 2):
+            raise ValueError('rapid lift requires Trophy v2 and driving v2')
         if self.stationary_inversion_seconds and (self.stationary_inversion_seconds < 1
                 or self.pose_detector_version != 2 or self.driving_reward_version != 2):
             raise ValueError('stationary inversion requires Trophy v2 and at least one second of evidence')
@@ -469,6 +472,10 @@ class AirBalanceTracker:
         self.break_streak()
 
     def break_streak(self):
+        self._lift_pose = None
+        self._clear_balance()
+
+    def _clear_balance(self):
         self._last_time = None
         self._last_angle = None
         self._last_clearance = None
@@ -482,6 +489,31 @@ class AirBalanceTracker:
             return None
         parsed = float(value)
         return parsed if math.isfinite(parsed) else None
+
+    def _rapid_lift_cost(self, angle, ground, timestamp, contiguous, action):
+        # A missing slope breaks the landing history, not the measured pitch rate.
+        previous = self._lift_pose
+        self._lift_pose = (timestamp, angle)
+        if (not contiguous or previous is None or type(action) is not int or action != 1
+                or not 25 <= angle <= 80 or not isinstance(ground, dict)
+                or ground.get('ground_valid') is not True or ground.get('airborne') is not False
+                or ground.get('single_wheel_contact') is not True):
+            return 0.
+        dt = timestamp - previous[0]
+        if not 0 < dt <= self.config.max_sample_gap_seconds or not 90 <= (angle - previous[1]) / dt <= 360:
+            return 0.
+        front = self._finite_opt(ground.get('front_clearance_radii'))
+        rear = self._finite_opt(ground.get('rear_clearance_radii'))
+        if (front is None or rear is None or front <= 2.5 or not -.15 <= rear <= .55
+                or self._finite_opt(ground.get('min_wheel_clearance_radii')) != rear):
+            return 0.
+        under = self._finite_opt(ground.get('terrain_slope_under_deg'))
+        ahead = self._finite_opt(ground.get('terrain_slope_ahead_deg'))
+        if any(slope is not None and slope >= 15 and angle - slope < 12 for slope in (under, ahead)):
+            return 0.
+        if angle < 28 and ((under is not None and under <= -10) or (ahead is not None and ahead <= -14)):
+            return 0.
+        return dt * self.config.rapid_lift_cost_per_second
 
     def observe(self, angle, ground, timestamp, *, contiguous, eligible, action=None):
         cfg = self.config
@@ -509,12 +541,21 @@ class AirBalanceTracker:
         valid_angle = (not isinstance(angle, bool) and isinstance(angle, (int, float))
                        and math.isfinite(angle) and -180.0 <= angle <= 180.0)
         g_valid = isinstance(ground, dict) and ground.get("ground_valid") is True
-        if not valid_time or not valid_angle or not g_valid:
+        if not valid_time or not valid_angle:
             self.break_streak()
             return info
 
         timestamp = float(timestamp)
         angle = float(angle)
+        rapid_cost = 0.
+        if cfg.rapid_lift_cost_per_second:
+            if eligible is not True:
+                self.break_streak()
+                return info
+            rapid_cost = self._rapid_lift_cost(angle, ground, timestamp, contiguous, action)
+        if not g_valid:
+            self._clear_balance()
+            return info
         rear_c = self._finite_opt(ground.get("rear_clearance_radii"))
         front_c = self._finite_opt(ground.get("front_clearance_radii"))
         min_c = self._finite_opt(ground.get("min_wheel_clearance_radii"))
@@ -527,22 +568,27 @@ class AirBalanceTracker:
         s_under = self._finite_opt(ground.get("terrain_slope_under_deg"))
         s_ahead = self._finite_opt(ground.get("terrain_slope_ahead_deg"))
         if min_c is None:
-            self.break_streak()
+            self._clear_balance()
             return info
 
         if cfg.pose_detector_version == 2:
             # A lone tire, or an inverted truck on its roof, cannot establish flight.
             if (rear_c is None or front_c is None or (s_under is None and s_ahead is None)
                     or (min_c >= 0.65 and ground.get('airborne') is not True)):
-                self.break_streak()
+                self._clear_balance()
                 info.update(ground_valid=True, rear_clearance_radii=rear_c, front_clearance_radii=front_c,
                             min_wheel_clearance_radii=min_c, terrain_slope_under_deg=s_under,
                             terrain_slope_ahead_deg=s_ahead)
+                if rapid_cost:
+                    cost = min(rapid_cost, max(0., cfg.air_balance_episode_cap - self.episode_paid))
+                    self.episode_paid += cost
+                    info.update(reward_air_balance=-cost, wheel_lift_throttle_penalty=cost,
+                                air_balance_penalty_episode_total=self.episode_paid)
                 return info
         airborne = bool(ground.get("airborne")) or min_c >= 0.65
         single_wheel = bool(ground.get("single_wheel_contact"))
         if not contiguous:
-            self.break_streak()
+            self._clear_balance()
 
         dt = 0.0
         ang_vel = None
@@ -557,7 +603,7 @@ class AirBalanceTracker:
                 if self._last_clearance is not None:
                     clearance_rate = (min_c - self._last_clearance) / dt
             else:
-                self.break_streak()
+                self._clear_balance()
                 dt = 0.0
 
         # Target slope: blend upcoming landing hill when airborne; use slope
@@ -610,7 +656,8 @@ class AirBalanceTracker:
         touchdown_err = None
         enabled = (cfg.air_balance_cost_per_second > 0.0
                    or cfg.landing_impact_cost_scale > 0.0
-                   or cfg.wheel_lift_throttle_cost_per_second > 0.0)
+                   or cfg.wheel_lift_throttle_cost_per_second > 0.0
+                   or cfg.rapid_lift_cost_per_second > 0.0)
         if eligible and enabled:
             if (airborne or single_wheel) and dt > 0.0 and cfg.air_balance_cost_per_second > 0.0:
                 pitch_excess = max(0.0, min(1.0, (abs(pitch_err) - cfg.air_balance_deadband_deg) / cfg.air_balance_scale_deg))
@@ -659,6 +706,8 @@ class AirBalanceTracker:
                         and (front_c is None or rear_c > front_c + 0.35)):
                     excess = min(1.0, (rear_c - deadband) / scale)
                     wheel_lift_cost = dt * cfg.wheel_lift_throttle_cost_per_second * excess
+
+            wheel_lift_cost = max(wheel_lift_cost, rapid_cost)
 
             if is_touchdown and prev_air_time >= cfg.landing_min_air_seconds and cfg.landing_impact_cost_scale > 0.0:
                 self.touchdown_events += 1
@@ -1064,7 +1113,8 @@ the separately validated, versioned estimators; the UI gate stays external.
             posture_eligible = bool(eligible and trusted_distance and driving["driving_stall_reason"] is None)
         air_enabled = (self.config.air_balance_cost_per_second > 0
                        or self.config.landing_impact_cost_scale > 0
-                       or self.config.wheel_lift_throttle_cost_per_second > 0)
+                       or self.config.wheel_lift_throttle_cost_per_second > 0
+                       or self.config.rapid_lift_cost_per_second > 0)
         topple_eligible = posture_eligible
         if (self.config.driving_reward_version == 2 and air_enabled
                 and isinstance(ground, dict) and ground.get("ground_valid") is True):
@@ -1073,12 +1123,13 @@ the separately validated, versioned estimators; the UI gate stays external.
                                         eligible=topple_eligible))
         air_ground = ground
         if self.config.driving_reward_version == 2:
-            # Never fill a missing terrain measurement with horizontal ground,
-            # or create a landing transition across deferred/ineligible frames.
-            slopes = (ground.get("terrain_slope_under_deg"), ground.get("terrain_slope_ahead_deg")) if isinstance(ground, dict) else ()
-            if (not posture_eligible or not slopes
-                    or not any(type(v) in (int, float) and math.isfinite(v) for v in slopes)):
+            # Only rapid lift can use a wheel pair without a slope. Flight still needs terrain.
+            if not posture_eligible:
                 air_ground = None
+            elif not self.config.rapid_lift_cost_per_second and isinstance(ground, dict):
+                slopes = (ground.get("terrain_slope_under_deg"), ground.get("terrain_slope_ahead_deg"))
+                if not any(type(v) in (int, float) and math.isfinite(v) for v in slopes):
+                    air_ground = None
         info.update(self._air_balance.observe(angle, air_ground, timestamp, contiguous=contiguous,
                                               eligible=posture_eligible, action=action))
         if self.config.driving_reward_version == 2:

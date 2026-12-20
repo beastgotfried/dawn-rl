@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from test_driving_reward_v2 import Harness
+from test_driving_reward_v2 import Harness, _lift_ground
 
 _PATH = Path(__file__).resolve().parents[1] / 'scripts/hcr_monitor/record_monitor_verification.py'
 _SPEC = importlib.util.spec_from_file_location('monitor_driving_audit', _PATH)
@@ -268,3 +268,50 @@ def test_invalid_configuration_fails_closed(field, value):
     cfg['visual_reward'][field] = value
     with pytest.raises(ValueError):
         _MODULE.audit_rewards(rows, cfg)
+
+
+def test_monitor_reconstructs_rapid_lift_from_scalar_evidence_and_rejects_forgery():
+    steps = [
+        dict(angle=15., ground=_lift_ground()),
+        dict(angle=31.6, ground=_lift_ground(rear_clearance_radii=None, min_wheel_clearance_radii=5.,
+                                             single_wheel_contact=False)),
+        dict(angle=49.98, ground=_lift_ground(rear_clearance_radii=.01, min_wheel_clearance_radii=.01,
+                                              front_clearance_radii=5.44)),
+        dict(angle=67.7, ground=_lift_ground(rear_clearance_radii=.2, min_wheel_clearance_radii=.2,
+                                             front_clearance_radii=6.76)),
+    ]
+    rows, cfg = trace(steps, pose_detector_version=2, rapid_lift_cost_per_second=.8,
+                      air_balance_episode_cap=.15)
+    report = verify(rows, cfg)
+    assert report['air_balance_penalty_total'] == pytest.approx(.15)
+    assert rows[1]['wheel_lift_throttle_penalty'] == 0
+    assert rows[2]['wheel_lift_throttle_penalty'] == pytest.approx(.1)
+    assert rows[3]['wheel_lift_throttle_penalty'] == pytest.approx(.05)
+
+    forged = copy.deepcopy(rows)
+    forged[2]['body_angle_deg'] = 31.7
+    forged[2]['reward'] = sum(forged[2].get(k, 0.) for k in _MODULE.AUDIT_COMPONENTS)
+    assert not _MODULE.audit_rewards(forged, cfg)['passed']
+
+    forged = copy.deepcopy(rows)
+    forged[2]['wheel_lift_throttle_penalty'] = 0.
+    forged[2]['reward_air_balance'] = 0.
+    forged[2]['reward'] = sum(forged[2].get(k, 0.) for k in _MODULE.AUDIT_COMPONENTS)
+    assert not _MODULE.audit_rewards(forged, cfg)['passed']
+
+
+def test_monitor_rapid_lift_continuity_and_configuration_gate():
+    rows, cfg = trace([
+        dict(angle=15., ground=_lift_ground()),
+        dict(angle=40., ground=_lift_ground(), generation=2),
+        dict(angle=55., ground=_lift_ground(), generation=2),
+        dict(angle=70., ground=_lift_ground(terrain_slope_under_deg=85.), generation=2),
+    ], pose_detector_version=2, rapid_lift_cost_per_second=.5)
+    verify(rows, cfg)
+    assert rows[1]['wheel_lift_throttle_penalty'] == 0
+    assert rows[2]['wheel_lift_throttle_penalty'] == pytest.approx(.0625)
+    assert rows[3]['wheel_lift_throttle_penalty'] == 0
+
+    with pytest.raises(ValueError):
+        trace([dict(angle=15., action=1), dict(angle=40., action=1)],
+              rapid_lift_cost_per_second=.5)

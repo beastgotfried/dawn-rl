@@ -334,3 +334,57 @@ def test_late_terminal_preserves_air_cost_and_its_ground_provenance():
     assert provenance['reward_air_balance'] == before['reward_air_balance']
     assert row['audit']['terminal_extension_components']['reward_air_balance'] == 0
     assert sum(row['audit'][name] for name in COMPONENTS) == pytest.approx(row['rewards'])
+
+
+def _lift_ground(**changes):
+    ground = dict(ground_valid=True, airborne=False, single_wheel_contact=True,
+                  rear_clearance_radii=.1, front_clearance_radii=5.,
+                  min_wheel_clearance_radii=.1, terrain_slope_under_deg=None,
+                  terrain_slope_ahead_deg=None)
+    return {**ground, **changes}
+
+
+def test_rapid_lift_keeps_pose_but_never_infers_wheels_or_slope():
+    h = Harness(pose_detector_version=2, rapid_lift_cost_per_second=.8)
+    h.pose['ground'] = _lift_ground(rear_clearance_radii=None, min_wheel_clearance_radii=5.,
+                                    single_wheel_contact=False)
+    h.step(angle=15.)
+    assert h.step(angle=31.6) == 0
+    h.pose['ground'] = _lift_ground()
+    assert h.step(angle=49.98) == pytest.approx(-.1)
+    assert h.info['wheel_lift_throttle_penalty'] == pytest.approx(.1)
+    assert h.info['air_balance_phase'] == 'unknown'
+    assert h.info['pitch_vs_terrain_deg'] is None
+    assert h.step(angle=67.7) == pytest.approx(-.1)
+
+
+@pytest.mark.parametrize('previous, angle, action, changes', [
+    (24., 40., 0, {}), (24., 40., 2, {}), (24., 40., 1, {'airborne': True}),
+    (24., 40., 1, {'single_wheel_contact': False}), (24., 40., 1, {'ground_valid': False}),
+    (24., 40., 1, {'front_clearance_radii': None}), (24., 40., 1, {'rear_clearance_radii': None}),
+    (24., 40., 1, {'rear_clearance_radii': -.16}), (24., 40., 1, {'rear_clearance_radii': .56}),
+    (24., 40., 1, {'min_wheel_clearance_radii': 2.}), (24., 40., 1, {'min_wheel_clearance_radii': None}),
+    (24., 40., 1, {'front_clearance_radii': 2.5}), (24., 40., 1, {'terrain_slope_under_deg': 43.}),
+    (24., 40., 1, {'terrain_slope_under_deg': 65.}), (24., 40., 1, {'terrain_slope_ahead_deg': 41.}),
+    (10., 26., 1, {'terrain_slope_under_deg': -18.}), (10., 26., 1, {'terrain_slope_ahead_deg': -15.}),
+    (None, 40., 1, {}), (35., 40., 1, {}), (55., 40., 1, {}), (-12., 40., 1, {}),
+    (5., 23., 1, {}), (65., 82., 1, {}),
+])
+def test_rapid_lift_rejects_unverified_or_corrective_motion(previous, angle, action, changes):
+    h = Harness(pose_detector_version=2, rapid_lift_cost_per_second=1.)
+    h.step(angle=previous)
+    h.pose['ground'] = _lift_ground(**changes)
+    assert h.step(angle=angle, action=action) == 0
+
+
+def test_rapid_lift_resets_on_deferred_distance_and_shares_one_wheel_cost_and_cap():
+    h = Harness(pose_detector_version=2, rapid_lift_cost_per_second=1.,
+                wheel_lift_throttle_cost_per_second=.8, air_balance_episode_cap=.15)
+    h.pose['ground'] = _lift_ground()
+    h.step(angle=10.)
+    h.step(None, angle=25., confidence=0.)
+    h.pose['ground'] = _lift_ground(terrain_slope_under_deg=0.)
+    assert h.step(angle=40.) == 0
+    assert h.step(angle=55.) == pytest.approx(-.125)
+    assert h.step(angle=70.) == pytest.approx(-.025)
+    assert h.info['air_balance_penalty_episode_total'] == pytest.approx(.15)

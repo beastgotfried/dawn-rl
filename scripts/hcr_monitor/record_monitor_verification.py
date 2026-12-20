@@ -70,7 +70,8 @@ VISUAL_DEFAULTS = dict(refuel_bonus=1.0, stall_cost_per_second=0.05,
     air_balance_episode_cap=6., landing_impact_cost_scale=0., landing_deadband_deg=22.,
     landing_scale_deg=45., landing_min_air_seconds=.2,
     wheel_lift_throttle_cost_per_second=0., wheel_lift_clearance_deadband_radii=1.15,
-    wheel_lift_clearance_scale_radii=2.5, stable_landing_bonus=0., stable_landing_episode_cap=.5)
+    wheel_lift_clearance_scale_radii=2.5, rapid_lift_cost_per_second=0.,
+    stable_landing_bonus=0., stable_landing_episode_cap=.5)
 
 DRIVING_NUMERIC_FIELDS = (
     'driving_dt_seconds', 'driving_distance_delta_m', 'driving_max_distance_m',
@@ -578,14 +579,48 @@ class _AirEvidence:
         self.clear()
 
     def clear(self):
+        self.rapid_last = None
+        self.clear_balance()
+
+    def clear_balance(self):
         self.last = None
         self.air_time = 0.0
+
+    def _rapid_cost(self, record, cfg, eligible):
+        angle = record.get('body_angle_deg')
+        stamp = record.get('outcome_observation_captured_at')
+        previous = self.rapid_last
+        if not (eligible and _number(angle) and -180 <= angle <= 180 and _number(stamp) and stamp >= 0):
+            self.rapid_last = None
+            return 0.
+        self.rapid_last = (stamp, angle)
+        if previous is None:
+            return 0.
+        dt = stamp - previous[0]
+        if not (0 < dt <= cfg['max_sample_gap_seconds'] and 25 <= angle <= 80
+                and 90 <= (angle - previous[1]) / dt <= 360):
+            return 0.
+        action = record.get('executed_action', record.get('action', record.get('driving_action')))
+        front, rear = record.get('front_clearance_radii'), record.get('rear_clearance_radii')
+        if not (type(action) is int and action == 1 and record.get('ground_valid') is True
+                and record.get('single_wheel_contact') is True and record.get('airborne') is False
+                and _number(front) and front > 2.5 and _number(rear) and -.15 <= rear <= .55
+                and record.get('min_wheel_clearance_radii') == rear):
+            return 0.
+        under, ahead = record.get('terrain_slope_under_deg'), record.get('terrain_slope_ahead_deg')
+        for slope, drop in ((under, -10), (ahead, -14)):
+            if _number(slope) and ((slope >= 15 and angle - slope < 12) or (angle < 28 and slope <= drop)):
+                return 0.
+        return dt * cfg['rapid_lift_cost_per_second']
 
     def update(self, record, contiguous, cfg, eligible, driving_v2):
         result = dict(reward_air_balance=0., air_balance_penalty_episode_total=self.paid,
             air_balance_touchdown_penalty=0., air_balance_touchdown_error_deg=None,
             wheel_lift_throttle_penalty=0., air_balance_phase='unknown',
             clearance_rate_radii_s=None, air_time_seconds=0., pitch_vs_terrain_deg=None)
+        if not contiguous:
+            self.clear()
+        rapid_cost = self._rapid_cost(record, cfg, eligible) if cfg['rapid_lift_cost_per_second'] else 0.
         angle, stamp = record.get('body_angle_deg'), record.get('outcome_observation_captured_at')
         under, ahead = record.get('terrain_slope_under_deg'), record.get('terrain_slope_ahead_deg')
         clearance = record.get('min_wheel_clearance_radii')
@@ -599,13 +634,17 @@ class _AirEvidence:
         if driving_v2 and (not eligible or not any(_number(v) for v in (under, ahead))):
             valid = False
         if not valid:
-            self.clear()
+            self.clear_balance()
+            if rapid_cost:
+                total = min(rapid_cost, max(0., cfg['air_balance_episode_cap'] - self.paid))
+                self.paid += total
+                result.update(reward_air_balance=-total,
+                              air_balance_penalty_episode_total=self.paid,
+                              wheel_lift_throttle_penalty=total)
             return result
         clearance = max(0., clearance) if clearance < -.5 else clearance
         airborne = bool(record.get('airborne')) or clearance >= .65
         single = bool(record.get('single_wheel_contact'))
-        if not contiguous:
-            self.clear()
         dt, velocity, clearance_rate = 0., None, None
         if self.last is not None:
             dt = stamp-self.last['stamp']
@@ -615,7 +654,7 @@ class _AirEvidence:
                     velocity = turn/dt
                 clearance_rate = (clearance-self.last['clearance'])/dt
             else:
-                self.clear()
+                self.clear_balance()
                 dt = 0.
         prior_air = self.last is not None and self.last['airborne']
         prior_duration = self.air_time
@@ -636,7 +675,8 @@ class _AirEvidence:
             phase = 'outgoing' if single and clearance_rate is not None and clearance_rate > .5 else 'grounded'
         continuous = impact = wheel = 0.
         impact_error = None
-        air_enabled = any(cfg[k] > 0 for k in ('air_balance_cost_per_second', 'landing_impact_cost_scale', 'wheel_lift_throttle_cost_per_second'))
+        air_enabled = any(cfg[k] > 0 for k in ('air_balance_cost_per_second', 'landing_impact_cost_scale',
+                                                'wheel_lift_throttle_cost_per_second', 'rapid_lift_cost_per_second'))
         if eligible and (air_enabled or cfg['stable_landing_bonus'] > 0):
             if (airborne or single) and dt > 0 and cfg['air_balance_cost_per_second'] > 0:
                 excess = max(0., min(1., (abs(pitch)-cfg['air_balance_deadband_deg'])/cfg['air_balance_scale_deg']))
@@ -657,6 +697,7 @@ class _AirEvidence:
                         and rear > deadband and (not _number(front) or rear > front+.35) else None)
                 if lift is not None:
                     wheel = dt*cfg['wheel_lift_throttle_cost_per_second']*min(1., (lift-deadband)/cfg['wheel_lift_clearance_scale_radii'])
+            wheel = max(wheel, rapid_cost)
             if touchdown and prior_duration >= cfg['landing_min_air_seconds'] and (cfg['landing_impact_cost_scale'] > 0 or cfg['stable_landing_bonus'] > 0):
                 impact_error = max(abs(pitch), abs(self.last['pitch']))
                 if impact_error > cfg['landing_deadband_deg']:
@@ -712,6 +753,8 @@ def audit_rewards(events, configuration):
         raise ValueError('Reward audit requires matching supported progress/driving versions')
     if cfg['uphill_rollback_cost_per_second'] and (driving_version != 2 or cfg['pose_detector_version'] != 2):
         raise ValueError('Rollback requires driving v2 and Trophy v2')
+    if cfg['rapid_lift_cost_per_second'] and (driving_version != 2 or cfg['pose_detector_version'] != 2):
+        raise ValueError('Rapid lift requires driving v2 and Trophy v2')
     if cfg['stationary_inversion_seconds'] and (cfg['stationary_inversion_seconds'] < 1
             or driving_version != 2 or cfg['pose_detector_version'] != 2):
         raise ValueError('Stationary inversion requires Trophy v2 and at least one second of evidence')
@@ -721,7 +764,7 @@ def audit_rewards(events, configuration):
                    cfg['landing_min_air_seconds'], cfg['wheel_lift_clearance_scale_radii']) <= 0):
         raise ValueError('Reward audit requires valid driving/air bounds')
     air_enabled = any(cfg[k] > 0 for k in ('air_balance_cost_per_second',
-        'landing_impact_cost_scale', 'wheel_lift_throttle_cost_per_second'))
+        'landing_impact_cost_scale', 'wheel_lift_throttle_cost_per_second', 'rapid_lift_cost_per_second'))
     progress_records = {}
     topple_enabled = enabled and cfg['topple_cost_per_second'] > 0
     previous = {}

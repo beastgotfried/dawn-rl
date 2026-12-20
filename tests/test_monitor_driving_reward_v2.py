@@ -185,6 +185,28 @@ def test_pose_v2_partial_wheel_and_roof_do_not_create_flight():
     assert verify(rows, cfg)['stall_penalty_total'] > 0
 
 
+def test_stationary_inversion_without_visible_ground_never_claims_contact():
+    still = dict(angle=-157., ground={'ground_valid': False}, action=0)
+    rows, cfg = trace([still] * 15, stationary_inversion_seconds=1.5, pose_detector_version=2)
+    assert all(not row['driving_grounded'] and not row['ground_valid'] for row in rows)
+    assert rows[-1]['driving_stall_reason'] == 'stationary_inversion'
+    assert verify(rows, cfg)['stall_penalty_total'] == pytest.approx(.25 * .12)
+    forged = copy.deepcopy(rows)
+    forged[-2]['body_angle_deg'] = -145.
+    assert not _MODULE.audit_rewards(forged, cfg)['passed']
+
+
+@pytest.mark.parametrize('bad', [dict(distance=101), dict(angle=-140.), dict(angle=0.),
+                                 dict(distance=None, confidence=0.), dict(generation=2),
+                                 dict(ground=ground(2.))])
+def test_flight_motion_or_missing_evidence_breaks_stationary_inversion(bad):
+    still = dict(angle=-157., ground={'ground_valid': False}, action=1)
+    rows, cfg = trace([still] * 10 + [{**still, **bad}] + [still] * 10,
+                      stationary_inversion_seconds=1.5, pose_detector_version=2)
+    assert verify(rows, cfg)['stall_penalty_total'] == 0
+    assert not any(row['driving_recovery_armed'] for row in rows)
+
+
 def test_independent_audit_imports_no_live_trainer():
     import ast
     tree = ast.parse(_PATH.read_text())

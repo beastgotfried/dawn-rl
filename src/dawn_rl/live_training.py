@@ -524,11 +524,20 @@ def _audit_driving_reward(audit, info, components, expected_config=None):
     reason = info["driving_stall_reason"]
     penalty = -components["reward_stall"]
     charged = audit["driving_stall_charged_seconds"]
-    if reason not in (None, "held_pedal", "inverted") or not 0 <= charged <= dt + 1e-9:
+    stationary = reason == 'stationary_inversion'
+    still = audit['stationary_inverted_seconds']
+    if (still is None or still < 0 or stationary != (still > cfg.stationary_inversion_seconds)
+            or (still and (not cfg.stationary_inversion_seconds or angle is None or abs(angle) < cfg.inverted_degrees
+                           or distance is None or not audit['progress_distance_trusted'] or info.get('reward_deferred')
+                           or info.get('visual_reward_suppressed') is not None or info.get('ground_valid') is not False
+                           or info.get('airborne') is not False or info['driving_grounded'] or eligible or bonus))):
+        raise CollectionError('stationary inversion lacks measured posture and distance')
+    limit = min(cfg.max_sample_gap_seconds, still - cfg.stationary_inversion_seconds) if stationary else dt
+    if reason not in (None, 'held_pedal', 'inverted', 'stationary_inversion') or not 0 <= charged <= limit + 1e-9:
         raise CollectionError("P2 stall interval is invalid")
     if penalty:
-        rate = cfg.inverted_cost_per_second if reason == "inverted" else cfg.motion_stall_cost_per_second
-        if (not chain or reason is None or charged <= 0 or penalty > charged * rate + 1e-9
+        rate = cfg.motion_stall_cost_per_second if reason == 'held_pedal' else cfg.inverted_cost_per_second
+        if (not (chain or stationary) or reason is None or charged <= 0 or penalty > charged * rate + 1e-9
                 or _finite(info.get("stall_penalty_episode_total"), "P2 stall total") > cfg.stall_episode_cap + 1e-9
                 or info["stall_penalty_episode_total"] + 1e-9 < penalty
                 or components["reward_topple_risk"] or info.get("reward_air_balance", 0.0)):
@@ -1625,7 +1634,7 @@ def _collect_rollout(
             metrics["successful_recoveries"] = sum(row["audit"]["reward_recovery"] > 0 for row in rows)
             metrics["held_pedal_stall_steps"] = sum(row["audit"].get("driving_stall_reason") == "held_pedal"
                                                      and row["audit"]["reward_stall"] < 0 for row in rows)
-            metrics["inverted_cost_steps"] = sum(row["audit"].get("driving_stall_reason") == "inverted"
+            metrics["inverted_cost_steps"] = sum(row["audit"].get("driving_stall_reason") in ('inverted', 'stationary_inversion')
                                                  and row["audit"]["reward_stall"] < 0 for row in rows)
         metrics["refuel_events_detected"] = sum(row["audit"]["refuel_detected"] for row in rows)
         visual_times = [row["audit"]["visual_measurement_ms"] for row in rows

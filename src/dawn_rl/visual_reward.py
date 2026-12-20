@@ -64,6 +64,7 @@ class VisualRewardConfig:
     recovery_min_new_progress_m: float = 2.0
     stable_landing_bonus: float = 0.0
     stable_landing_episode_cap: float = 0.5
+    stationary_inversion_seconds: float = 0.0
 
     def __post_init__(self):
         for name, value in vars(self).items():
@@ -77,6 +78,9 @@ class VisualRewardConfig:
             raise ValueError("inverted angle must exceed 90 and recovery progress must be positive")
         if self.motion_stall_grace_seconds <= 0 or self.inverted_grace_seconds <= 0:
             raise ValueError("driving confirmation grace must be positive")
+        if self.stationary_inversion_seconds and (self.stationary_inversion_seconds < 1
+                or self.pose_detector_version != 2 or self.driving_reward_version != 2):
+            raise ValueError('stationary inversion requires Trophy v2 and at least one second of evidence')
         if self.stable_landing_bonus and (self.driving_reward_version != 2 or not self.landing_impact_cost_scale):
             raise ValueError('stable landing credit requires driving v2 and landing impact measurement')
         if not 0 < self.near_vertical_degrees <= 180:
@@ -702,7 +706,7 @@ DRIVING_NUMERIC_FIELDS = (
     "driving_dt_seconds", "driving_distance_delta_m", "driving_max_distance_m",
     "driving_new_progress_m", "driving_no_motion_seconds", "driving_inverted_seconds",
     "driving_stall_charged_seconds", "driving_recovery_anchor_m", "driving_recovery_total",
-    "driving_action", "landing_bonus_episode_total",
+    "driving_action", "landing_bonus_episode_total", "stationary_inverted_seconds",
 )
 DRIVING_BOOL_FIELDS = (
     "driving_evidence_eligible", "driving_contiguous", "driving_grounded",
@@ -739,6 +743,8 @@ class DrivingRewardTracker:
         self.config = config
         self.max_distance = None
         self.recovery_total = 0.0
+        self._still_anchor = None
+        self._still_seconds = 0.0
         self.break_streak()
 
     def __eq__(self, other):
@@ -763,6 +769,19 @@ class DrivingRewardTracker:
         # A fresh baseline may raise, but never lower or reward, the frontier.
         if eligible:
             self.max_distance = distance if self.max_distance is None else max(self.max_distance, distance)
+        # Grass can hide both wheel clearances. Fixed distance and a stable inverted
+        # body are separate evidence, never wheel contact or a recovery opportunity.
+        previous_still = self._still_seconds
+        self._still_seconds = 0.0
+        if (cfg.stationary_inversion_seconds and eligible and angle is not None
+                and abs(angle) >= cfg.inverted_degrees
+                and not (isinstance(ground, dict) and (ground.get('ground_valid') or ground.get('airborne')))):
+            if (not contiguous or self._still_anchor is None or distance != self._still_anchor[1]
+                    or abs((angle - self._still_anchor[2] + 180) % 360 - 180) > 5):
+                self._still_anchor = timestamp, distance, angle
+            self._still_seconds = timestamp - self._still_anchor[0]
+        else:
+            self._still_anchor = None
         previous_motion, previous_inverted = self.no_motion, self.inverted
         held = action in (1, 2) and type(action) is not bool
         self.no_motion = (previous_motion + dt if chain and delta == 0 and held
@@ -771,7 +790,10 @@ class DrivingRewardTracker:
                          and abs(self.last[3]) >= cfg.inverted_degrees else 0.0)
         reason = None
         charged = rate = 0.0
-        if self.inverted > cfg.inverted_grace_seconds:
+        if self._still_seconds > cfg.stationary_inversion_seconds:
+            reason, rate = 'stationary_inversion', cfg.inverted_cost_per_second
+            charged = self._still_seconds - max(previous_still, cfg.stationary_inversion_seconds)
+        elif self.inverted > cfg.inverted_grace_seconds:
             reason, rate = "inverted", cfg.inverted_cost_per_second
             charged = max(0.0, self.inverted - cfg.inverted_grace_seconds) - max(
                 0.0, previous_inverted - cfg.inverted_grace_seconds)
@@ -780,7 +802,7 @@ class DrivingRewardTracker:
             charged = max(0.0, self.no_motion - cfg.motion_stall_grace_seconds) - max(
                 0.0, previous_motion - cfg.motion_stall_grace_seconds)
         cost = min(charged * rate, max(0.0, cfg.stall_episode_cap - paid))
-        if cost > 0 and self.recovery_anchor is None:
+        if cost > 0 and grounded and self.recovery_anchor is None:
             self.recovery_anchor = self.max_distance
         anchor = self.recovery_anchor
         slope = ground.get("terrain_slope_under_deg") if grounded else None
@@ -801,6 +823,7 @@ class DrivingRewardTracker:
                     driving_distance_delta_m=delta, driving_new_progress_m=new_progress,
                     driving_max_distance_m=self.max_distance,
                     driving_no_motion_seconds=self.no_motion, driving_inverted_seconds=self.inverted,
+                    stationary_inverted_seconds=self._still_seconds,
                     driving_stall_charged_seconds=charged, driving_stall_reason=reason,
                     driving_recovery_confirmed=recovered, driving_recovery_armed=self.recovery_anchor is not None,
                     driving_recovery_anchor_m=anchor, driving_recovery_total=self.recovery_total,

@@ -59,9 +59,9 @@
   },
   "training_batch": {
     "target_steps": 1600,
-    "finish_active_episode_max_steps": 3600,
-    "max_episodes": 2,
-    "max_seconds": 400.0,
+    "finish_active_episode_max_steps": 2000,
+    "max_episodes": 1,
+    "max_seconds": 205.0,
     "max_observation_bytes": 671088640
   },
   "reward": {
@@ -97,6 +97,7 @@
     "stall_episode_cap": 3.0,
     "inverted_cost_per_second": 0.3,
     "inverted_grace_seconds": 1.0,
+    "stationary_inversion_seconds": 1.5,
     "recovery_min_new_progress_m": 2.0,
     "recovery_bonus": 0.1,
     "recovery_episode_cap": 0.5,

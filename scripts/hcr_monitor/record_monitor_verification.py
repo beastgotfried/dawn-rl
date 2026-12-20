@@ -61,7 +61,7 @@ VISUAL_DEFAULTS = dict(refuel_bonus=1.0, stall_cost_per_second=0.05,
     topple_cost_per_second=0.0, topple_tilt_degrees=65.0, topple_sustain_seconds=0.15,
     topple_min_rotation_degrees=14.0, topple_incident_cap=0.5, topple_episode_cap=1.0,
     topple_detector_version=1, topple_eligibility_version=1,
-    driving_reward_version=1, pose_detector_version=1,
+    driving_reward_version=1, pose_detector_version=1, stationary_inversion_seconds=0.,
     motion_stall_cost_per_second=.08, motion_stall_grace_seconds=2.,
     inverted_cost_per_second=.12, inverted_grace_seconds=1., inverted_degrees=140.,
     recovery_bonus=.1, recovery_episode_cap=.2, recovery_min_new_progress_m=2.,
@@ -478,6 +478,8 @@ class _DrivingEvidence:
         self.frontier = None
         self.motion = self.inverted = self.recovery = 0.0
         self.anchor = None
+        self.inversion_start = None
+        self.still = 0.
 
     def update(self, record, contiguous, cfg, paid):
         angle, distance = record.get('body_angle_deg'), record.get('distance_m')
@@ -510,15 +512,29 @@ class _DrivingEvidence:
         self.motion = old_motion+dt if chain and delta == 0 and held and self.last[2] == action else 0.
         self.inverted = (old_inverted+dt if chain and abs(angle) >= cfg['inverted_degrees']
                          and abs(self.last[3]) >= cfg['inverted_degrees'] else 0.)
+        grace = cfg['stationary_inversion_seconds']
+        previous_still, self.still = self.still, 0.
+        if (grace and eligible and _number(stamp) and _number(angle) and cfg['inverted_degrees'] <= abs(angle) <= 180
+                and record.get('ground_valid') is False and record.get('airborne') is False):
+            start = self.inversion_start
+            if (not contiguous or not start or distance != start[1]
+                    or abs((angle - start[2] + 180) % 360 - 180) > 5):
+                self.inversion_start = stamp, distance, angle
+            self.still = stamp - self.inversion_start[0]
+        else:
+            self.inversion_start = None
         reason, charge, rate = None, 0., 0.
-        if self.inverted > cfg['inverted_grace_seconds']:
+        if self.still > grace:
+            reason, rate = 'stationary_inversion', cfg['inverted_cost_per_second']
+            charge = max(0., self.still-grace) - max(0., previous_still-grace)
+        elif self.inverted > cfg['inverted_grace_seconds']:
             reason, rate = 'inverted', cfg['inverted_cost_per_second']
             charge = max(0., self.inverted-cfg['inverted_grace_seconds'])-max(0., old_inverted-cfg['inverted_grace_seconds'])
         elif self.motion > cfg['motion_stall_grace_seconds']:
             reason, rate = 'held_pedal', cfg['motion_stall_cost_per_second']
             charge = max(0., self.motion-cfg['motion_stall_grace_seconds'])-max(0., old_motion-cfg['motion_stall_grace_seconds'])
         cost = min(charge*rate, max(0., cfg['stall_episode_cap']-paid))
-        if cost > 0 and self.anchor is None:
+        if cost > 0 and grounded and self.anchor is None:
             self.anchor = self.frontier
         anchor = self.anchor
         slope = record.get('terrain_slope_under_deg')
@@ -539,7 +555,8 @@ class _DrivingEvidence:
             driving_stall_reason=reason, driving_recovery_confirmed=recovered,
             driving_recovery_armed=self.anchor is not None, driving_recovery_anchor_m=anchor,
             driving_recovery_total=self.recovery,
-            driving_action=action if type(action) is int and action in (0, 1, 2) else None)
+            driving_action=action if type(action) is int and action in (0, 1, 2) else None,
+            **({'stationary_inverted_seconds': self.still} if grace or 'stationary_inverted_seconds' in record else {}))
 
 
 class _AirEvidence:
@@ -681,6 +698,9 @@ def audit_rewards(events, configuration):
             or type(progress_version) is not int or progress_version != driving_version
             or type(cfg['pose_detector_version']) is not int or cfg['pose_detector_version'] not in (1, 2)):
         raise ValueError('Reward audit requires matching supported progress/driving versions')
+    if cfg['stationary_inversion_seconds'] and (cfg['stationary_inversion_seconds'] < 1
+            or driving_version != 2 or cfg['pose_detector_version'] != 2):
+        raise ValueError('Stationary inversion requires Trophy v2 and at least one second of evidence')
     if (not 90 < cfg['inverted_degrees'] <= 180 or cfg['recovery_min_new_progress_m'] <= 0
             or min(cfg['motion_stall_grace_seconds'], cfg['inverted_grace_seconds'],
                    cfg['air_balance_scale_deg'], cfg['landing_scale_deg'],

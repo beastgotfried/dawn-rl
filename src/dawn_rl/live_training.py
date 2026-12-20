@@ -476,7 +476,11 @@ def _audit_driving_reward(audit, info, components, expected_config=None):
             audit[name] = _finite(info[name], name)
     if type(info["reward_progress_version"]) is not int or info["reward_progress_version"] != 2:
         raise CollectionError("P2 progress and driving versions must agree")
-    audit.update(driving_reward_version=version, driving_stall_reason=info["driving_stall_reason"])
+    action = info['driving_action']
+    if action is not None and (type(action) is not int or action not in (0, 1, 2)):
+        raise CollectionError('invalid driving action identity')
+    audit.update(driving_reward_version=version, reward_progress_version=info['reward_progress_version'],
+                 driving_action=action, driving_stall_reason=info['driving_stall_reason'])
     eligible = info["driving_evidence_eligible"]
     chain = info["driving_contiguous"]
     dt = audit["driving_dt_seconds"]

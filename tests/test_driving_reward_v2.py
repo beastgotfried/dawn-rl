@@ -214,6 +214,8 @@ def test_real_collector_reconciles_metrics_and_terminal_evidence(small_trainer, 
     assert sum(result.metrics[name] for name in COMPONENTS) == pytest.approx(result.metrics['episode_return'])
     last = result.transitions[-1]
     assert last['terminated']
+    assert all(type(row['reward_progress_version']) is int for row in result.transitions)
+    assert all(type(row['driving_action']) is int for row in result.transitions)
     if late:
         assert last['reward_recovery'] == .1
         assert last['driving_recovery_confirmed'] is True

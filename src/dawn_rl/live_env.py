@@ -1008,6 +1008,14 @@ class LiveRaceEnv:
             state_key = (state, sample.reading.terminal_reason)
             if state == "gameplay":
                 distance = sample.reading.distance_m
+                if started_by_reset and (distance is None or sample.reading.confidence < getattr(self.reward, 'min_confidence', .9)):
+                    # Gameplay anchors can appear before the distance glyphs finish fading in.
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        break
+                    sample = self.capture.latest(after_sequence=sample.sequence_id,
+                                                 timeout=min(remaining, self.config.frame_timeout_seconds))
+                    continue
                 if distance is None:
                     raise LiveEnvironmentError("race distance is unreadable at reset")
                 if started_by_reset and 0 <= distance <= self.config.max_initial_distance_m:

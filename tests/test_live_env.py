@@ -1258,6 +1258,41 @@ def test_ignored_revive_x_never_retried_after_unknown_or_obscured_interlude(cloc
     assert not env._halted and env.transport.applied == []
 
 
+@pytest.mark.parametrize('bad_distance', [None, 0.0])
+def test_restart_waits_without_input_for_readable_baseline_and_real_history(clocked_env, bad_distance):
+    env, _, reads, taps = scripted_revive_readiness(clocked_env, ['paused', 'gameplay'])
+    latest = env.capture.latest
+    def settling(**kwargs):
+        sample = latest(**kwargs)
+        if sample.sequence_id == 2:
+            sample.reading.distance_m = bad_distance
+            sample.reading.confidence = .4
+            return replace(sample, valid_frames=1, images=None)
+        return sample
+    env.capture.latest = settling
+    _, info = env.reset()
+    assert reads == ['paused', 'gameplay', 'gameplay']
+    assert info['reward_baseline']['source_sequence_id'] == 3
+    assert taps == [(env.controls.restart, 'paused')] and env.transport.applied == []
+
+
+def test_restart_never_uses_an_unreadable_distance_as_zero(clocked_env):
+    env, now, _, taps = scripted_revive_readiness(clocked_env, ['paused', 'gameplay'])
+    env.config = replace(env.config, reset_timeout_seconds=.55)
+    latest = env.capture.latest
+    def unreadable(**kwargs):
+        sample = latest(**kwargs)
+        sample.reading.distance_m = None
+        return sample
+    env.capture.latest = unreadable
+    started = now[0]
+    with pytest.raises(LiveEnvironmentError, match='reset did not reach'):
+        env.reset()
+    assert now[0] - started <= .55 + 1e-8
+    assert env._decision is None and not env.transport.applied
+    assert taps == [(env.controls.restart, 'paused')]
+
+
 def test_reset_waits_for_ready_revive_before_normal_new_race_path(clocked_env):
     env, now, reads, taps = scripted_revive_readiness(
         clocked_env, ["obscured", "obscured", "revive", "terminal", "menu", "gameplay"])

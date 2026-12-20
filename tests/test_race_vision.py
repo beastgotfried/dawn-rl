@@ -253,13 +253,19 @@ def test_trophy_truck_1711_lifecycle_and_missing_anchors():
     # The result card can span the boundary between terrain and sky.
     driver_down = tiles[13].copy()
     driver_down[127:170, 647:685] = tiles[7][127:170, 647:685]
-    result = vision.analyze(driver_down)
-    assert (result.state, result.terminal_reason) == ('terminal', 'driver_down')
-    assert result.state_confidence >= .9 and result.distance_m is None
-    for left, top, right, bottom in [(710, 29, 995, 84), (647, 127, 685, 170)]:
-        missing = driver_down.copy()
-        missing[top:bottom, left:right] = 0
-        assert vision.analyze(missing).state == 'unknown'
+    # The opposite combination occurs with a sky-backed title and a dark distance arrow.
+    sky_title = next(t.patches[0] for t in vision.calibration.states if t.terminal_reason == 'driver_down')
+    mixed = tiles[13].copy()
+    mixed[29:84, 710:995] = np.asarray(Image.fromarray(sky_title.pixels).resize(
+        (285, 55), Image.Resampling.NEAREST))
+    for frame in (driver_down, mixed):
+        result = vision.analyze(frame)
+        assert (result.state, result.terminal_reason) == ('terminal', 'driver_down')
+        assert result.state_confidence >= .9 and result.distance_m is None
+        for left, top, right, bottom in [(710, 29, 995, 84), (647, 127, 685, 170)]:
+            missing = frame.copy()
+            missing[top:bottom, left:right] = 0
+            assert vision.analyze(missing).state == 'unknown'
 
     # At the 1,087 m bridge, dirt backs the title while sky backs the gem.
     bridge = tiles[12].copy()

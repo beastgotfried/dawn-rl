@@ -38,6 +38,8 @@ def verified_manifest_state(current, run_status):
 COMPONENTS = ('reward_progress', 'reward_terminal', 'reward_refuel', 'reward_stall')
 TOPPLE_COMPONENT = 'reward_topple_risk'
 ALL_COMPONENTS = (*COMPONENTS, TOPPLE_COMPONENT)
+OPTIONAL_COMPONENTS = ('reward_air_balance', 'reward_recovery', 'reward_landing')
+AUDIT_COMPONENTS = (*ALL_COMPONENTS, *OPTIONAL_COMPONENTS)
 TOPPLE_FIELDS = ('topple_risk_dt_seconds', 'topple_risk_sustained_seconds',
     'topple_risk_sample_count', 'topple_risk_outward_degrees', 'topple_risk_outward_rate_deg_s',
     'topple_risk_charged_seconds', 'topple_penalty_incident_total', 'topple_penalty_episode_total')
@@ -58,7 +60,31 @@ VISUAL_DEFAULTS = dict(refuel_bonus=1.0, stall_cost_per_second=0.05,
     max_sample_gap_seconds=0.25, pending_refuel_seconds=4.0,
     topple_cost_per_second=0.0, topple_tilt_degrees=65.0, topple_sustain_seconds=0.15,
     topple_min_rotation_degrees=14.0, topple_incident_cap=0.5, topple_episode_cap=1.0,
-    topple_detector_version=1, topple_eligibility_version=1)
+    topple_detector_version=1, topple_eligibility_version=1,
+    driving_reward_version=1, pose_detector_version=1,
+    motion_stall_cost_per_second=.08, motion_stall_grace_seconds=2.,
+    inverted_cost_per_second=.12, inverted_grace_seconds=1., inverted_degrees=140.,
+    recovery_bonus=.1, recovery_episode_cap=.2, recovery_min_new_progress_m=2.,
+    air_balance_cost_per_second=0., air_balance_deadband_deg=22., air_balance_scale_deg=55.,
+    air_balance_episode_cap=6., landing_impact_cost_scale=0., landing_deadband_deg=22.,
+    landing_scale_deg=45., landing_min_air_seconds=.2,
+    wheel_lift_throttle_cost_per_second=0., wheel_lift_clearance_deadband_radii=1.15,
+    wheel_lift_clearance_scale_radii=2.5, stable_landing_bonus=0., stable_landing_episode_cap=.5)
+
+DRIVING_NUMERIC_FIELDS = (
+    'driving_dt_seconds', 'driving_distance_delta_m', 'driving_max_distance_m',
+    'driving_new_progress_m', 'driving_no_motion_seconds', 'driving_inverted_seconds',
+    'driving_stall_charged_seconds', 'driving_recovery_anchor_m', 'driving_recovery_total',
+    'driving_action')
+DRIVING_BOOL_FIELDS = ('driving_evidence_eligible', 'driving_contiguous', 'driving_grounded',
+    'driving_recovery_confirmed', 'driving_recovery_armed')
+PROGRESS_FIELDS = ('reward_progress_version', 'progress_max_before_m', 'progress_max_distance_m',
+    'progress_new_max_m', 'progress_scale', 'progress_contiguous', 'progress_distance_trusted')
+AIR_NUMERIC_FIELDS = ('air_balance_penalty_episode_total', 'air_balance_touchdown_penalty',
+    'air_balance_touchdown_error_deg', 'wheel_lift_throttle_penalty', 'rear_clearance_radii',
+    'front_clearance_radii', 'min_wheel_clearance_radii', 'clearance_rate_radii_s',
+    'air_time_seconds', 'terrain_slope_under_deg', 'terrain_slope_ahead_deg', 'pitch_vs_terrain_deg')
+AIR_BOOL_FIELDS = ('ground_valid', 'airborne', 'single_wheel_contact')
 
 
 def _number(value):
@@ -444,6 +470,188 @@ class _ToppleEvidenceV3:
         return finish()
 
 
+
+class _DrivingEvidence:
+    """Reconstruct P2 incidents from source observations, not claimed counters."""
+    def __init__(self):
+        self.last = None
+        self.frontier = None
+        self.motion = self.inverted = self.recovery = 0.0
+        self.anchor = None
+
+    def update(self, record, contiguous, cfg, paid):
+        angle, distance = record.get('body_angle_deg'), record.get('distance_m')
+        stamp = record.get('outcome_observation_captured_at')
+        eligible = (not record.get('terminated') and not record.get('reward_deferred')
+                    and record.get('visual_reward_suppressed') is None and _number(distance))
+        grounded = (record.get('ground_valid') is True and record.get('airborne') is False
+                    and record.get('single_wheel_contact') is False)
+        if cfg['pose_detector_version'] == 2:
+            front, rear = record.get('front_clearance_radii'), record.get('rear_clearance_radii')
+            contact = ((_number(front) and _number(rear) and -.5 <= min(front, rear) <= .55)
+                       or (record.get('roof_contact') is True and _number(angle) and abs(angle) >= 140))
+        else:
+            clearance = record.get('min_wheel_clearance_radii')
+            contact = _number(clearance) and -.5 <= clearance <= .55
+        grounded = bool(grounded and contact)
+        qualified = bool(eligible and _number(angle) and -180 <= angle <= 180 and grounded)
+        if not contiguous or not qualified:
+            self.last, self.anchor = None, None
+            self.motion = self.inverted = 0.0
+        action = record.get('executed_action', record.get('action', record.get('driving_action')))
+        held = type(action) is int and action in (1, 2)
+        chain = bool(qualified and self.last is not None)
+        dt = stamp-self.last[0] if chain else 0.0
+        delta = distance-self.last[1] if chain else None
+        new = max(0., distance-self.frontier) if chain and self.frontier is not None else 0.
+        if eligible:
+            self.frontier = distance if self.frontier is None else max(self.frontier, distance)
+        old_motion, old_inverted = self.motion, self.inverted
+        self.motion = old_motion+dt if chain and delta == 0 and held and self.last[2] == action else 0.
+        self.inverted = (old_inverted+dt if chain and abs(angle) >= cfg['inverted_degrees']
+                         and abs(self.last[3]) >= cfg['inverted_degrees'] else 0.)
+        reason, charge, rate = None, 0., 0.
+        if self.inverted > cfg['inverted_grace_seconds']:
+            reason, rate = 'inverted', cfg['inverted_cost_per_second']
+            charge = max(0., self.inverted-cfg['inverted_grace_seconds'])-max(0., old_inverted-cfg['inverted_grace_seconds'])
+        elif self.motion > cfg['motion_stall_grace_seconds']:
+            reason, rate = 'held_pedal', cfg['motion_stall_cost_per_second']
+            charge = max(0., self.motion-cfg['motion_stall_grace_seconds'])-max(0., old_motion-cfg['motion_stall_grace_seconds'])
+        cost = min(charge*rate, max(0., cfg['stall_episode_cap']-paid))
+        if cost > 0 and self.anchor is None:
+            self.anchor = self.frontier
+        anchor = self.anchor
+        slope = record.get('terrain_slope_under_deg')
+        stable = (qualified and _number(slope) and abs(angle) < 60
+                  and abs((angle-slope+180) % 360-180) <= 30)
+        recovered = bool(chain and stable and anchor is not None and new > 0
+                         and distance >= anchor+cfg['recovery_min_new_progress_m'])
+        bonus = min(cfg['recovery_bonus'], max(0., cfg['recovery_episode_cap']-self.recovery)) if recovered else 0.
+        self.recovery += bonus
+        if recovered:
+            self.anchor = None
+        self.last = (stamp, distance, action, angle) if qualified else None
+        return dict(driving_reward_version=2, reward_stall=-cost, reward_recovery=bonus,
+            driving_evidence_eligible=qualified, driving_contiguous=chain, driving_grounded=grounded,
+            driving_dt_seconds=dt, driving_distance_delta_m=delta, driving_new_progress_m=new,
+            driving_max_distance_m=self.frontier, driving_no_motion_seconds=self.motion,
+            driving_inverted_seconds=self.inverted, driving_stall_charged_seconds=charge,
+            driving_stall_reason=reason, driving_recovery_confirmed=recovered,
+            driving_recovery_armed=self.anchor is not None, driving_recovery_anchor_m=anchor,
+            driving_recovery_total=self.recovery,
+            driving_action=action if type(action) is int and action in (0, 1, 2) else None)
+
+
+class _AirEvidence:
+    """Independent causal air/landing replay from retained same-frame terrain."""
+    def __init__(self):
+        self.paid = 0.0
+        self.clear()
+
+    def clear(self):
+        self.last = None
+        self.air_time = 0.0
+
+    def update(self, record, contiguous, cfg, eligible, driving_v2):
+        result = dict(reward_air_balance=0., air_balance_penalty_episode_total=self.paid,
+            air_balance_touchdown_penalty=0., air_balance_touchdown_error_deg=None,
+            wheel_lift_throttle_penalty=0., air_balance_phase='unknown',
+            clearance_rate_radii_s=None, air_time_seconds=0., pitch_vs_terrain_deg=None)
+        angle, stamp = record.get('body_angle_deg'), record.get('outcome_observation_captured_at')
+        under, ahead = record.get('terrain_slope_under_deg'), record.get('terrain_slope_ahead_deg')
+        clearance = record.get('min_wheel_clearance_radii')
+        valid = (_number(angle) and -180 <= angle <= 180 and _number(stamp) and stamp >= 0
+                 and record.get('ground_valid') is True and _number(clearance))
+        if cfg['pose_detector_version'] == 2 and valid:
+            if (not all(_number(record.get(k)) for k in ('front_clearance_radii', 'rear_clearance_radii'))
+                    or not any(_number(v) for v in (under, ahead))
+                    or clearance >= .65 and record.get('airborne') is not True):
+                valid = False
+        if driving_v2 and (not eligible or not any(_number(v) for v in (under, ahead))):
+            valid = False
+        if not valid:
+            self.clear()
+            return result
+        clearance = max(0., clearance) if clearance < -.5 else clearance
+        airborne = bool(record.get('airborne')) or clearance >= .65
+        single = bool(record.get('single_wheel_contact'))
+        if not contiguous:
+            self.clear()
+        dt, velocity, clearance_rate = 0., None, None
+        if self.last is not None:
+            dt = stamp-self.last['stamp']
+            if 0 < dt <= cfg['max_sample_gap_seconds']:
+                turn = (angle-self.last['angle']+180) % 360-180
+                if abs(turn) <= 60 and abs(turn)/dt <= 480:
+                    velocity = turn/dt
+                clearance_rate = (clearance-self.last['clearance'])/dt
+            else:
+                self.clear()
+                dt = 0.
+        prior_air = self.last is not None and self.last['airborne']
+        prior_duration = self.air_time
+        if airborne and _number(under) and _number(ahead):
+            slope = .65*ahead+.35*under
+        else:
+            slope = (ahead if airborne and _number(ahead) else under if _number(under)
+                     else ahead if _number(ahead) else 0.)
+        pitch = (angle-slope+180) % 360-180
+        self.air_time = prior_duration+dt if airborne and prior_air and dt > 0 else 0.
+        touchdown = prior_air and not airborne and clearance <= .55
+        if touchdown:
+            phase = 'touchdown'
+        elif airborne:
+            phase = ('outgoing' if not prior_air or clearance_rate is not None and clearance_rate > 1
+                     else 'incoming' if clearance_rate is not None and clearance_rate < -1 else 'airborne')
+        else:
+            phase = 'outgoing' if single and clearance_rate is not None and clearance_rate > .5 else 'grounded'
+        continuous = impact = wheel = 0.
+        impact_error = None
+        air_enabled = any(cfg[k] > 0 for k in ('air_balance_cost_per_second', 'landing_impact_cost_scale', 'wheel_lift_throttle_cost_per_second'))
+        if eligible and (air_enabled or cfg['stable_landing_bonus'] > 0):
+            if (airborne or single) and dt > 0 and cfg['air_balance_cost_per_second'] > 0:
+                excess = max(0., min(1., (abs(pitch)-cfg['air_balance_deadband_deg'])/cfg['air_balance_scale_deg']))
+                spin = (.5*min(1., (abs(velocity)-90)/180) if (phase == 'outgoing' or single)
+                        and velocity is not None and abs(velocity) > 90
+                        and (pitch*velocity > 0 or abs(pitch) < 10) else 0.)
+                multiplier = (2. if pitch*velocity > 0 else .35) if velocity is not None and abs(pitch) >= 10 and abs(velocity) >= 20 else 1.
+                phase_rate = {'incoming': 1.5, 'outgoing': 1.25, 'airborne': 1.}.get(phase, .85)
+                continuous = dt*cfg['air_balance_cost_per_second']*min(1.25, excess+spin)*multiplier*phase_rate
+            action = record.get('executed_action', record.get('action', record.get('driving_action')))
+            front, rear = record.get('front_clearance_radii'), record.get('rear_clearance_radii')
+            deadband = cfg['wheel_lift_clearance_deadband_radii']
+            if dt > 0 and cfg['wheel_lift_throttle_cost_per_second'] > 0:
+                downhill = angle < 28 and (_number(under) and under <= -10 or _number(ahead) and ahead <= -14)
+                climb = _number(under) and under >= 15 and pitch < 12
+                lift = (front if action == 1 and not downhill and not climb and _number(front) and front > deadband
+                        and (not _number(rear) or front > rear+.35) else rear if action == 2 and _number(rear)
+                        and rear > deadband and (not _number(front) or rear > front+.35) else None)
+                if lift is not None:
+                    wheel = dt*cfg['wheel_lift_throttle_cost_per_second']*min(1., (lift-deadband)/cfg['wheel_lift_clearance_scale_radii'])
+            if touchdown and prior_duration >= cfg['landing_min_air_seconds'] and (cfg['landing_impact_cost_scale'] > 0 or cfg['stable_landing_bonus'] > 0):
+                impact_error = max(abs(pitch), abs(self.last['pitch']))
+                if impact_error > cfg['landing_deadband_deg']:
+                    impact = cfg['landing_impact_cost_scale']*min(1., (impact_error-cfg['landing_deadband_deg'])/cfg['landing_scale_deg'])
+        total = min(continuous+impact+wheel, max(0., cfg['air_balance_episode_cap']-self.paid))
+        impact = min(impact, total)
+        wheel = min(wheel, max(0., total-impact))
+        self.paid += total
+        self.last = dict(stamp=stamp, angle=angle, clearance=clearance, airborne=airborne, pitch=pitch)
+        result.update(reward_air_balance=-total, air_balance_penalty_episode_total=self.paid,
+            air_balance_touchdown_penalty=impact, air_balance_touchdown_error_deg=impact_error,
+            wheel_lift_throttle_penalty=wheel, air_balance_phase=phase,
+            clearance_rate_radii_s=clearance_rate, air_time_seconds=self.air_time, pitch_vs_terrain_deg=pitch)
+        return result
+
+
+def _same_evidence(observed, expected):
+    if type(expected) is bool:
+        return type(observed) is bool and observed == expected
+    if expected is None or isinstance(expected, str):
+        return observed == expected
+    return _close(observed, expected)
+
+
 def audit_rewards(events, configuration):
     """Pure audit of recorded transitions; no trainer, device or filesystem calls.
 
@@ -468,11 +676,24 @@ def audit_rewards(events, configuration):
     if (type(eligibility_version) is not int or eligibility_version not in (1, 2)
             or eligibility_version == 2 and topple_version != 3):
         raise ValueError('Reward audit requires supported topple eligibility version')
+    driving_version, progress_version = cfg['driving_reward_version'], base.get('version', 1)
+    if (type(driving_version) is not int or driving_version not in (1, 2)
+            or type(progress_version) is not int or progress_version != driving_version
+            or type(cfg['pose_detector_version']) is not int or cfg['pose_detector_version'] not in (1, 2)):
+        raise ValueError('Reward audit requires matching supported progress/driving versions')
+    if (not 90 < cfg['inverted_degrees'] <= 180 or cfg['recovery_min_new_progress_m'] <= 0
+            or min(cfg['motion_stall_grace_seconds'], cfg['inverted_grace_seconds'],
+                   cfg['air_balance_scale_deg'], cfg['landing_scale_deg'],
+                   cfg['landing_min_air_seconds'], cfg['wheel_lift_clearance_scale_radii']) <= 0):
+        raise ValueError('Reward audit requires valid driving/air bounds')
+    air_enabled = any(cfg[k] > 0 for k in ('air_balance_cost_per_second',
+        'landing_impact_cost_scale', 'wheel_lift_throttle_cost_per_second'))
+    progress_records = {}
     topple_enabled = enabled and cfg['topple_cost_per_second'] > 0
     previous = {}
     states = {}
     checked = mismatches = transitions = shaped = deferred_count = detected_count = paid_count = 0
-    totals = {name: 0.0 for name in ALL_COMPONENTS}
+    totals = {name: 0.0 for name in AUDIT_COMPONENTS}
     total_reward = 0.0
     max_episode_stall = 0.0
     max_episode_topple = max_incident_topple = 0.0
@@ -512,6 +733,32 @@ def audit_rewards(events, configuration):
                 error(event, 'reset_baseline_evidence_invalid')
             else:
                 previous[rollout] = baseline['distance_m']
+        if progress_version == 2:
+            prior = progress_records.get(rollout)
+            chain = (prior is None or (all(record.get(k) == prior.get(k) for k in STREAM_FIELDS)
+                     and _integer(record.get('outcome_source_sequence_id'))
+                     and record['outcome_source_sequence_id'] > prior.get('outcome_source_sequence_id', -1)))
+            trusted = _number(distance) and not record.get('reward_deferred')
+            frontier = previous.get(rollout)
+            new = (max(0., distance-frontier) if trusted and frontier is not None and chain
+                   and not (prior and prior.get('reward_deferred')) and not record.get('terminated') else 0.)
+            after = max(frontier, distance) if trusted and frontier is not None else distance if trusted else frontier
+            expected_fields = dict(reward_progress_version=2, progress_max_before_m=frontier,
+                progress_max_distance_m=after, progress_new_max_m=new, progress_scale=scale,
+                progress_contiguous=chain, progress_distance_trusted=trusted)
+            for name, value in expected_fields.items():
+                if name not in record or not _same_evidence(record[name], value):
+                    error(event, 'progress_evidence_mismatch:'+name)
+            if type(record.get('reward_progress_version')) is not int:
+                error(event, 'progress_version_not_integer')
+            checked += 1
+            mismatches += not _close(progress, new*scale)
+            if after is not None:
+                previous[rollout] = after
+            progress_records[rollout] = record
+            if record.get('terminated'):
+                coverage['terminal_progress_checked'] += 1
+            return
         if distance is None:
             excluded['missing_distance_observations'] += 1
             if record.get('terminated'):
@@ -542,13 +789,18 @@ def audit_rewards(events, configuration):
                 or not _integer(event.get('batch_episode_index', 0))):
             error(event, 'episode_accounting_identity_invalid')
             continue
-        has_components = any(name in event for name in ALL_COMPONENTS)
+        has_components = any(name in event for name in AUDIT_COMPONENTS)
         progress = event.get('reward_progress') if has_components or enabled else event.get('reward')
         if event.get('late_terminal'):
             before, extension = event.get('pre_terminal_visual_reward_evidence'), event.get('terminal_extension_components')
             if isinstance(before, dict) and isinstance(extension, dict):
-                check_progress(event, before, before.get('reward_progress'))
-                check_progress(event, event, extension.get('reward_progress'))
+                check_progress(event, {**before, 'reward_deferred': event.get('pre_terminal_reward_deferred', False)},
+                               before.get('reward_progress'))
+                if progress_version == 2:
+                    checked += 1
+                    mismatches += not _close(extension.get('reward_progress'), 0.)
+                else:
+                    check_progress(event, event, extension.get('reward_progress'))
             else:
                 error(event, 'late_terminal_progress_evidence_missing')
         else:
@@ -563,9 +815,18 @@ def audit_rewards(events, configuration):
         if not enabled:
             error(event, 'shaping_components_without_configuration')
         if (not all(_number(event.get(name)) for name in COMPONENTS)
-                or not _number(event.get(TOPPLE_COMPONENT, 0.0)) or not _number(event.get('reward'))):
+                or any(not _number(event.get(k, 0.0)) for k in (TOPPLE_COMPONENT, *OPTIONAL_COMPONENTS))
+                or not _number(event.get('reward'))):
             error(event, 'components_or_total_not_finite')
             continue
+        if driving_version == 1 and ('reward_recovery' in event or event.get('driving_reward_version', 1) != 1):
+            error(event, 'legacy_row_carries_driving_v2')
+        if driving_version == 2 and any(k not in event for k in ('reward_recovery', 'driving_reward_version')):
+            error(event, 'configured_driving_components_missing')
+        if air_enabled and 'reward_air_balance' not in event:
+            error(event, 'configured_air_component_missing')
+        if cfg['stable_landing_bonus'] > 0 and 'reward_landing' not in event:
+            error(event, 'configured_landing_component_missing')
         if topple_enabled and TOPPLE_COMPONENT not in event:
             error(event, 'configured_topple_component_missing')
         if topple_enabled or (enabled and topple_version in (2, 3)) or 'topple_detector_version' in event:
@@ -575,23 +836,29 @@ def audit_rewards(events, configuration):
         outer_posture_only, eligibility_valid = _pose_eligibility(event, cfg)
         if not eligibility_valid:
             error(event, 'topple_eligibility_invalid_or_configuration_mismatch')
-        components = {name: event.get(name, 0.0) for name in ALL_COMPONENTS}
+        components = {name: event.get(name, 0.0) for name in AUDIT_COMPONENTS}
         for name, value in components.items():
             totals[name] += value
         total_reward += event['reward']
         if not _close(sum(components.values()), event['reward']):
             error(event, 'component_sum_mismatch')
         if (components['reward_terminal'] > 0 or components['reward_refuel'] < 0
-                or components['reward_stall'] > 0 or components[TOPPLE_COMPONENT] > 0):
+                or components['reward_stall'] > 0 or components[TOPPLE_COMPONENT] > 0
+                or components['reward_air_balance'] > 0 or components['reward_recovery'] < 0
+                or components['reward_landing'] < 0):
             error(event, 'component_sign_violation')
+        if not air_enabled and components['reward_air_balance']:
+            error(event, 'air_penalty_without_enabled_configuration')
+        if not cfg['stable_landing_bonus'] and components['reward_landing']:
+            error(event, 'landing_bonus_without_enabled_configuration')
         if not topple_enabled and components[TOPPLE_COMPONENT]:
             error(event, 'topple_penalty_without_enabled_configuration')
         if not _close(components['reward_terminal'], terminal_penalty if event.get('terminated') else 0):
             error(event, 'terminal_component_mismatch')
         if event.get('reward_deferred') is True:
             deferred_count += 1
-            if (any(components[name] for name in COMPONENTS)
-                    or components[TOPPLE_COMPONENT] and not outer_posture_only
+            if (any(components[name] for name in (*COMPONENTS, 'reward_recovery', 'reward_landing'))
+                    or (components[TOPPLE_COMPONENT] or components['reward_air_balance']) and not outer_posture_only
                     or event.get('distance_m') is not None or event.get('terminated')):
                 error(event, 'deferred_reward_not_zero_or_inconsistent')
 
@@ -604,27 +871,42 @@ def audit_rewards(events, configuration):
             if (not isinstance(before, dict) or not isinstance(extension, dict)
                     or not all(_number(before.get(k)) and _number(extension.get(k)) for k in COMPONENTS)
                     or not _number(before.get(TOPPLE_COMPONENT, 0.0))
-                    or not _number(extension.get(TOPPLE_COMPONENT, 0.0))):
+                    or not _number(extension.get(TOPPLE_COMPONENT, 0.0))
+                    or any(not _number(r.get(k, 0.)) for r in (before, extension) for k in OPTIONAL_COMPONENTS)):
                 error(event, 'late_terminal_component_evidence_missing')
                 continue
+            required = []
+            if driving_version == 2:
+                required += [*PROGRESS_FIELDS, *DRIVING_NUMERIC_FIELDS, *DRIVING_BOOL_FIELDS,
+                             'driving_reward_version', 'driving_stall_reason', 'reward_recovery']
+            if air_enabled or components['reward_air_balance']:
+                required += ['reward_air_balance', 'air_balance_phase', *AIR_NUMERIC_FIELDS, *AIR_BOOL_FIELDS]
+            if cfg['stable_landing_bonus']:
+                required += ['reward_landing', 'landing_bonus_episode_total']
+            if any(name not in before for name in required):
+                error(event, 'late_terminal_retained_provenance_missing')
+            if driving_version == 2 and any(k not in extension for k in ('reward_recovery', 'reward_air_balance')):
+                error(event, 'late_terminal_optional_components_missing')
+            if cfg['stable_landing_bonus'] and 'reward_landing' not in extension:
+                error(event, 'late_terminal_landing_component_missing')
             if topple_enabled and (TOPPLE_COMPONENT not in before or TOPPLE_COMPONENT not in extension):
                 error(event, 'late_terminal_topple_component_missing')
-            if any(not _close(before.get(k, 0.0)+extension.get(k, 0.0), components[k]) for k in ALL_COMPONENTS):
+            if any(not _close(before.get(k, 0.0)+extension.get(k, 0.0), components[k]) for k in AUDIT_COMPONENTS):
                 error(event, 'late_terminal_component_sum_mismatch')
-            if extension['reward_refuel'] or extension['reward_stall'] or extension.get(TOPPLE_COMPONENT, 0.0):
+            if any(extension.get(k, 0.) for k in ('reward_refuel', 'reward_stall', TOPPLE_COMPONENT, *OPTIONAL_COMPONENTS)):
                 error(event, 'late_terminal_extension_paid_visual_reward')
             record = {**event, **before, 'terminated': False,
                       'reward_deferred': event.get('pre_terminal_reward_deferred', False)}
-            components = {name: before.get(name, 0.0) for name in ALL_COMPONENTS}
+            components = {name: before.get(name, 0.0) for name in AUDIT_COMPONENTS}
             pre_posture_only, pre_eligibility_valid = _pose_eligibility(record, cfg)
             if not pre_eligibility_valid:
                 error(event, 'pre_terminal_topple_eligibility_invalid')
-            if record['reward_deferred'] and (any(components[name] for name in COMPONENTS)
-                    or components[TOPPLE_COMPONENT] and not pre_posture_only):
+            if record['reward_deferred'] and (any(components[name] for name in (*COMPONENTS, 'reward_recovery', 'reward_landing'))
+                    or (components[TOPPLE_COMPONENT] or components['reward_air_balance']) and not pre_posture_only):
                 error(event, 'pre_terminal_deferred_reward_not_zero')
 
         topple_type = {1: _ToppleEvidence, 2: _ToppleEvidenceV2, 3: _ToppleEvidenceV3}[topple_version]
-        state = states.setdefault(rollout, {'paid': 0, 'stall': 0.0, 'last': None, 'pending': {}, 'seen': set(), 'stall_started': None, 'fuel': _FuelEvidence(), 'topple': topple_type(), 'version': None})
+        state = states.setdefault(rollout, {'paid': 0, 'stall': 0.0, 'last': None, 'pending': {}, 'seen': set(), 'stall_started': None, 'fuel': _FuelEvidence(), 'topple': topple_type(), 'driving': _DrivingEvidence(), 'air': _AirEvidence(), 'landing': 0., 'version': None})
         last = state['last']
         stamp = record.get('outcome_observation_captured_at')
         sequence = record.get('outcome_source_sequence_id')
@@ -663,7 +945,58 @@ def audit_rewards(events, configuration):
                               or any(name in record for name in (*TOPPLE_FIELDS, *TOPPLE_V2_FIELDS))
                               or 'topple_risk_confirmed' in record or 'topple_detector_version' in record
                               or 'topple_risk_persisting' in record)
-        expected_topple = state['topple'].update(record, contiguous, cfg)
+        expected_driving = None
+        if driving_version == 2:
+            expected_driving = state['driving'].update(record, contiguous, cfg, state['stall'])
+            for name, value in expected_driving.items():
+                # Historical P2 rows did not retain ground on deferred frames.
+                # Ground cannot qualify or pay anything on those rows anyway.
+                if name == 'driving_grounded' and cfg['pose_detector_version'] == 1 and record.get('reward_deferred'):
+                    if type(record.get(name)) is not bool:
+                        error(event, 'driving_ground_flag_not_boolean')
+                    continue
+                if name not in record or not _same_evidence(record[name], value):
+                    error(event, 'driving_evidence_mismatch:'+name)
+            if type(record.get('driving_reward_version')) is not int:
+                error(event, 'driving_version_not_integer')
+        posture_only, _ = _pose_eligibility(record, cfg)
+        posture_eligible = (not record.get('terminated') and suppressed != 'ineligible_frame'
+            and (_number(record.get('distance_m')) and not record.get('reward_deferred') or posture_only))
+        if driving_version == 2:
+            posture_eligible = (not record.get('terminated') and suppressed is None
+                and _number(record.get('distance_m')) and not record.get('reward_deferred')
+                and expected_driving['driving_stall_reason'] is None)
+        topple_record = record
+        if driving_version == 2 and (not posture_eligible or air_enabled and record.get('ground_valid') is True):
+            topple_record = {**record, 'visual_reward_suppressed': 'ineligible_frame', 'reward_deferred': False}
+        expected_topple = state['topple'].update(topple_record, contiguous, cfg)
+        has_air = air_enabled or 'reward_air_balance' in record
+        if has_air:
+            for name in AIR_BOOL_FIELDS:
+                if type(record.get(name)) is not bool:
+                    error(event, 'air_boolean_evidence_invalid:'+name)
+            for name in AIR_NUMERIC_FIELDS:
+                if name not in record or record[name] is not None and not _number(record[name]):
+                    error(event, 'air_numeric_evidence_invalid:'+name)
+            expected_air = state['air'].update(record, contiguous, cfg, posture_eligible, driving_version == 2)
+            for name, value in expected_air.items():
+                if name not in record or not _same_evidence(record[name], value):
+                    error(event, 'air_evidence_mismatch:'+name)
+        else:
+            expected_air = dict(air_balance_phase='unknown', air_balance_touchdown_error_deg=None)
+        if components['reward_recovery'] and (components[TOPPLE_COMPONENT] or components['reward_air_balance']):
+            error(event, 'recovery_duplicates_posture_cost')
+        if cfg['stable_landing_bonus'] or 'reward_landing' in record:
+            landing_error = expected_air.get('air_balance_touchdown_error_deg')
+            clean = (driving_version == 2 and expected_driving['driving_evidence_eligible'] and posture_eligible
+                     and expected_air['air_balance_phase'] == 'touchdown'
+                     and landing_error is not None and landing_error <= cfg['landing_deadband_deg']
+                     and _number(record.get('progress_new_max_m')) and record['progress_new_max_m'] > 0
+                     and not any(components[k] for k in ('reward_stall', TOPPLE_COMPONENT, 'reward_recovery', 'reward_air_balance')))
+            landing = min(cfg['stable_landing_bonus'], max(0., cfg['stable_landing_episode_cap']-state['landing'])) if clean else 0.
+            state['landing'] += landing
+            if not _close(components['reward_landing'], landing) or not _close(record.get('landing_bonus_episode_total'), state['landing']):
+                error(event, 'landing_bonus_evidence_mismatch')
         if has_topple_evidence:
             topple_checked += 1
             observed_version = record.get('topple_detector_version', 1)
@@ -786,7 +1119,7 @@ def audit_rewards(events, configuration):
                 or not _close(record['distance_m'], last.get('distance_m'))):
             state['stall_started'] = stamp
         observed_elapsed = 0.0 if state['stall_started'] is None else stamp-state['stall_started']
-        if not _number(elapsed) or elapsed < 0 or not _close(elapsed, observed_elapsed):
+        if not _number(elapsed) or elapsed < 0 or driving_version == 1 and not _close(elapsed, observed_elapsed):
             error(event, 'stall_duration_not_supported_by_observations')
         latency = record.get('visual_measurement_ms')
         if latency is not None and (not _number(latency) or latency < 0):
@@ -798,8 +1131,12 @@ def audit_rewards(events, configuration):
                    - max(0.0, previous_elapsed-cfg['stall_grace_seconds'])) if observed_elapsed else 0.0
         expected_penalty = min(max(0.0, charged)*cfg['stall_cost_per_second'],
                                max(0.0, cfg['stall_episode_cap']-state['stall']))
-        if not _close(penalty, expected_penalty):
+        if driving_version == 1 and not _close(penalty, expected_penalty):
             error(event, 'stall_penalty_rate_mismatch')
+        if driving_version == 2:
+            expected_penalty = -expected_driving['reward_stall']
+            if not _close(elapsed, 0.):
+                error(event, 'driving_v2_claims_legacy_stall_duration')
         state['stall'] += expected_penalty
         state['observed_elapsed'] = observed_elapsed
         state['last'] = record
@@ -807,6 +1144,9 @@ def audit_rewards(events, configuration):
         'enabled_by_configuration': enabled, 'shaped_transitions': shaped,
         'component_totals': totals, 'recorded_total_reward': total_reward,
         'refuel_events_detected': detected_count, 'refuel_events_paid': paid_count,
+        'air_balance_penalty_total': -totals['reward_air_balance'],
+        'recovery_reward_total': totals['reward_recovery'], 'landing_reward_total': totals['reward_landing'],
+        'driving_reward_version': driving_version, 'reward_progress_version': progress_version,
         'refuel_reward_total': totals['reward_refuel'], 'stall_penalty_total': -totals['reward_stall'],
         'topple_risk_enabled': topple_enabled, 'topple_penalty_total': -totals[TOPPLE_COMPONENT],
         'topple_detector_version': topple_version,
@@ -820,7 +1160,7 @@ def audit_rewards(events, configuration):
         'evidence_error_counts': dict(errors), 'evidence_error_examples': examples,
         'passed': not errors, 'stall_charges_checked': shaped,
         'fuel_detections_reconstructed_from_samples': True,
-        'scope': 'Independent reconstruction from retained fuel fractions, posture, distance and timestamps; every stall/topple charge including zeros, with source continuity and separate incident/episode topple caps. Not independent source-pixel ground truth. rollout_index plus optional batch_episode_index identifies each episode reset.',
+        'scope': 'Independent reconstruction from retained fuel, pose, terrain, distance, actions and timestamps; frontier progress, stall/recovery, air/landing and topple terms including zero charges, continuity and episode budgets. Not independent source-pixel ground truth. rollout_index plus optional batch_episode_index identifies each episode reset.',
     }
     return dict(snapshot_transitions=transitions, rollouts=len(previous), checked_deltas=checked,
         mismatches=mismatches, exclusions=excluded, distance_scale=scale,

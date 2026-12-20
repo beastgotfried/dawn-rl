@@ -65,6 +65,7 @@ class VisualRewardConfig:
     stable_landing_bonus: float = 0.0
     stable_landing_episode_cap: float = 0.5
     stationary_inversion_seconds: float = 0.0
+    uphill_rollback_cost_per_second: float = 0.0
 
     def __post_init__(self):
         for name, value in vars(self).items():
@@ -78,6 +79,8 @@ class VisualRewardConfig:
             raise ValueError("inverted angle must exceed 90 and recovery progress must be positive")
         if self.motion_stall_grace_seconds <= 0 or self.inverted_grace_seconds <= 0:
             raise ValueError("driving confirmation grace must be positive")
+        if self.uphill_rollback_cost_per_second and (self.pose_detector_version != 2 or self.driving_reward_version != 2):
+            raise ValueError('uphill rollback requires Trophy v2 and driving v2')
         if self.stationary_inversion_seconds and (self.stationary_inversion_seconds < 1
                 or self.pose_detector_version != 2 or self.driving_reward_version != 2):
             raise ValueError('stationary inversion requires Trophy v2 and at least one second of evidence')
@@ -707,6 +710,7 @@ DRIVING_NUMERIC_FIELDS = (
     "driving_new_progress_m", "driving_no_motion_seconds", "driving_inverted_seconds",
     "driving_stall_charged_seconds", "driving_recovery_anchor_m", "driving_recovery_total",
     "driving_action", "landing_bonus_episode_total", "stationary_inverted_seconds",
+    "visual_speed_radii_s", "uphill_rollback_seconds",
 )
 DRIVING_BOOL_FIELDS = (
     "driving_evidence_eligible", "driving_contiguous", "driving_grounded",
@@ -752,10 +756,10 @@ class DrivingRewardTracker:
 
     def break_streak(self):
         self.last = None
-        self.no_motion = self.inverted = 0.0
+        self.no_motion = self.inverted = self.rollback = 0.0
         self.recovery_anchor = None
 
-    def observe(self, angle, ground, distance, timestamp, *, eligible, contiguous, action, paid):
+    def observe(self, angle, ground, distance, timestamp, *, eligible, contiguous, action, paid, visual_speed=None):
         cfg = self.config
         grounded = verified_support(angle, ground, cfg)
         qualified = bool(eligible and angle is not None and grounded)
@@ -784,8 +788,15 @@ class DrivingRewardTracker:
             self._still_anchor = None
         previous_motion, previous_inverted = self.no_motion, self.inverted
         held = action in (1, 2) and type(action) is not bool
+        slope = ground.get('terrain_slope_under_deg') if grounded else None
+        rolling = (chain and cfg.uphill_rollback_cost_per_second > 0 and delta <= 0
+                   and action in (0, 1) and self.last[2] in (0, 1) and abs(angle) < 85
+                   and type(slope) in (int, float) and 10 <= slope <= 90
+                   and visual_speed is not None and visual_speed < -1.)
+        previous_rollback = self.rollback
+        self.rollback = previous_rollback + dt if rolling else 0.
         self.no_motion = (previous_motion + dt if chain and delta == 0 and held
-                          and self.last[2] == action else 0.0)
+                          and self.last[2] == action and (visual_speed is None or abs(visual_speed) <= 1.) else 0.0)
         self.inverted = (previous_inverted + dt if chain and abs(angle) >= cfg.inverted_degrees
                          and abs(self.last[3]) >= cfg.inverted_degrees else 0.0)
         reason = None
@@ -797,6 +808,9 @@ class DrivingRewardTracker:
             reason, rate = "inverted", cfg.inverted_cost_per_second
             charged = max(0.0, self.inverted - cfg.inverted_grace_seconds) - max(
                 0.0, previous_inverted - cfg.inverted_grace_seconds)
+        elif self.rollback > .3:
+            reason, rate = 'uphill_rollback', cfg.uphill_rollback_cost_per_second
+            charged = self.rollback - max(.3, previous_rollback)
         elif self.no_motion > cfg.motion_stall_grace_seconds:
             reason, rate = "held_pedal", cfg.motion_stall_cost_per_second
             charged = max(0.0, self.no_motion - cfg.motion_stall_grace_seconds) - max(
@@ -805,7 +819,6 @@ class DrivingRewardTracker:
         if cost > 0 and grounded and self.recovery_anchor is None:
             self.recovery_anchor = self.max_distance
         anchor = self.recovery_anchor
-        slope = ground.get("terrain_slope_under_deg") if grounded else None
         stable = (type(slope) in (int, float) and math.isfinite(slope)
                   and abs((angle - slope + 180) % 360 - 180) <= 30
                   and abs(angle) < 60) if qualified else False
@@ -823,7 +836,8 @@ class DrivingRewardTracker:
                     driving_distance_delta_m=delta, driving_new_progress_m=new_progress,
                     driving_max_distance_m=self.max_distance,
                     driving_no_motion_seconds=self.no_motion, driving_inverted_seconds=self.inverted,
-                    stationary_inverted_seconds=self._still_seconds,
+                    stationary_inverted_seconds=self._still_seconds, visual_speed_radii_s=visual_speed,
+                    uphill_rollback_seconds=self.rollback,
                     driving_stall_charged_seconds=charged, driving_stall_reason=reason,
                     driving_recovery_confirmed=recovered, driving_recovery_armed=self.recovery_anchor is not None,
                     driving_recovery_anchor_m=anchor, driving_recovery_total=self.recovery_total,
@@ -876,6 +890,10 @@ the separately validated, versioned estimators; the UI gate stays external.
         self._air_balance = AirBalanceTracker(self.config)
         self._driving = DrivingRewardTracker(self.config)
         self._landing_paid = 0.0
+        self._motion = None
+        if self.config.uphill_rollback_cost_per_second:
+            from .trophy_motion import TrophyMotion
+            self._motion = TrophyMotion()
         self.last_info = {}
 
     def _break_stall(self):
@@ -1030,9 +1048,15 @@ the separately validated, versioned estimators; the UI gate stays external.
         info["topple_posture_only"] = bool(posture_only)
         posture_eligible = bool(eligible and (trusted_distance or posture_only))
         if self.config.driving_reward_version == 2:
+            visual_speed = None
+            if self._motion is not None:
+                if not contiguous or not trusted_distance or angle is None:
+                    self._motion.reset()
+                if trusted_distance and angle is not None:
+                    visual_speed = self._motion.update(pixels, pose, timestamp)
             driving = self._driving.observe(angle, ground, distance_m, timestamp,
                 eligible=bool(eligible and trusted_distance), contiguous=contiguous,
-                action=action, paid=self._stall_paid)
+                action=action, paid=self._stall_paid, visual_speed=visual_speed)
             info.update(driving)
             self._stall_paid -= driving["reward_stall"]
             # Missing distance never supplies P2 posture evidence. A sustained

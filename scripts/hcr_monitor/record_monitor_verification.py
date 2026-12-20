@@ -62,6 +62,7 @@ VISUAL_DEFAULTS = dict(refuel_bonus=1.0, stall_cost_per_second=0.05,
     topple_min_rotation_degrees=14.0, topple_incident_cap=0.5, topple_episode_cap=1.0,
     topple_detector_version=1, topple_eligibility_version=1,
     driving_reward_version=1, pose_detector_version=1, stationary_inversion_seconds=0.,
+    uphill_rollback_cost_per_second=0.,
     motion_stall_cost_per_second=.08, motion_stall_grace_seconds=2.,
     inverted_cost_per_second=.12, inverted_grace_seconds=1., inverted_degrees=140.,
     recovery_bonus=.1, recovery_episode_cap=.2, recovery_min_new_progress_m=2.,
@@ -479,7 +480,7 @@ class _DrivingEvidence:
         self.motion = self.inverted = self.recovery = 0.0
         self.anchor = None
         self.inversion_start = None
-        self.still = 0.
+        self.still = self.rollback = 0.
 
     def update(self, record, contiguous, cfg, paid):
         angle, distance = record.get('body_angle_deg'), record.get('distance_m')
@@ -509,7 +510,14 @@ class _DrivingEvidence:
         if eligible:
             self.frontier = distance if self.frontier is None else max(self.frontier, distance)
         old_motion, old_inverted = self.motion, self.inverted
-        self.motion = old_motion+dt if chain and delta == 0 and held and self.last[2] == action else 0.
+        speed, slope = record.get('visual_speed_radii_s'), record.get('terrain_slope_under_deg')
+        rollback_rate = cfg['uphill_rollback_cost_per_second']
+        old_rollback = self.rollback
+        rolling = (chain and rollback_rate and delta <= 0 and action in (0, 1) and self.last[2] in (0, 1)
+                   and abs(angle) < 85 and _number(slope) and 10 <= slope <= 90 and _number(speed) and speed < -1)
+        self.rollback = old_rollback+dt if rolling else 0.
+        self.motion = (old_motion+dt if chain and delta == 0 and held and self.last[2] == action
+                       and (speed is None or _number(speed) and abs(speed) <= 1.) else 0.)
         self.inverted = (old_inverted+dt if chain and abs(angle) >= cfg['inverted_degrees']
                          and abs(self.last[3]) >= cfg['inverted_degrees'] else 0.)
         grace = cfg['stationary_inversion_seconds']
@@ -530,6 +538,9 @@ class _DrivingEvidence:
         elif self.inverted > cfg['inverted_grace_seconds']:
             reason, rate = 'inverted', cfg['inverted_cost_per_second']
             charge = max(0., self.inverted-cfg['inverted_grace_seconds'])-max(0., old_inverted-cfg['inverted_grace_seconds'])
+        elif self.rollback > .3:
+            reason, rate = 'uphill_rollback', rollback_rate
+            charge = self.rollback - max(.3, old_rollback)
         elif self.motion > cfg['motion_stall_grace_seconds']:
             reason, rate = 'held_pedal', cfg['motion_stall_cost_per_second']
             charge = max(0., self.motion-cfg['motion_stall_grace_seconds'])-max(0., old_motion-cfg['motion_stall_grace_seconds'])
@@ -556,6 +567,7 @@ class _DrivingEvidence:
             driving_recovery_armed=self.anchor is not None, driving_recovery_anchor_m=anchor,
             driving_recovery_total=self.recovery,
             driving_action=action if type(action) is int and action in (0, 1, 2) else None,
+            **({'uphill_rollback_seconds': self.rollback} if rollback_rate or 'uphill_rollback_seconds' in record else {}),
             **({'stationary_inverted_seconds': self.still} if grace or 'stationary_inverted_seconds' in record else {}))
 
 
@@ -698,6 +710,8 @@ def audit_rewards(events, configuration):
             or type(progress_version) is not int or progress_version != driving_version
             or type(cfg['pose_detector_version']) is not int or cfg['pose_detector_version'] not in (1, 2)):
         raise ValueError('Reward audit requires matching supported progress/driving versions')
+    if cfg['uphill_rollback_cost_per_second'] and (driving_version != 2 or cfg['pose_detector_version'] != 2):
+        raise ValueError('Rollback requires driving v2 and Trophy v2')
     if cfg['stationary_inversion_seconds'] and (cfg['stationary_inversion_seconds'] < 1
             or driving_version != 2 or cfg['pose_detector_version'] != 2):
         raise ValueError('Stationary inversion requires Trophy v2 and at least one second of evidence')
@@ -967,6 +981,12 @@ def audit_rewards(events, configuration):
                               or 'topple_risk_persisting' in record)
         expected_driving = None
         if driving_version == 2:
+            speed = record.get('visual_speed_radii_s')
+            if ((cfg['uphill_rollback_cost_per_second'] and 'visual_speed_radii_s' not in record)
+                    or (speed is not None and (not cfg['uphill_rollback_cost_per_second'] or not _number(speed)
+                        or abs(speed) > 24 or not contiguous or not _number(angle) or suppressed is not None
+                        or not _number(record.get('distance_m')) or record.get('reward_deferred')))):
+                error(event, 'invalid_visual_speed_evidence')
             expected_driving = state['driving'].update(record, contiguous, cfg, state['stall'])
             for name, value in expected_driving.items():
                 # Historical P2 rows did not retain ground on deferred frames.

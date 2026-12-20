@@ -79,8 +79,8 @@ def read_configuration(path: Path) -> dict:
 
 def _check_model_configuration(value: dict) -> None:
     """Validate optional model overrides without importing Torch for check."""
-    if not isinstance(value, dict) or not set(value) <= {"telemetry_dim", "telemetry_hidden_dim", "telemetry_window"}:
-        raise ValueError("model configuration permits only telemetry_dim, telemetry_hidden_dim and telemetry_window")
+    if not isinstance(value, dict) or not set(value) <= {'telemetry_dim', 'telemetry_hidden_dim', 'telemetry_window', 'course_memory'}:
+        raise ValueError('model configuration permits only telemetry_dim, telemetry_hidden_dim, telemetry_window and course_memory')
     td = value.get("telemetry_dim", 0)
     hd = value.get("telemetry_hidden_dim", 64)
     if isinstance(td, bool) or not isinstance(td, int) or td < 0:
@@ -90,7 +90,11 @@ def _check_model_configuration(value: dict) -> None:
     window = value.get('telemetry_window', 1)
     if type(window) is not int or not 1 <= window <= 64:
         raise ValueError('model.telemetry_window must be an integer in [1,64]')
-    if window > 1:
+    if 'course_memory' in value:
+        from .hill_memory import COURSE, MEMORY_DIM
+        if value['course_memory'] != COURSE or td != MEMORY_DIM or window <= 1:
+            raise ValueError('course memory requires matching course and telemetry window')
+    elif window > 1:
         from .telemetry import SUPPORTED_TELEMETRY_DIMS
         if td not in SUPPORTED_TELEMETRY_DIMS:
             raise ValueError('model.telemetry_window requires a supported telemetry dimension')
@@ -387,6 +391,7 @@ def main(argv=None) -> int:
     requested_telemetry_dim = model_cfg_overrides.get("telemetry_dim", 0)
     requested_telemetry_hidden = model_cfg_overrides.get("telemetry_hidden_dim", 64)
     requested_window = model_cfg_overrides.get('telemetry_window', 1)
+    course = model_cfg_overrides.get('course_memory')
     telemetry_upgraded = False
     if args.resume:
         if requested_telemetry_dim > 0:
@@ -395,7 +400,8 @@ def main(argv=None) -> int:
             if saved_td < requested_telemetry_dim:
                 trainer = PPOTrainer.upgrade_checkpoint_for_telemetry(
                     args.resume, telemetry_dim=requested_telemetry_dim,
-                    telemetry_hidden_dim=requested_telemetry_hidden, telemetry_window=requested_window, device=args.device)
+                    telemetry_hidden_dim=requested_telemetry_hidden, telemetry_window=requested_window,
+                    course_memory=course, device=args.device)
                 telemetry_upgraded = True
             else:
                 trainer = PPOTrainer.load_checkpoint(args.resume, device=args.device)
@@ -408,6 +414,12 @@ def main(argv=None) -> int:
                              device=args.device, seed=args.seed)
         if trainer.model.config.telemetry_dim != requested_telemetry_dim:
             p.error("checkpoint telemetry_dim differs from configured model.telemetry_dim")
+    if getattr(trainer.model.config, 'course_memory', None) != course:
+        p.error('checkpoint course memory differs from configured course')
+    if course is not None:
+        if not args.resume:
+            p.error('course memory requires a resumable PPO checkpoint, not weights alone')
+        report['course_memory'] = {'course': course, 'prior_races': trainer.course_memory.races}
     if getattr(trainer.model.config, 'telemetry_window', 1) != requested_window:
         p.error('checkpoint telemetry window differs from model.telemetry_window')
     if requested_window > 1 and trainer.model.config.telemetry_hidden_dim != requested_telemetry_hidden:

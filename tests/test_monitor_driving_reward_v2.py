@@ -185,6 +185,23 @@ def test_pose_v2_partial_wheel_and_roof_do_not_create_flight():
     assert verify(rows, cfg)['stall_penalty_total'] > 0
 
 
+@pytest.mark.parametrize('action,slope,speed,charged', [
+    (1, 21., -4., True), (0, 20., -3., True), (2, 20., -4., False),
+    (1, -22., -3., False), (1, 20., None, False), (1, 20., -.8, False),
+])
+def test_rollback_requires_sustained_uncommanded_uphill_motion(monkeypatch, action, slope, speed, charged):
+    from dawn_rl.trophy_motion import TrophyMotion
+    monkeypatch.setattr(TrophyMotion, 'update', lambda self, pixels, pose, t: speed if t > 100.125 else None)
+    rows, cfg = trace([dict(angle=20., ground=ground(slope=slope), action=action)]*8,
+                      pose_detector_version=2, uphill_rollback_cost_per_second=.18)
+    amount = verify(rows, cfg)['stall_penalty_total']
+    assert amount == pytest.approx((.875-.3)*.18 if charged else 0.)
+    if charged:
+        assert rows[-1]['driving_stall_reason'] == 'uphill_rollback'
+        rows[-1]['visual_speed_radii_s'] = 1.
+        assert not _MODULE.audit_rewards(rows, cfg)['passed']
+
+
 def test_stationary_inversion_without_visible_ground_never_claims_contact():
     still = dict(angle=-157., ground={'ground_valid': False}, action=0)
     rows, cfg = trace([still] * 15, stationary_inversion_seconds=1.5, pose_detector_version=2)

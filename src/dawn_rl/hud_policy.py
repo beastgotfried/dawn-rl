@@ -44,6 +44,7 @@ class HudPolicyConfig(PolicyConfig):
     telemetry_dim: int = 0
     telemetry_hidden_dim: int = 64
     telemetry_window: int = 1
+    course_memory: str | None = None
     observation_keys: ClassVar[tuple[str, ...]] = ("screen", "fuel", "rpm")
 
     def __post_init__(self) -> None:
@@ -60,6 +61,10 @@ class HudPolicyConfig(PolicyConfig):
             raise ValueError("telemetry_window must be an integer in [1, 64]")
         if self.telemetry_window > 1 and self.telemetry_dim == 0:
             raise ValueError("telemetry_window > 1 requires positive telemetry_dim")
+        if self.course_memory is not None:
+            from .hill_memory import COURSE, MEMORY_DIM
+            if self.course_memory != COURSE or self.telemetry_dim != MEMORY_DIM or self.telemetry_window <= 1:
+                raise ValueError('course memory requires the Trophy Truck telemetry window and course identity')
         if self.channels_per_frame != 3:
             raise ValueError("HUD policy observations must contain RGB images")
 
@@ -91,6 +96,8 @@ class HudPolicyConfig(PolicyConfig):
 
     def to_dict(self) -> dict[str, object]:
         values = asdict(self)
+        if self.course_memory is None:
+            values.pop('course_memory')
         if self.telemetry_window == 1:
             values.pop("telemetry_window")
         if values.get("telemetry_dim") == 0 and values.get("telemetry_hidden_dim") == 64:

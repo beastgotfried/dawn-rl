@@ -29,6 +29,7 @@ import torch
 
 from .fast_inference import get_or_sync_onnx_runner
 from .hcr import HCRAction
+from .hill_memory import HillHistory, MEMORY_NAMES
 from .fuel_vision import FULL_TOPUP_MINIMUM_FRACTION, FULL_TOPUP_MINIMUM_INCREASE
 from .live_env import LiveEnvironmentError, LiveRaceEnv, LiveTimingError, TerminalBeforeDispatch
 from .ppo import PPOTrainer, RolloutBatch
@@ -196,6 +197,7 @@ class CollectedRollout:
     batch: RolloutBatch
     metrics: dict[str, Any]
     transitions: tuple[dict[str, Any], ...] = ()
+    completed_histories: tuple[HillHistory, ...] = ()
 
 
 def _images(observation: object, trainer: PPOTrainer, *, telemetry: np.ndarray | None = None) -> dict[str, torch.Tensor]:
@@ -533,10 +535,20 @@ def _audit_driving_reward(audit, info, components, expected_config=None):
                            or info.get('airborne') is not False or info['driving_grounded'] or eligible or bonus))):
         raise CollectionError('stationary inversion lacks measured posture and distance')
     limit = min(cfg.max_sample_gap_seconds, still - cfg.stationary_inversion_seconds) if stationary else dt
-    if reason not in (None, 'held_pedal', 'inverted', 'stationary_inversion') or not 0 <= charged <= limit + 1e-9:
+    speed = audit['visual_speed_radii_s']
+    rollback = audit['uphill_rollback_seconds']
+    if speed is not None and (not cfg.uphill_rollback_cost_per_second or abs(speed) > 24 or angle is None
+                              or distance is None or info.get('reward_deferred') or info.get('visual_reward_suppressed')):
+        raise CollectionError('invalid visual speed evidence')
+    if (rollback is None or rollback < 0 or (reason == 'uphill_rollback') != (rollback > .3)
+            or (rollback and (not chain or delta > 0 or action not in (0, 1) or abs(angle) >= 85
+                              or speed is None or speed >= -1 or not 10 <= _finite(info.get('terrain_slope_under_deg'), 'slope') <= 90))):
+        raise CollectionError('uphill rollback lacks verified motion')
+    if reason not in (None, 'held_pedal', 'inverted', 'stationary_inversion', 'uphill_rollback') or not 0 <= charged <= limit + 1e-9:
         raise CollectionError("P2 stall interval is invalid")
     if penalty:
-        rate = cfg.motion_stall_cost_per_second if reason == 'held_pedal' else cfg.inverted_cost_per_second
+        rate = {'held_pedal': cfg.motion_stall_cost_per_second,
+                'uphill_rollback': cfg.uphill_rollback_cost_per_second}.get(reason, cfg.inverted_cost_per_second)
         if (not (chain or stationary) or reason is None or charged <= 0 or penalty > charged * rate + 1e-9
                 or _finite(info.get("stall_penalty_episode_total"), "P2 stall total") > cfg.stall_episode_cap + 1e-9
                 or info["stall_penalty_episode_total"] + 1e-9 < penalty
@@ -1244,14 +1256,19 @@ def _collect_rollout(
             if not isinstance(observation, dict) or 'telemetry' in observation:
                 raise CollectionError('recurrent history must come from the collector')
             history = np.zeros((window, telemetry_dim), dtype=np.float32)
+        hill = HillHistory(trainer.course_memory) if trainer.course_memory is not None else None
         tracker: DrivingTelemetryTracker | None = None
         if telemetry_dim > 0 and (not isinstance(observation, dict) or "telemetry" not in observation):
-            if telemetry_dim not in SUPPORTED_TELEMETRY_DIMS:
+            tracker_dim = TELEMETRY_V10_DIM if hill else telemetry_dim
+            if tracker_dim not in SUPPORTED_TELEMETRY_DIMS:
                 raise CollectionError(
                     f"built-in telemetry tracker supports {SUPPORTED_TELEMETRY_DIMS} features, not {telemetry_dim}")
-            tracker = DrivingTelemetryTracker(dim=telemetry_dim)
+            tracker = DrivingTelemetryTracker(dim=tracker_dim)
             telemetry = tracker.reset(reset_info)
-            if history is not None:
+            if hill is not None:
+                history[-1, :tracker_dim] = telemetry
+                history[-1, tracker_dim:] = hill.observe(reset_info, None)
+            elif history is not None:
                 history[-1] = telemetry
         current = _images(observation, trainer, telemetry=history if history is not None else telemetry)
         current_info = reset_info
@@ -1333,7 +1350,9 @@ def _collect_rollout(
                 telemetry = tracker.update(int(action), info)
                 if history is not None:
                     history[:-1] = history[1:]
-                    history[-1] = telemetry
+                    history[-1, :tracker_dim] = telemetry
+                    if hill is not None:
+                        history[-1, tracker_dim:] = hill.observe(info, int(action))
             if prepared_next is None:
                 following = _images(next_observation, trainer, telemetry=history if history is not None else telemetry)
             else:
@@ -1612,11 +1631,17 @@ def _collect_rollout(
     if history is not None:
         metrics['telemetry_window'] = window
         metrics['telemetry_dim'] = telemetry_dim
-        if telemetry_dim == TELEMETRY_V10_DIM:
+        if tracker_dim == TELEMETRY_V10_DIM:
             from .telemetry import TELEMETRY_V10_FEATURE_NAMES
             latest = batch.observations['telemetry'][:, -1]
+            names = TELEMETRY_V10_FEATURE_NAMES + (MEMORY_NAMES if hill else ())
             metrics['valid_measurements'] = {name: int(latest[:, i].sum())
-                for i, name in enumerate(TELEMETRY_V10_FEATURE_NAMES) if name.endswith('_valid')}
+                for i, name in enumerate(names) if name.endswith('_valid')}
+            if hill is not None:
+                metrics.update(memory_races=hill.course.races, memory_sections=len(hill.approaches),
+                               memory_hits=int(latest[:, names.index('section_known')].sum()),
+                               ahead_hits=int(latest[:, names.index('ahead_known')].sum()),
+                               rollback_sections=len(hill.rollbacks))
     if prepare_optimization_seconds is not None:
         metrics["prepare_optimization_seconds"] = prepare_optimization_seconds
     if rows and "reward_progress" in rows[0]["audit"]:
@@ -1631,6 +1656,8 @@ def _collect_rollout(
         if "reward_recovery" in rows[0]["audit"]:
             metrics["reward_recovery"] = sum(row["audit"]["reward_recovery"] for row in rows)
             metrics['reward_landing'] = sum(row['audit']['reward_landing'] for row in rows)
+            metrics['rollback_cost_steps'] = sum(row['audit']['driving_stall_reason'] == 'uphill_rollback'
+                                                  and row['audit']['reward_stall'] < 0 for row in rows)
             metrics["successful_recoveries"] = sum(row["audit"]["reward_recovery"] > 0 for row in rows)
             metrics["held_pedal_stall_steps"] = sum(row["audit"].get("driving_stall_reason") == "held_pedal"
                                                      and row["audit"]["reward_stall"] < 0 for row in rows)
@@ -1650,7 +1677,8 @@ def _collect_rollout(
     # Keep audit flags aligned with the final, actual rollout boundary.
     for row in rows:
         row["audit"]["truncated"] = row["truncated"]
-    return CollectedRollout(batch, metrics, tuple(row["audit"] for row in rows))
+    completed = (hill,) if hill is not None and metrics['episode_complete'] and not deterministic else ()
+    return CollectedRollout(batch, metrics, tuple(row["audit"] for row in rows), completed)
 
 
 def collect_training_batch(
@@ -1742,7 +1770,8 @@ def collect_training_batch(
             "raw_observation_bytes": count*raw_bytes_per_step,
             "raw_observation_byte_cap": config.max_observation_bytes,
         }
-        return CollectedRollout(merged, metrics, transitions)
+        completed = tuple(h for segment in segments for h in segment.completed_histories)
+        return CollectedRollout(merged, metrics, transitions, completed)
     except BaseException as exc:
         failed = sanitize_collection_failure(getattr(exc, "collection_failure", None))
         failed_partial = failed.get("completed_partial_steps") if failed else 0
@@ -2028,6 +2057,10 @@ def run_training(
             publish("updating", last_rollout=collection_metrics)
             behavior_checkpoint = dict(state["durable_checkpoint"])
             result = trainer.update(rollout.batch)
+            if trainer.course_memory is not None and result['updated']:
+                for completed in rollout.completed_histories:
+                    trainer.course_memory = trainer.course_memory.with_episode(completed)
+                result['memory_races_after_update'] = trainer.course_memory.races
             # Re-export updated weights to ONNX Runtime while gameplay is halted
             # so tick 0 of the next race never stalls on CoreML compilation.
             get_or_sync_onnx_runner(trainer, _policy_stamp(trainer))

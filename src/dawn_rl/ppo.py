@@ -20,6 +20,7 @@ from torch import Tensor
 
 from .hud_policy import HUD_MODEL_TYPE, HudImpalaActorCritic, HudPolicyConfig
 from .policy import ACTION_NAMES
+from .hill_memory import CourseMemory
 
 
 def _integer(value: object, name: str, *, minimum: int = 1) -> int:
@@ -279,6 +280,7 @@ class PPOTrainer:
         self.config = config if config is not None else PPOConfig()
         self.device = device
         self.model = model.to(device).eval()
+        self.course_memory = CourseMemory() if model.config.course_memory is not None else None
         if model.config.telemetry_window > 1:
             self.model.set_visual_backbone_frozen(freeze_policy_head=True)
         self.optimizer = torch.optim.Adam(self.model.parameters(), lr=self.config.learning_rate, eps=1e-5)
@@ -604,6 +606,8 @@ class PPOTrainer:
             "torch_cpu_rng_state": torch.get_rng_state(),
             "torch_mps_rng_state": torch.mps.get_rng_state().cpu() if self.device == "mps" else None,
         }
+        if self.course_memory is not None:
+            payload['course_memory'] = self.course_memory.export()
         _validate_finite_tree(payload)
         # A failed write must not destroy the previous complete checkpoint.
         import os
@@ -650,6 +654,10 @@ class PPOTrainer:
             model = HudImpalaActorCritic(HudPolicyConfig(**payload["model_config"]))
             model.load_state_dict(payload["model_state"], strict=True)
             trainer = cls(model, PPOConfig(**payload["ppo_config"]), device=device)
+            if model.config.course_memory is not None:
+                trainer.course_memory = CourseMemory.restore(payload.get('course_memory'))
+            elif 'course_memory' in payload:
+                raise ValueError('unexpected course memory for a legacy checkpoint')
             _validate_adam_state(payload["optimizer_state"], model, trainer.config)
             trainer.optimizer.load_state_dict(payload["optimizer_state"])
             _initialize_windowed_adam_state(trainer.optimizer, model)
@@ -675,6 +683,7 @@ class PPOTrainer:
         telemetry_dim: int,
         telemetry_hidden_dim: int = 64,
         telemetry_window: int = 1,
+        course_memory: str | None = None,
         device: str = "cpu",
         restore_rng: bool = True,
     ) -> PPOTrainer:
@@ -684,8 +693,8 @@ class PPOTrainer:
         (D_old -> D_new with D_new > D_old and matching telemetry_hidden_dim).
         Copies all existing weights and Adam moments, and zero-initializes only
         the newly added projection/input columns so step-0 predictions match.
-        W>1 is supported from visual-only checkpoints and freezes the visual
-        backbone and policy head, keeping the GRU, residual and critic trainable.
+        Widening a GRU preserves its window, existing input columns and Adam
+        moments. Additional feature columns start at zero in both input layers.
         """
         base = cls.load_checkpoint(path, device=device, restore_rng=restore_rng)
         old_td = base.model.config.telemetry_dim
@@ -693,16 +702,22 @@ class PPOTrainer:
             raise ValueError("checkpoint telemetry_dim must be smaller than requested telemetry_dim")
         if old_td > 0 and base.model.config.telemetry_hidden_dim != telemetry_hidden_dim:
             raise ValueError("telemetry widening requires matching telemetry_hidden_dim")
-        if old_td > 0 and (base.model.config.telemetry_window != 1 or telemetry_window != 1):
-            raise ValueError("windowed telemetry upgrade requires a visual-only checkpoint")
+        if old_td > 0 and base.model.config.telemetry_window != telemetry_window:
+            raise ValueError('telemetry widening requires the same history window')
+        if base.course_memory is not None:
+            raise ValueError('cannot drop or remap existing course memory during a telemetry upgrade')
         upgraded_cfg = HudPolicyConfig(
             **{**asdict(base.model.config),
                "telemetry_dim": telemetry_dim,
                "telemetry_hidden_dim": telemetry_hidden_dim,
-               "telemetry_window": telemetry_window}
+               "telemetry_window": telemetry_window, "course_memory": course_memory}
         )
-        upgraded_model = HudImpalaActorCritic(upgraded_cfg).to(device).eval()
+        # Parameter initialization runs on CPU. It must not consume the resumed action RNG.
+        with torch.random.fork_rng(devices=[]):
+            upgraded_model = HudImpalaActorCritic(upgraded_cfg)
+        upgraded_model = upgraded_model.to(device).eval()
         base_state = base.model.state_dict()
+        input_weights = {'telemetry_encoder.0.weight', 'telemetry_gru.weight_ih_l0'}
         if old_td == 0:
             missing, unexpected = upgraded_model.load_state_dict(base_state, strict=False)
             if unexpected or not all(name.startswith(("telemetry_encoder.", "telemetry_gru.")) for name in missing):
@@ -710,9 +725,9 @@ class PPOTrainer:
         else:
             widened_state = {}
             for name, tensor in base_state.items():
-                if name == "telemetry_encoder.0.weight":
-                    new_w = torch.zeros((telemetry_hidden_dim, telemetry_dim), dtype=tensor.dtype, device=tensor.device)
-                    new_w[:, :old_td] = tensor
+                if name in input_weights:
+                    new_w = tensor.new_zeros((tensor.size(0), tensor.size(1) + telemetry_dim - old_td))
+                    new_w[:, :tensor.size(1)] = tensor
                     widened_state[name] = new_w
                 else:
                     widened_state[name] = tensor
@@ -723,9 +738,7 @@ class PPOTrainer:
         trainer.optimizer_steps = base.optimizer_steps
         trainer.rollouts_processed = base.rollouts_processed
         trainer.transitions_processed = base.transitions_processed
-        # Transfer Adam moments for all matching parameters by name, widening
-        # telemetry_encoder.0.weight moments with zero-init for the new columns
-        # so initial checkpoints satisfy full-coverage Adam validation.
+        # The residual encoder has a GRU hidden prefix before the raw input columns.
         old_params_by_name = dict(base.model.named_parameters())
         old_state = base.optimizer.state
         if old_state:
@@ -734,11 +747,11 @@ class PPOTrainer:
                 old_param = old_params_by_name.get(name)
                 if old_param is not None and old_param in old_state:
                     entry = old_state[old_param]
-                    if old_td > 0 and name == "telemetry_encoder.0.weight":
+                    if old_td > 0 and name in input_weights:
                         new_entry = {"step": entry["step"].detach().clone()}
                         for moment_key in ("exp_avg", "exp_avg_sq"):
                             buf = torch.zeros_like(param, device=device)
-                            buf[:, :old_td] = entry[moment_key].detach().clone().to(device)
+                            buf[:, :old_param.size(1)] = entry[moment_key].detach().to(device)
                             new_entry[moment_key] = buf
                         trainer.optimizer.state[param] = new_entry
                     else:

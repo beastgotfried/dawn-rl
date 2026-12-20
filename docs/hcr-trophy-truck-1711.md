@@ -48,6 +48,22 @@ The original three-second stall rule misses the 580 m bridge stall because accep
 
 The next launch passes 100 validation transitions. It collects 290 transitions at 10 Hz with a maximum action interval of 102.7 ms. Policy 165 reaches 411 m during collection. The KL limit stops optimization after 96 distinct rows and three optimizer steps. The new checkpoint is `artifacts/hcr1-trophy-166b/checkpoint-latest.pt`. This rollout has no stall penalty. It does not establish a bridge improvement for policy 166.
 
+## Frozen probability matching
+
+Use `evaluate_balanced` for a deterministic evaluation that uses all three PPO action probabilities. Supply the same trainer and live environment as `collect_rollout`.
+
+```python
+from dawn_rl.live_training import CollectorConfig, evaluate_balanced
+
+result = evaluate_balanced(trainer, env, CollectorConfig(max_steps=9000, max_episode_seconds=900))
+```
+
+The environment also enforces its own episode limit. Set that limit before the race. Keep the frame and lease limits unchanged.
+
+At each decision, the selector adds the model probabilities to the totals for this race. It selects the action with the largest difference between its total and its previous selection count. A new race starts with zero totals and counts. No course rule changes the action.
+
+Report `balanced` separately from argmax and stochastic races. The result contains metrics and transition records, not a PPO batch or new course memory. Each `old_log_probability` describes the model distribution, not the deterministic selector. Do not train on these records.
+
 ## Policy 166 with pitch assistance
 
 The game confirms **1,088 m** on attempt 15. The truck overturns on a bridge and runs out of fuel. This is a hybrid result, not a model-only result. Pitch assistance changes 668 of 1,391 commands. It uses the orange body angle, its rate of change and recent measured speed. It does not update the model.

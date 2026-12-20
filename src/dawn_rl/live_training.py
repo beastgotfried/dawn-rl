@@ -193,6 +193,14 @@ class TrainingLimits:
 
 
 @dataclass(frozen=True)
+class FrozenEvaluation:
+    """Diagnostics only. Deterministic action frequencies are not PPO samples."""
+
+    metrics: dict[str, Any]
+    transitions: tuple[dict[str, Any], ...]
+
+
+@dataclass(frozen=True)
 class CollectedRollout:
     batch: RolloutBatch
     metrics: dict[str, Any]
@@ -250,10 +258,31 @@ def _forward(trainer: PPOTrainer, images: dict[str, torch.Tensor]):
         return trainer.model({name: tensor.unsqueeze(0).to(trainer.device) for name, tensor in images.items()})
 
 
+class _ActionBalance:
+    """One frozen episode's cumulative model probabilities and action counts."""
+
+    def __init__(self):
+        self.mass = torch.zeros(len(HCRAction), dtype=torch.float64, device='cpu')
+        self.counts = torch.zeros_like(self.mass)
+
+    def choose(self, logits: torch.Tensor) -> torch.Tensor:
+        if (logits.shape != (1, len(HCRAction)) or not logits.is_floating_point()
+                or not torch.isfinite(logits).all()):
+            raise CollectionError('invalid frozen action logits')
+        self.mass.add_(logits[0].to(device='cpu', dtype=torch.float64).softmax(0))
+        action = (self.mass - self.counts).argmax().reshape(1)
+        self.counts[action] += 1.
+        return action
+
+
 def _sample(trainer: PPOTrainer, images: dict[str, torch.Tensor], *, prepared_output=None,
-            deterministic: bool = False):
+            deterministic: bool = False, balance: _ActionBalance | None = None):
     with torch.inference_mode():
-        if prepared_output is None:
+        if balance is not None:
+            logits, values = _forward(trainer, images) if prepared_output is None else prepared_output
+            action, log_prob, entropy, value = trainer.model.get_action_and_value_from_output(
+                logits, values, action=balance.choose(logits))
+        elif prepared_output is None:
             runner = get_or_sync_onnx_runner(trainer, _policy_stamp(trainer))
             if runner is not None:
                 logits, values = runner.forward(images)
@@ -1105,13 +1134,32 @@ def collect_rollout(
     clock: Callable[[], float] = time.monotonic, deterministic: bool = False,
 ) -> CollectedRollout:
     """Collect a complete stopped rollout, retaining every discarded attempt's count."""
+    return _collect_stopped(trainer, env, config, deadline=deadline, stop_event=stop_event,
+                            clock=clock, deterministic=deterministic, balance=None)
+
+
+def evaluate_balanced(
+    trainer: PPOTrainer, env: RaceEnvironment, config: CollectorConfig | None = None,
+    *, deadline: float | None = None, stop_event: threading.Event | None = None,
+    clock: Callable[[], float] = time.monotonic,
+) -> FrozenEvaluation:
+    """Match cumulative action probabilities for one frozen race, without random draws.
+
+    Each transition reports the selected action's original model log probability,
+    not a sampling likelihood for the deterministic selector.
+    """
+    return _collect_stopped(trainer, env, config, deadline=deadline, stop_event=stop_event,
+                            clock=clock, deterministic=True, balance=_ActionBalance())
+
+
+def _collect_stopped(trainer, env, config, *, deadline, stop_event, clock, deterministic, balance):
     attempt = {"phase": "pre_reset", "completed_partial_steps": 0,
                "termination_reason": None, "halt_confirmed": False, "prior_error": None}
     qos_evidence = {}
     try:
         with collection_thread_qos() as qos_evidence:
             rollout = _collect_rollout(trainer, env, config, deadline=deadline, stop_event=stop_event,
-                                       clock=clock, deterministic=deterministic, _attempt=attempt)
+                                       clock=clock, deterministic=deterministic, balance=balance, _attempt=attempt)
         # Restoration and its readback precede any batch reaching PPO.
         if qos_evidence.get("qos_restore_attempted") and not qos_evidence.get("qos_restore_verified"):
             raise CollectionError("collection thread scheduling priority restoration was not verified")
@@ -1141,8 +1189,9 @@ def collect_rollout(
 def _collect_rollout(
     trainer: PPOTrainer, env: RaceEnvironment, config: CollectorConfig | None = None,
     *, deadline: float | None = None, stop_event: threading.Event | None = None,
-    clock: Callable[[], float] = time.monotonic, deterministic: bool = False, _attempt: dict,
-) -> CollectedRollout:
+    clock: Callable[[], float] = time.monotonic, deterministic: bool = False,
+    balance: _ActionBalance | None = None, _attempt: dict,
+) -> CollectedRollout | FrozenEvaluation:
     """Collect one episode/cutoff from one unchanged categorical policy.
 
     Every return is preceded by a successful ``env.halt()``. An exception,
@@ -1159,6 +1208,11 @@ def _collect_rollout(
         raise TypeError("config must be CollectorConfig")
     if type(deterministic) is not bool:
         raise TypeError("deterministic must be a boolean")
+    selection: dict[str, Any] = {'deterministic': True} if deterministic else {}
+    if balance is not None:
+        if not deterministic:
+            raise ValueError('probability matching is evaluation-only')
+        selection['balance'] = balance
     if deadline is not None:
         deadline = _finite(deadline, "deadline")
     trainer.model.eval()
@@ -1200,6 +1254,13 @@ def _collect_rollout(
             maximum = _finite(info.get("max_frame_age_seconds", 0.05), "max_frame_age_seconds", positive=True)
         except ValueError as exc:
             raise CollectionError("invalid observation timing metadata") from exc
+        if balance is not None and isinstance(env, LiveRaceEnv):
+            latest = env.capture.latest(timeout=env.config.frame_timeout_seconds)
+            if (latest.invalidations != info.get('history_invalidations')
+                    or latest.generation != info.get('observation_generation')
+                    or latest.reading.state != 'gameplay' or latest.valid_frames != 4
+                    or not .9 <= latest.reading.state_confidence <= 1):
+                raise CollectionError('invalidated history during frozen evaluation')
         age = clock() - captured
         if age < 0:
             raise CollectionError("observation is from an incompatible future clock before inference")
@@ -1212,7 +1273,7 @@ def _collect_rollout(
         _attempt["phase"] = "inference"
         check_observation(info)
         before = clock()
-        result = _sample(trainer, images, **({"deterministic": True} if deterministic else {}))
+        result = _sample(trainer, images, **selection)
         after = clock()
         inference_times.append((after - before) * 1000)
         return (*result, before, after)
@@ -1283,6 +1344,8 @@ def _collect_rollout(
                 cutoff_reason = "time_limit"
                 break
             action, log_prob, value, entropy, inference_started, inference_completed = selected
+            if balance is not None:
+                check_observation(current_info)
             prepared_next = None
 
             def prepare_next(observation, metadata):
@@ -1393,11 +1456,8 @@ def _collect_rollout(
                     selected = sample(following, info)
                 else:
                     _attempt['phase'] = 'inference'
-                    # The 80ms input-age gate ran immediately before the
-                    # actual forward above. This only draws from its logits;
-                    # dispatch still enforces the slot and source-bound lease.
-                    result = _sample(trainer, following, prepared_output=prepared_output,
-                                     **({"deterministic": True} if deterministic else {}))
+                    # Only select an action after the prepared outcome survives truncation checks.
+                    result = _sample(trainer, following, prepared_output=prepared_output, **selection)
                     after = clock()
                     inference_times.append((after-prepared_started)*1000)
                     selected = (*result, prepared_started, after)
@@ -1482,7 +1542,8 @@ def _collect_rollout(
                     raise CollectionError("P2 episode counters or frontier changed inconsistently")
             if rows and (("reward_progress" in rows[0]["audit"]) != ("reward_progress" in audit)):
                 raise CollectionError("reward accounting mode changed within a rollout")
-            rows.append({"observations": current, "actions": int(action), "rewards": checked_reward,
+            rows.append({"observations": current if balance is None else None,
+                         "actions": int(action), "rewards": checked_reward,
                          "values": value, "old_log_probs": log_prob, "next_values": next_value,
                          "terminated": terminated, "truncated": truncated, "entropy": entropy,
                          "audit": audit})
@@ -1607,17 +1668,9 @@ def _collect_rollout(
     _attempt["phase"] = "post_halt"
     check_cancel()
     check_policy()
-    batch = RolloutBatch(
-        observations={name: torch.stack([row["observations"][name] for row in rows])
-                      for name in trainer.model.config.observation_shapes},
-        **{name: torch.tensor([row[name] for row in rows], dtype=dtype) for name, dtype in (
-            ("actions", torch.int64), ("rewards", torch.float32), ("values", torch.float32),
-            ("old_log_probs", torch.float32), ("next_values", torch.float32),
-            ("terminated", torch.bool), ("truncated", torch.bool))},
-        policy_version=stamp[0],
-    )
+    mode = "deterministic" if deterministic else "stochastic"
     metrics = {
-        "action_selection_mode": "deterministic" if deterministic else "stochastic",
+        "action_selection_mode": "balanced" if balance is not None else mode,
         "behavior_policy_version": stamp[0],
         "collected_steps": len(rows), "episode_return": sum(row["rewards"] for row in rows),
         "collection_seconds": max(0.0, ended - started),
@@ -1633,7 +1686,7 @@ def _collect_rollout(
         metrics['telemetry_dim'] = telemetry_dim
         if tracker_dim == TELEMETRY_V10_DIM:
             from .telemetry import TELEMETRY_V10_FEATURE_NAMES
-            latest = batch.observations['telemetry'][:, -1]
+            latest = torch.tensor([row['audit']['decision_telemetry'] for row in rows], dtype=torch.float32)
             names = TELEMETRY_V10_FEATURE_NAMES + (MEMORY_NAMES if hill else ())
             metrics['valid_measurements'] = {name: int(latest[:, i].sum())
                 for i, name in enumerate(names) if name.endswith('_valid')}
@@ -1677,8 +1730,20 @@ def _collect_rollout(
     # Keep audit flags aligned with the final, actual rollout boundary.
     for row in rows:
         row["audit"]["truncated"] = row["truncated"]
+    transitions = tuple(row["audit"] for row in rows)
+    if balance is not None:
+        return FrozenEvaluation(metrics, transitions)
+    batch = RolloutBatch(
+        observations={name: torch.stack([row["observations"][name] for row in rows])
+                      for name in trainer.model.config.observation_shapes},
+        **{name: torch.tensor([row[name] for row in rows], dtype=dtype) for name, dtype in (
+            ("actions", torch.int64), ("rewards", torch.float32), ("values", torch.float32),
+            ("old_log_probs", torch.float32), ("next_values", torch.float32),
+            ("terminated", torch.bool), ("truncated", torch.bool))},
+        policy_version=stamp[0],
+    )
     completed = (hill,) if hill is not None and metrics['episode_complete'] and not deterministic else ()
-    return CollectedRollout(batch, metrics, tuple(row["audit"] for row in rows), completed)
+    return CollectedRollout(batch, metrics, transitions, completed)
 
 
 def collect_training_batch(
@@ -2123,4 +2188,4 @@ def run_training(
 
 __all__ = ["RaceEnvironment", "CollectionError", "CollectionCancelled", "CollectorConfig",
            "BatchCollectionConfig", "TrainingLimits", "CollectedRollout", "collect_rollout",
-           "collect_training_batch", "run_training"]
+           "collect_training_batch", "run_training", "FrozenEvaluation", "evaluate_balanced"]

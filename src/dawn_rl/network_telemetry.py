@@ -118,7 +118,7 @@ def _location(name):
         return "fuel", "fuel-encoder"
     if name.startswith("rpm_encoder."):
         return "rpm", "rpm-encoder"
-    if name.startswith("telemetry_encoder."):
+    if name.startswith(("telemetry_encoder.", "telemetry_gru", "telemetry.newest", "telemetry.concat")):
         return "telemetry", "telemetry-encoder"
     if name == "concat":
         return "shared", "fusion"
@@ -154,7 +154,7 @@ class _GraphProbe:
                 "activation_count": output.numel(), "tensors": {"activation": key}}
         if module is not None:
             for name, parameter in module.named_parameters(recurse=False):
-                if name not in {"weight", "bias"}:
+                if name not in {"weight", "bias"} and not isinstance(module, nn.GRU):
                     raise ValueError(f"unsupported dashboard parameter: {node_id}.{name}")
                 parameter_key = f"parameter.{node_id}.{name}"
                 self.tensor(parameter_key, parameter, name, node_id)
@@ -171,6 +171,24 @@ class _GraphProbe:
                                       "groups": module.groups, "padding_mode": module.padding_mode}
             elif isinstance(module, nn.Linear):
                 node["attributes"] = {"in_features": module.in_features, "out_features": module.out_features}
+            elif isinstance(module, nn.GRU):
+                node["attributes"] = {"input_size": module.input_size, "hidden_size": module.hidden_size,
+                                      "batch_first": module.batch_first, "num_layers": module.num_layers}
+                # The existing inspector selects weight/bias, while GRU names
+                # distinguish input and recurrent gates. Publish flat views for
+                # that inspector as well as every original named tensor above.
+                for kind in ("weight", "bias"):
+                    parameters = [(name, parameter) for name, parameter in module.named_parameters(recurse=False)
+                                  if name.startswith(kind + "_")]
+                    key = f"parameter.{node_id}.{kind}"
+                    self.tensor(key, torch.cat([parameter.reshape(-1) for _, parameter in parameters]), kind, node_id)
+                    node["tensors"][kind] = key
+                    node["attributes"][kind + "_order"] = [name for name, _ in parameters]
+                    if self.include_gradients and all(parameter.grad is not None for _, parameter in parameters):
+                        key = f"gradient.{node_id}.{kind}"
+                        self.tensor(key, torch.cat([parameter.grad.reshape(-1) for _, parameter in parameters]),
+                                    kind + "_gradient", node_id)
+                        node["tensors"][kind + "_gradient"] = key
             elif isinstance(module, nn.MaxPool2d):
                 def pair(value):
                     return list(value) if isinstance(value, tuple) else [value, value]
@@ -227,6 +245,19 @@ class _GraphProbe:
         self.node("telemetry.add", "Telemetry residual addition", "Add", inputs[0],
                   [(mlp_tail, "residual"), (tel_tail, "data")])
 
+    def _gru(self, module, inputs, output):
+        sequence, hidden = output
+        self.node("telemetry_gru", "Windowed telemetry GRU", "GRU", sequence,
+                  [("input.telemetry", "data")], module=module)
+        self.node("telemetry_gru.final", "Final window hidden state", "Select", hidden[-1],
+                  [("telemetry_gru", "data")])
+
+    def _telemetry_concat(self, module, inputs):
+        self.node("telemetry.newest", "Newest telemetry vector", "Select", self.observations["telemetry"][:, -1, :],
+                  [("input.telemetry", "data")])
+        self.node("telemetry.concat", "Concatenate hidden state + newest telemetry", "Concat", inputs[0],
+                  [("telemetry_gru.final", "data"), ("telemetry.newest", "data")])
+
     def run(self):
         for branch, value in self.observations.items():
             label = f"{branch} telemetry input" if branch == "telemetry" else f"{branch} image input"
@@ -238,8 +269,12 @@ class _GraphProbe:
             self.handles.append(self.model.mlp.register_forward_pre_hook(self._concat))
             if self.model.telemetry_encoder is not None:
                 self.handles.append(self.model.policy_head.register_forward_pre_hook(self._telemetry_add))
+            if self.model.telemetry_gru is not None:
+                self.handles.append(self.model.telemetry_encoder.register_forward_pre_hook(self._telemetry_concat))
             for name, module in self.model.named_modules():
-                if isinstance(module, ResidualBlock):
+                if isinstance(module, nn.GRU):
+                    self.handles.append(module.register_forward_hook(self._gru))
+                elif isinstance(module, ResidualBlock):
                     self.handles.append(module.register_forward_hook(self._residual(name)))
                 elif name and not list(module.children()):
                     self.handles.append(module.register_forward_hook(self._leaf(name)))

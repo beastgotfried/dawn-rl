@@ -79,14 +79,21 @@ def read_configuration(path: Path) -> dict:
 
 def _check_model_configuration(value: dict) -> None:
     """Validate optional model overrides without importing Torch for check."""
-    if not isinstance(value, dict) or not set(value) <= {"telemetry_dim", "telemetry_hidden_dim"}:
-        raise ValueError("model configuration permits only telemetry_dim and telemetry_hidden_dim")
+    if not isinstance(value, dict) or not set(value) <= {"telemetry_dim", "telemetry_hidden_dim", "telemetry_window"}:
+        raise ValueError("model configuration permits only telemetry_dim, telemetry_hidden_dim and telemetry_window")
     td = value.get("telemetry_dim", 0)
     hd = value.get("telemetry_hidden_dim", 64)
     if isinstance(td, bool) or not isinstance(td, int) or td < 0:
         raise ValueError("model.telemetry_dim must be a nonnegative integer")
     if isinstance(hd, bool) or not isinstance(hd, int) or hd < 1:
         raise ValueError("model.telemetry_hidden_dim must be a positive integer")
+    window = value.get('telemetry_window', 1)
+    if type(window) is not int or not 1 <= window <= 64:
+        raise ValueError('model.telemetry_window must be an integer in [1,64]')
+    if window > 1:
+        from .telemetry import SUPPORTED_TELEMETRY_DIMS
+        if td not in SUPPORTED_TELEMETRY_DIMS:
+            raise ValueError('model.telemetry_window requires a supported telemetry dimension')
 
 
 def _check_batch_configuration(value: dict) -> None:
@@ -379,6 +386,7 @@ def main(argv=None) -> int:
     model_cfg_overrides = payload.get("model", {})
     requested_telemetry_dim = model_cfg_overrides.get("telemetry_dim", 0)
     requested_telemetry_hidden = model_cfg_overrides.get("telemetry_hidden_dim", 64)
+    requested_window = model_cfg_overrides.get('telemetry_window', 1)
     telemetry_upgraded = False
     if args.resume:
         if requested_telemetry_dim > 0:
@@ -387,7 +395,7 @@ def main(argv=None) -> int:
             if saved_td < requested_telemetry_dim:
                 trainer = PPOTrainer.upgrade_checkpoint_for_telemetry(
                     args.resume, telemetry_dim=requested_telemetry_dim,
-                    telemetry_hidden_dim=requested_telemetry_hidden, device=args.device)
+                    telemetry_hidden_dim=requested_telemetry_hidden, telemetry_window=requested_window, device=args.device)
                 telemetry_upgraded = True
             else:
                 trainer = PPOTrainer.load_checkpoint(args.resume, device=args.device)
@@ -400,6 +408,10 @@ def main(argv=None) -> int:
                              device=args.device, seed=args.seed)
         if trainer.model.config.telemetry_dim != requested_telemetry_dim:
             p.error("checkpoint telemetry_dim differs from configured model.telemetry_dim")
+    if getattr(trainer.model.config, 'telemetry_window', 1) != requested_window:
+        p.error('checkpoint telemetry window differs from model.telemetry_window')
+    if requested_window > 1 and trainer.model.config.telemetry_hidden_dim != requested_telemetry_hidden:
+        p.error('checkpoint GRU width differs from model.telemetry_hidden_dim')
     if batch_config is not None:
         dtypes = getattr(trainer.model.config, "observation_dtypes", {})
         raw_bytes = sum(math.prod(shape) * (4 if dtypes.get(name) == torch.float32 else 1)
@@ -417,6 +429,10 @@ def main(argv=None) -> int:
         if telemetry_upgraded or requested_telemetry_dim > 0:
             report["learner_configuration"]["telemetry_upgraded"] = telemetry_upgraded
             report["learner_configuration"]["telemetry_dim"] = getattr(trainer.model.config, "telemetry_dim", 0)
+            if requested_window > 1:
+                report['learner_configuration']['telemetry_window'] = requested_window
+                report['learner_configuration']['trainable_modules'] = sorted({
+                    name.split('.')[0] for name, param in trainer.model.named_parameters() if param.requires_grad})
     except (ValueError, TypeError) as exc:
         p.error(str(exc))
     # Finish warmup before opening controls or starting a race.
@@ -429,6 +445,10 @@ def main(argv=None) -> int:
     from .fast_inference import get_or_sync_onnx_runner
     from .live_training import _policy_stamp
     runner = get_or_sync_onnx_runner(trainer, _policy_stamp(trainer))
+    if requested_window > 1:
+        if os.environ.get('DAWN_RL_INFERENCE_ENGINE', '').lower() == 'bnns' and runner is None:
+            p.error('requested BNNS windowed policy failed its initialization or parity check')
+        report['learner_configuration']['inference_backend'] = getattr(runner, 'provider', 'torch')
     if runner is not None:
         cpu_warmup = {name: torch.zeros(shape, dtype=dtypes.get(name, torch.uint8))
                       for name, shape in trainer.model.config.observation_shapes.items()}

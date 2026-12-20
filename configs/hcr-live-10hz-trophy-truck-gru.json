@@ -1,0 +1,110 @@
+{
+  "schema_version": 1,
+  "transport": {
+    "endpoint": "127.0.0.1:8554",
+    "row_order": "top_down",
+    "rotate_quarter_turns": 1,
+    "touch_rotation_quarter_turns": 1,
+    "expected_rotation": 0,
+    "source_uncertainty_seconds": 0.002,
+    "max_offset_change_seconds": 0.008,
+    "width": 1200,
+    "height": 540,
+    "display_width": 2400,
+    "display_height": 1080,
+    "accelerate": [2140, 880],
+    "brake_reverse": [388, 880],
+    "max_action_age_seconds": 0.2,
+    "diagnostic_trace": true,
+    "transport_channel": "mmap",
+    "input_mode": "stream"
+  },
+  "timing": {
+    "capture_hz": 60.0,
+    "history_hz": 30.0,
+    "control_hz": 10.0,
+    "max_frame_age_seconds": 0.04,
+    "max_action_age_seconds": 0.2,
+    "max_history_gap_seconds": 0.075
+  },
+  "hud_calibration": {
+    "screen_width": 1200,
+    "screen_height": 540,
+    "fuel_roi": [170, 6, 314, 39],
+    "rpm_roi": [460, 400, 615, 538]
+  },
+  "race_calibration": "configs/calibrations/hcr1-1200x540-v10-trophy-truck-1711.json",
+  "controls": {
+    "start": [1800, 880],
+    "start_regular": null,
+    "pause": [2234, 80],
+    "restart": [1264, 534],
+    "terminal_restart": [1700, 816],
+    "bonus_dismiss": [1632, 190],
+    "revive_dismiss": [1670, 138]
+  },
+  "environment": {
+    "reset_timeout_seconds": 15.0,
+    "pause_timeout_seconds": 3.0,
+    "frame_timeout_seconds": 0.25,
+    "max_episode_seconds": 180.0,
+    "max_initial_distance_m": 2.0,
+    "max_visual_selection_age_seconds": 0.025,
+    "diagnostic_trace": true
+  },
+  "model": {
+    "telemetry_dim": 37,
+    "telemetry_hidden_dim": 64,
+    "telemetry_window": 16
+  },
+  "training_batch": {
+    "target_steps": 1600,
+    "finish_active_episode_max_steps": 3600,
+    "max_episodes": 2,
+    "max_seconds": 400.0,
+    "max_observation_bytes": 671088640
+  },
+  "reward": {
+    "version": 2,
+    "distance_scale": 0.1,
+    "terminal_penalty": -5.0,
+    "max_speed_mps": 100.0,
+    "quantization_slack_m": 1.0,
+    "min_confidence": 0.9,
+    "max_gap_seconds": 0.25,
+    "missing_grace_seconds": 4.0
+  },
+  "ppo": {
+    "learning_rate": 0.00015,
+    "kl_stop_mode": "epoch_exact",
+    "gamma": 0.9801,
+    "gae_lambda": 0.9025,
+    "clip_coef": 0.2,
+    "entropy_coef": 0.01,
+    "value_coef": 0.5,
+    "max_grad_norm": 0.5,
+    "epochs": 3,
+    "minibatch_size": 64,
+    "normalize_advantages": true,
+    "target_kl": 0.03
+  },
+  "visual_reward": {
+    "pose_detector_version": 2,
+    "driving_reward_version": 2,
+    "refuel_bonus": 0.5,
+    "motion_stall_cost_per_second": 0.12,
+    "motion_stall_grace_seconds": 1.5,
+    "stall_episode_cap": 3.0,
+    "inverted_cost_per_second": 0.3,
+    "inverted_grace_seconds": 1.0,
+    "recovery_min_new_progress_m": 2.0,
+    "recovery_bonus": 0.1,
+    "recovery_episode_cap": 0.5,
+    "air_balance_cost_per_second": 0.1,
+    "landing_impact_cost_scale": 0.15,
+    "stable_landing_bonus": 0.05,
+    "stable_landing_episode_cap": 0.5,
+    "max_sample_gap_seconds": 0.25,
+    "pending_refuel_seconds": 4.0
+  }
+}

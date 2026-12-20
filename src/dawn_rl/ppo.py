@@ -91,6 +91,8 @@ class RolloutBatch:
     A rollout can contain several episodes, identified by terminal/truncation
     flags; rows must not interleave multiple environments. No training-time
     image normalization occurs in storage: pixels remain uint8.
+    Telemetry is float32 [T,D] or independent full windows [T,W,D]; minibatch
+    indexing shuffles rows, preserving each window intact.
     """
 
     observations: dict[str, Tensor]
@@ -113,8 +115,10 @@ class RolloutBatch:
         for name, raw in self.observations.items():
             tensor = _cpu_tensor(raw, name)
             if name == "telemetry":
-                if tensor.dtype != torch.float32 or tensor.ndim != 2 or any(dimension <= 0 for dimension in tensor.shape):
-                    raise ValueError("telemetry must be nonempty float32 [T,D]")
+                if (tensor.dtype != torch.float32 or tensor.ndim not in (2, 3)
+                        or any(dimension <= 0 for dimension in tensor.shape)
+                        or (tensor.ndim == 3 and not 2 <= tensor.shape[1] <= 64)):
+                    raise ValueError("telemetry must be nonempty float32 [T,D] or [T,W,D] with W in [2,64]")
                 if not bool(torch.isfinite(tensor).all()):
                     raise ValueError("telemetry must contain finite float32 values")
             else:
@@ -236,6 +240,17 @@ def _validate_adam_state(state: dict, model: HudImpalaActorCritic, config: PPOCo
                 raise ValueError("checkpoint Adam second moments must be nonnegative")
 
 
+def _initialize_windowed_adam_state(optimizer: torch.optim.Adam, model: HudImpalaActorCritic) -> None:
+    """Keep full Adam coverage when a windowed learner freezes visual weights."""
+    if model.config.telemetry_window > 1 and not optimizer.state:
+        for parameter in model.parameters():
+            optimizer.state[parameter] = {
+                "step": torch.zeros((), dtype=torch.float32),
+                "exp_avg": torch.zeros_like(parameter),
+                "exp_avg_sq": torch.zeros_like(parameter),
+            }
+
+
 class PPOTrainer:
     """Synchronous on-policy learner; collection must stop during update().
 
@@ -264,7 +279,12 @@ class PPOTrainer:
         self.config = config if config is not None else PPOConfig()
         self.device = device
         self.model = model.to(device).eval()
+        if model.config.telemetry_window > 1:
+            self.model.set_visual_backbone_frozen(freeze_policy_head=True)
         self.optimizer = torch.optim.Adam(self.model.parameters(), lr=self.config.learning_rate, eps=1e-5)
+        # Adam's lazy initialization otherwise leaves frozen parameters absent
+        # from checkpoints, which the strict full-coverage validator rejects.
+        _initialize_windowed_adam_state(self.optimizer, self.model)
         self.shuffle_generator = torch.Generator(device="cpu")
         self.shuffle_generator.manual_seed(_integer(seed, "seed", minimum=0))
         self.policy_version = 0
@@ -632,6 +652,7 @@ class PPOTrainer:
             trainer = cls(model, PPOConfig(**payload["ppo_config"]), device=device)
             _validate_adam_state(payload["optimizer_state"], model, trainer.config)
             trainer.optimizer.load_state_dict(payload["optimizer_state"])
+            _initialize_windowed_adam_state(trainer.optimizer, model)
             trainer.shuffle_generator.set_state(payload["shuffle_rng_state"])
             for name, value in counters.items():
                 setattr(trainer, name, value)
@@ -653,6 +674,7 @@ class PPOTrainer:
         *,
         telemetry_dim: int,
         telemetry_hidden_dim: int = 64,
+        telemetry_window: int = 1,
         device: str = "cpu",
         restore_rng: bool = True,
     ) -> PPOTrainer:
@@ -662,6 +684,8 @@ class PPOTrainer:
         (D_old -> D_new with D_new > D_old and matching telemetry_hidden_dim).
         Copies all existing weights and Adam moments, and zero-initializes only
         the newly added projection/input columns so step-0 predictions match.
+        W>1 is supported from visual-only checkpoints and freezes the visual
+        backbone and policy head, keeping the GRU, residual and critic trainable.
         """
         base = cls.load_checkpoint(path, device=device, restore_rng=restore_rng)
         old_td = base.model.config.telemetry_dim
@@ -669,16 +693,19 @@ class PPOTrainer:
             raise ValueError("checkpoint telemetry_dim must be smaller than requested telemetry_dim")
         if old_td > 0 and base.model.config.telemetry_hidden_dim != telemetry_hidden_dim:
             raise ValueError("telemetry widening requires matching telemetry_hidden_dim")
+        if old_td > 0 and (base.model.config.telemetry_window != 1 or telemetry_window != 1):
+            raise ValueError("windowed telemetry upgrade requires a visual-only checkpoint")
         upgraded_cfg = HudPolicyConfig(
             **{**asdict(base.model.config),
                "telemetry_dim": telemetry_dim,
-               "telemetry_hidden_dim": telemetry_hidden_dim}
+               "telemetry_hidden_dim": telemetry_hidden_dim,
+               "telemetry_window": telemetry_window}
         )
         upgraded_model = HudImpalaActorCritic(upgraded_cfg).to(device).eval()
         base_state = base.model.state_dict()
         if old_td == 0:
             missing, unexpected = upgraded_model.load_state_dict(base_state, strict=False)
-            if unexpected or not all(name.startswith("telemetry_encoder.") for name in missing):
+            if unexpected or not all(name.startswith(("telemetry_encoder.", "telemetry_gru.")) for name in missing):
                 raise ValueError("unexpected parameter mismatch during telemetry upgrade")
         else:
             widened_state = {}

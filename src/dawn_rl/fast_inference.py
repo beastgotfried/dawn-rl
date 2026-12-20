@@ -13,6 +13,7 @@ back cleanly to PyTorch if onnx/onnxruntime are unavailable or parity fails.
 from __future__ import annotations
 
 from collections.abc import Mapping
+import copy
 import ctypes
 import io
 import os
@@ -63,7 +64,7 @@ class _ExportWrapper(nn.Module):
         )
         features = self.model.mlp(fused)
         if self.has_telemetry:
-            features = features + self.model.telemetry_encoder(args[3])
+            features = features + self.model.telemetry_encoder(self.model.telemetry_features(args[3]))
         return self.model.policy_head(features), self.model.value_head(features).squeeze(-1)
 
 
@@ -114,7 +115,7 @@ class OnnxPolicyRunner:
         ]
         if self._has_telemetry:
             input_names.append("telemetry")
-            dummy_tensors.append(torch.zeros((1, cfg.telemetry_dim), dtype=torch.float32))
+            dummy_tensors.append(torch.zeros((1, *cfg.observation_shapes["telemetry"]), dtype=torch.float32))
 
         # Export from a temporary CPU copy without disturbing the caller's device
         # placement or training/eval state.
@@ -145,7 +146,7 @@ class OnnxPolicyRunner:
                 torch.randint(0, 256, (1, 3, cfg.rpm_height, cfg.rpm_width), dtype=torch.uint8, generator=gen),
             ]
             if self._has_telemetry:
-                probe.append(torch.randn((1, cfg.telemetry_dim), dtype=torch.float32, generator=gen))
+                probe.append(torch.randn((1, *cfg.observation_shapes["telemetry"]), dtype=torch.float32, generator=gen))
             ref_logits, ref_value = wrapper(*probe)
         if was_training:
             model.train()
@@ -179,6 +180,7 @@ class OnnxPolicyRunner:
                 self._session = session
                 self._provider = session.get_providers()[0] if session.get_providers() else providers[0]
                 self._input_names = tuple(input_names)
+                self._observation_shapes = cfg.observation_shapes
                 self._stamp = stamp
                 return
             except Exception as exc:
@@ -192,7 +194,7 @@ class OnnxPolicyRunner:
             raw = images[name]
             arr = raw.detach().cpu().numpy() if isinstance(raw, Tensor) else np.asarray(raw)
             if name == "telemetry":
-                if arr.ndim == 1:
+                if arr.ndim == len(self._observation_shapes[name]):
                     arr = arr[None, :]
                 if arr.dtype != np.float32:
                     raise TypeError("telemetry must have dtype float32")
@@ -203,6 +205,8 @@ class OnnxPolicyRunner:
                     arr = arr[None, :]
                 if arr.dtype != np.uint8:
                     raise TypeError(f"{name} must have dtype uint8")
+            if arr.shape != (1, *self._observation_shapes[name]):
+                raise ValueError(f"{name} must describe exactly one observation of shape {self._observation_shapes[name]}")
             feed[name] = np.ascontiguousarray(arr)
         logits_np, value_np = self._session.run(None, feed)
         return (
@@ -232,6 +236,7 @@ class NativeBnnsPolicyRunner:
         self._provider = "AppleBNNSFP32"
         self._has_telemetry = model.telemetry_encoder is not None
         self._cfg = model.config
+        self._telemetry_gru: nn.GRU | None = None
         self._lock = threading.Lock()
         self._out_logits = np.empty(3, dtype=np.float32)
         self._out_value = np.empty(1, dtype=np.float32)
@@ -266,6 +271,7 @@ class NativeBnnsPolicyRunner:
         cfg = model.config
         self._cfg = cfg
         self._has_telemetry = model.telemetry_encoder is not None
+        telemetry_gru = copy.deepcopy(model.telemetry_gru).cpu().eval() if model.telemetry_gru is not None else None
         sd = {k: np.ascontiguousarray(v.detach().cpu().numpy(), dtype=np.float32)
               for k, v in model.state_dict().items()}
         vp = ctypes.c_void_p
@@ -306,7 +312,8 @@ class NativeBnnsPolicyRunner:
             cfg.rpm_height, cfg.rpm_width,
             cfg.depths[0], cfg.depths[1], cfg.depths[2],
             cfg.embedding_dim, cfg.hidden_dim, cfg.hud_embedding_dim,
-            1 if self._has_telemetry else 0, cfg.telemetry_dim, cfg.telemetry_hidden_dim,
+            1 if self._has_telemetry else 0,
+            cfg.telemetry_dim + (cfg.telemetry_hidden_dim if telemetry_gru is not None else 0), cfg.telemetry_hidden_dim,
             st_w, st_b,
             sd["embedding.2.weight"].ctypes.data, sd["embedding.2.bias"].ctypes.data,
             fuel_w, fuel_b,
@@ -327,7 +334,7 @@ class NativeBnnsPolicyRunner:
             "rpm": torch.randint(0, 256, (1, 3, cfg.rpm_height, cfg.rpm_width), dtype=torch.uint8, generator=gen),
         }
         if self._has_telemetry:
-            probe["telemetry"] = torch.randn((1, cfg.telemetry_dim), dtype=torch.float32, generator=gen)
+            probe["telemetry"] = torch.randn((1, *cfg.observation_shapes["telemetry"]), dtype=torch.float32, generator=gen)
         was_training = model.training
         dev = next(model.parameters()).device
         with torch.inference_mode():
@@ -344,6 +351,8 @@ class NativeBnnsPolicyRunner:
         fuel_np = np.ascontiguousarray(probe["fuel"].numpy())
         rpm_np = np.ascontiguousarray(probe["rpm"].numpy())
         tel_np = np.ascontiguousarray(probe["telemetry"].numpy()) if self._has_telemetry else None
+        if tel_np is not None and telemetry_gru is not None:
+            tel_np = self._window_features(tel_np, telemetry_gru)
         self._lib.dawn_bnns_forward(
             new_handle,
             scr_np.ctypes.data,
@@ -363,7 +372,16 @@ class NativeBnnsPolicyRunner:
         with self._lock:
             self._free_handle()
             self._handle = new_handle
+            self._telemetry_gru = telemetry_gru
             self._stamp = stamp
+
+    @staticmethod
+    def _window_features(telemetry: np.ndarray, gru: nn.GRU) -> np.ndarray:
+        """Torch recurrence followed by the native telemetry fully connected layers."""
+        with torch.inference_mode():
+            window = torch.from_numpy(np.ascontiguousarray(telemetry))
+            _, hidden = gru(window)
+            return torch.cat((hidden[-1], window[:, -1, :]), dim=-1).numpy()
 
     def forward_numpy(self, images: Mapping[str, Tensor | np.ndarray]) -> tuple[np.ndarray, np.ndarray]:
         """Zero-copy single-item forward pass returning (logits [1,3], value [1]) float32 numpy arrays."""
@@ -379,6 +397,10 @@ class NativeBnnsPolicyRunner:
             raise TypeError("fuel must have dtype uint8")
         if rpm.dtype != np.uint8:
             raise TypeError("rpm must have dtype uint8")
+        for name, array in (("screen", scr), ("fuel", fuel), ("rpm", rpm)):
+            shape = self._cfg.observation_shapes[name]
+            if array.shape not in (shape, (1, *shape)):
+                raise ValueError(f"{name} must describe exactly one observation of shape {shape}")
         scr = scr if scr.flags.c_contiguous else np.ascontiguousarray(scr)
         fuel = fuel if fuel.flags.c_contiguous else np.ascontiguousarray(fuel)
         rpm = rpm if rpm.flags.c_contiguous else np.ascontiguousarray(rpm)
@@ -390,6 +412,13 @@ class NativeBnnsPolicyRunner:
                 raise TypeError("telemetry must have dtype float32")
             if not bool(np.isfinite(tel).all()):
                 raise ValueError("telemetry must contain finite float32 values")
+            shape = self._cfg.observation_shapes["telemetry"]
+            if tel.shape == shape:
+                tel = tel[None]
+            if tel.shape != (1, *shape):
+                raise ValueError(f"telemetry must describe exactly one observation of shape {shape}")
+            if self._telemetry_gru is not None:
+                tel = self._window_features(tel, self._telemetry_gru)
             tel = tel if tel.flags.c_contiguous else np.ascontiguousarray(tel)
             tel_ptr = tel.ctypes.data
         with self._lock:

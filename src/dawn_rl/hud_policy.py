@@ -22,13 +22,19 @@ from .policy import ACTION_NAMES, ImpalaActorCritic, PolicyConfig, _positive_int
 HUD_MODEL_TYPE = "hud_impala_actor_critic"
 HUD_CHECKPOINT_VERSION = 1
 VISUAL_BACKBONE_MODULES: tuple[str, ...] = ("encoder", "embedding", "fuel_encoder", "rpm_encoder", "mlp")
-DECISION_MODULES: tuple[str, ...] = ("telemetry_encoder", "policy_head", "value_head")
-SYNTHETIC_DECISION_MODULES: tuple[str, ...] = ("telemetry_encoder", "value_head")
+DECISION_MODULES: tuple[str, ...] = ("telemetry_gru", "telemetry_encoder", "policy_head", "value_head")
+SYNTHETIC_DECISION_MODULES: tuple[str, ...] = ("telemetry_gru", "telemetry_encoder", "value_head")
 
 
 @dataclass(frozen=True)
 class HudPolicyConfig(PolicyConfig):
-    """Image sizes and feature widths for the three-branch visual policy."""
+    """Image sizes and optional independent telemetry windows.
+
+    W=1 retains the legacy telemetry vector and checkpoint keys. W>1 expects
+    float32 [W,D] windows, oldest first and left-zero-padded by the collector.
+    The GRU hidden width is telemetry_hidden_dim, with zero initial state for
+    every observation; no state is carried between calls or batch rows.
+    """
 
     fuel_height: int = 16
     fuel_width: int = 96
@@ -37,6 +43,7 @@ class HudPolicyConfig(PolicyConfig):
     hud_embedding_dim: int = 32
     telemetry_dim: int = 0
     telemetry_hidden_dim: int = 64
+    telemetry_window: int = 1
     observation_keys: ClassVar[tuple[str, ...]] = ("screen", "fuel", "rpm")
 
     def __post_init__(self) -> None:
@@ -49,6 +56,10 @@ class HudPolicyConfig(PolicyConfig):
         if (isinstance(self.telemetry_dim, bool) or not isinstance(self.telemetry_dim, int)
                 or self.telemetry_dim < 0):
             raise ValueError("telemetry_dim must be a nonnegative integer")
+        if (type(self.telemetry_window) is not int or not 1 <= self.telemetry_window <= 64):
+            raise ValueError("telemetry_window must be an integer in [1, 64]")
+        if self.telemetry_window > 1 and self.telemetry_dim == 0:
+            raise ValueError("telemetry_window > 1 requires positive telemetry_dim")
         if self.channels_per_frame != 3:
             raise ValueError("HUD policy observations must contain RGB images")
 
@@ -62,7 +73,8 @@ class HudPolicyConfig(PolicyConfig):
             "rpm": (3, self.rpm_height, self.rpm_width),
         }
         if self.telemetry_dim > 0:
-            shapes["telemetry"] = (self.telemetry_dim,)
+            shapes["telemetry"] = ((self.telemetry_dim,) if self.telemetry_window == 1
+                                   else (self.telemetry_window, self.telemetry_dim))
         return shapes
 
     @property
@@ -79,6 +91,8 @@ class HudPolicyConfig(PolicyConfig):
 
     def to_dict(self) -> dict[str, object]:
         values = asdict(self)
+        if self.telemetry_window == 1:
+            values.pop("telemetry_window")
         if values.get("telemetry_dim") == 0 and values.get("telemetry_hidden_dim") == 64:
             values.pop("telemetry_dim", None)
             values.pop("telemetry_hidden_dim", None)
@@ -119,11 +133,16 @@ class HudImpalaActorCritic(ImpalaActorCritic):
             nn.Linear(parsed.embedding_dim + 2 * parsed.hud_embedding_dim, parsed.hidden_dim),
             nn.ReLU(),
         )
+        # Windows are independent rows, ordered oldest first and left-zero-padded
+        # by the collector at episode boundaries. Never retain recurrent state.
+        self.telemetry_gru = (nn.GRU(parsed.telemetry_dim, parsed.telemetry_hidden_dim, batch_first=True)
+                              if parsed.telemetry_window > 1 else None)
         if parsed.telemetry_dim > 0:
             # Zero-init final projection so warm-starting from a visual-only
             # checkpoint preserves exact step-0 logits and value predictions.
             self.telemetry_encoder: nn.Sequential | None = nn.Sequential(
-                nn.Linear(parsed.telemetry_dim, parsed.telemetry_hidden_dim),
+                nn.Linear(parsed.telemetry_dim + (parsed.telemetry_hidden_dim if self.telemetry_gru is not None else 0),
+                          parsed.telemetry_hidden_dim),
                 nn.ReLU(),
                 nn.Linear(parsed.telemetry_hidden_dim, parsed.hidden_dim),
             )
@@ -169,8 +188,19 @@ class HudImpalaActorCritic(ImpalaActorCritic):
             telemetry = observations["telemetry"]
             if not bool(torch.isfinite(telemetry).all()):
                 raise ValueError("telemetry must contain finite float32 values")
-            features = features + self.telemetry_encoder(telemetry)
+            features = features + self.telemetry_encoder(self.telemetry_features(telemetry))
         return self.policy_head(features), self.value_head(features).squeeze(-1)
+
+    def telemetry_features(self, telemetry: Tensor) -> Tensor:
+        """Prepare residual inputs, restarting the GRU from zero for every row.
+
+        Input validation belongs to the public forward paths. Kept separate so
+        native inference can run the GRU in Torch and retain its BNNS CNN/FCs.
+        """
+        if self.telemetry_gru is None:
+            return telemetry
+        _, hidden = self.telemetry_gru(telemetry)
+        return torch.cat((hidden[-1], telemetry[:, -1, :]), dim=-1)
 
     def set_visual_backbone_frozen(
         self, frozen: bool = True, *, freeze_policy_head: bool = False,
@@ -228,11 +258,14 @@ class HudImpalaActorCritic(ImpalaActorCritic):
         if self.telemetry_encoder is not None:
             if telemetry is None:
                 raise ValueError("telemetry tensor is required when telemetry_dim > 0")
-            if telemetry.ndim != 2 or telemetry.shape != (visual_features.shape[0], self.config.telemetry_dim):
-                raise ValueError(f"telemetry must have shape [{visual_features.shape[0]}, {self.config.telemetry_dim}]")
+            expected_shape = (visual_features.shape[0], *self.config.observation_shapes["telemetry"])
+            if telemetry.shape != expected_shape:
+                raise ValueError(f"telemetry must have shape {expected_shape}")
+            if telemetry.dtype != torch.float32 or telemetry.device != visual_features.device:
+                raise ValueError("telemetry must be float32 on the visual_features device")
             if not bool(torch.isfinite(telemetry).all()):
                 raise ValueError("telemetry must contain finite float32 values")
-            tel_out = self.telemetry_encoder(telemetry)
+            tel_out = self.telemetry_encoder(self.telemetry_features(telemetry))
             if max_telemetry_norm is not None and max_telemetry_norm > 0.0:
                 norms = tel_out.norm(dim=-1, keepdim=True).clamp_min(1e-6)
                 scale = (max_telemetry_norm / norms).clamp_max(1.0)

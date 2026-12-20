@@ -67,6 +67,8 @@ class DirectEmulatorModelStream:
         *,
         input_mode: str | None = None,
     ) -> None:
+        if model.config.telemetry_window > 1:
+            raise ValueError("DirectEmulatorModelStream does not support windowed telemetry; use NativeBnnsPolicyRunner")
         if not _native_fast.available():
             raise RuntimeError("DirectEmulatorModelStream requires libdawn_fast")
         self.config = stream_config

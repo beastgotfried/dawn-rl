@@ -32,7 +32,7 @@ from .hcr import HCRAction
 from .fuel_vision import FULL_TOPUP_MINIMUM_FRACTION, FULL_TOPUP_MINIMUM_INCREASE
 from .live_env import LiveEnvironmentError, LiveRaceEnv, LiveTimingError, TerminalBeforeDispatch
 from .ppo import PPOTrainer, RolloutBatch
-from .telemetry import DrivingTelemetryTracker, SUPPORTED_TELEMETRY_DIMS, TELEMETRY_DIM
+from .telemetry import DrivingTelemetryTracker, SUPPORTED_TELEMETRY_DIMS, TELEMETRY_V10_DIM
 from .race_vision import RewardUnavailable
 from .thread_runtime import collection_thread_qos
 from .training_boundary import consume_reward_boundary
@@ -221,6 +221,8 @@ def _images(observation: object, trainer: PPOTrainer, *, telemetry: np.ndarray |
         result[name] = torch.from_numpy(np.array(value, copy=True, order="C"))
     if has_telemetry:
         t_shape = shapes["telemetry"]
+        if telemetry is not None and 'telemetry' in observation:
+            raise CollectionError('environment cannot replace collector-owned telemetry')
         t_value = observation["telemetry"] if "telemetry" in observation else telemetry
         if (not isinstance(t_value, np.ndarray) or t_value.dtype != np.float32
                 or t_value.shape != t_shape or not bool(np.isfinite(t_value).all())):
@@ -1162,6 +1164,10 @@ def _collect_rollout(
     def check_observation(info: dict):
         if ("game_state" in info or isinstance(env, LiveRaceEnv)) and info.get("game_state") != "gameplay":
             raise CollectionError("inference requires verified gameplay")
+        if isinstance(env, LiveRaceEnv) and ('observation_captured_at' not in info or 'history_frame_sequence_ids' not in info):
+            raise CollectionError('missing live frame evidence before inference')
+        if 'history_frame_sequence_ids' in info or 'history_frame_timestamps' in info:
+            _audit_observation({}, 'decision', info)
         if "observation_captured_at" not in info:
             return  # Non-device test adapters may omit provenance metadata.
         try:
@@ -1172,7 +1178,7 @@ def _collect_rollout(
         age = clock() - captured
         if age < 0:
             raise CollectionError("observation is from an incompatible future clock before inference")
-        if age > maximum:
+        if age >= maximum:
             raise LiveTimingError("observation is stale before inference")
         if info.get("history_valid_frames") != 4:
             raise CollectionError("live observation requires four genuine history frames")
@@ -1218,14 +1224,23 @@ def _collect_rollout(
         if clock() >= episode_deadline:
             raise CollectionCancelled("run deadline reached during reset")
         telemetry_dim = trainer.model.config.telemetry_dim
+        window = trainer.model.config.telemetry_window
+        history = None
+        telemetry = None
+        if window > 1:
+            if not isinstance(observation, dict) or 'telemetry' in observation:
+                raise CollectionError('recurrent history must come from the collector')
+            history = np.zeros((window, telemetry_dim), dtype=np.float32)
         tracker: DrivingTelemetryTracker | None = None
         if telemetry_dim > 0 and (not isinstance(observation, dict) or "telemetry" not in observation):
             if telemetry_dim not in SUPPORTED_TELEMETRY_DIMS:
                 raise CollectionError(
                     f"built-in telemetry tracker supports {SUPPORTED_TELEMETRY_DIMS} features, not {telemetry_dim}")
             tracker = DrivingTelemetryTracker(dim=telemetry_dim)
-            tracker.reset(reset_info)
-        current = _images(observation, trainer, telemetry=tracker.vector() if tracker is not None else None)
+            telemetry = tracker.reset(reset_info)
+            if history is not None:
+                history[-1] = telemetry
+        current = _images(observation, trainer, telemetry=history if history is not None else telemetry)
         current_info = reset_info
         selected = sample(current, reset_info)
         for index in range(cfg.max_steps):
@@ -1293,11 +1308,21 @@ def _collect_rollout(
                 checked_reward = _finite(reward, "reward")
             except ValueError as exc:
                 raise CollectionError("environment returned a nonfinite or invalid reward") from exc
-            if tracker is not None:
-                tracker.update(int(action), info)
+            if tracker is not None and not terminated:
+                if history is not None:
+                    if any(info.get(k) != current_info.get(k) for k in (
+                            'episode_id', 'observation_generation', 'history_invalidations')):
+                        raise CollectionError('recurrent history crossed a source boundary')
+                    if (info.get('source_sequence_id', -1) <= current_info.get('source_sequence_id', -1)
+                            or not 0 < info.get('observation_captured_at', 0) - current_info.get('observation_captured_at', 0)
+                            <= tracker.max_sample_gap_seconds):
+                        raise CollectionError('recurrent history requires consecutive source observations')
+                telemetry = tracker.update(int(action), info)
+                if history is not None:
+                    history[:-1] = history[1:]
+                    history[-1] = telemetry
             if prepared_next is None:
-                following = _images(next_observation, trainer,
-                                    telemetry=tracker.vector() if tracker is not None else None)
+                following = _images(next_observation, trainer, telemetry=history if history is not None else telemetry)
             else:
                 following, prepared_info, prepared_output, prepared_started, prepared_ended, prepared_observation = prepared_next
                 if prepared_observation is not next_observation:
@@ -1354,6 +1379,11 @@ def _collect_rollout(
                      "inference_started_at": inference_started, "inference_completed_at": inference_completed}
             if index == 0 and reward_baseline is not None:
                 audit["reward_baseline"] = reward_baseline
+            if history is not None:
+                audit['decision_telemetry'] = current['telemetry'][-1].tolist()
+                audit['telemetry_window_valid'] = min(window, index + 1)
+            if 'game_state' in current_info:
+                audit['decision_game_state'] = current_info['game_state']
             for prefix, metadata in (("decision", current_info), ("outcome", info)):
                 _audit_observation(audit, prefix, metadata)
             for name in ("scheduled_at", "action_dispatched_at", "effective_input_at", "source_age_at_schedule_ms",
@@ -1566,6 +1596,14 @@ def _collect_rollout(
         "reward_deferred_steps": sum(row["audit"]["reward_deferred"] for row in rows),
         **_collection_measurements(rows, inference_times, env, environment_metrics=environment_metrics),
     }
+    if history is not None:
+        metrics['telemetry_window'] = window
+        metrics['telemetry_dim'] = telemetry_dim
+        if telemetry_dim == TELEMETRY_V10_DIM:
+            from .telemetry import TELEMETRY_V10_FEATURE_NAMES
+            latest = batch.observations['telemetry'][:, -1]
+            metrics['valid_measurements'] = {name: int(latest[:, i].sum())
+                for i, name in enumerate(TELEMETRY_V10_FEATURE_NAMES) if name.endswith('_valid')}
     if prepare_optimization_seconds is not None:
         metrics["prepare_optimization_seconds"] = prepare_optimization_seconds
     if rows and "reward_progress" in rows[0]["audit"]:

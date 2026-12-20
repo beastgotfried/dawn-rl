@@ -250,6 +250,17 @@ def test_trophy_truck_1711_lifecycle_and_missing_anchors():
         assert (result.state, result.distance_m, result.terminal_reason) == target
         assert result.state_confidence >= 0.9
 
+    # The result card can span the boundary between terrain and sky.
+    driver_down = tiles[13].copy()
+    driver_down[127:170, 647:685] = tiles[7][127:170, 647:685]
+    result = vision.analyze(driver_down)
+    assert (result.state, result.terminal_reason) == ('terminal', 'driver_down')
+    assert result.state_confidence >= .9 and result.distance_m is None
+    for left, top, right, bottom in [(710, 29, 995, 84), (647, 127, 685, 170)]:
+        missing = driver_down.copy()
+        missing[top:bottom, left:right] = 0
+        assert vision.analyze(missing).state == 'unknown'
+
     # At the 1,087 m bridge, dirt backs the title while sky backs the gem.
     bridge = tiles[12].copy()
     bridge[174:214, 648:683] = tiles[8][174:214, 648:683]

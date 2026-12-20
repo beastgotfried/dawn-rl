@@ -33,10 +33,13 @@ class LiveTimingError(LiveEnvironmentError):
 class GameplayGap(LiveEnvironmentError):
     """One source gap interrupted an acknowledged action between gameplay frames."""
 
-    def __init__(self, sample, receipt):
+    def __init__(self, sample, receipt, *, release_receipt=None, interrupted_until=None):
         super().__init__('invalid screen or source gap during an action')
         self.sample = sample
         self.receipt = receipt
+        # A second release could mask a rejected first receipt.
+        self.release_receipt = release_receipt
+        self.interrupted_until = interrupted_until
 
 
 class TerminalBeforeDispatch(RuntimeError):
@@ -953,8 +956,9 @@ class LiveRaceEnv:
                 f"limit={(limit or self.timing.max_frame_age_seconds) * 1000:.1f}ms")
 
     def _release(self):
-        self.transport.release()
+        receipt = self.transport.release()
         self._held_action, self._held_until = HCRAction.COAST, 0.0
+        return receipt
 
     def _menu_tap(self, point, sample):
         self._release()
@@ -1518,8 +1522,12 @@ class LiveRaceEnv:
             raise
         except BaseException as exc:
             self._latch_step_failure(previous, sample if sample is not None else current, action, exc)
+            interrupted_until = self._held_until if self._held_action != HCRAction.COAST else None
             self._decision = None
-            self._release()
+            release_receipt = self._release()
+            if isinstance(exc, GameplayGap):
+                exc.release_receipt = release_receipt
+                exc.interrupted_until = interrupted_until
             raise
 
     def _record_trajectory_evidence(self, sample, action, info):

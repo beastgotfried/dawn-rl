@@ -6,7 +6,7 @@ import pytest
 from PIL import Image, ImageDraw
 
 from dawn_rl.hcr import HCRAction
-from dawn_rl.live_env import TerminalBeforeDispatch
+from dawn_rl.live_env import GameplayGap, TerminalBeforeDispatch
 from scripts.drive_trophy_truck import PitchAssist, choose_action, drive, pitch, resume_after_gap
 
 
@@ -125,7 +125,10 @@ def test_good_decision_retains_evidence_without_the_capture_trace(monkeypatch):
     assert not report['actions']
 
 
-@pytest.mark.parametrize('fault', [None, 'unknown', 'invalidated', 'expired', 'rejected', 'jump'])
+@pytest.mark.parametrize('fault', [
+    None, 'unknown', 'invalidated', 'expired', 'earlier_expiry', 'rejected', 'late', 'jump',
+    'repeat_sequence', 'unordered_time', 'wrong_head', 'bool_action', 'future', 'nonfinite',
+])
 def test_frozen_driver_requires_released_pedals_and_new_history(monkeypatch, fault):
     import scripts.drive_trophy_truck as driver
     from dawn_rl.race_vision import ProgressReward, RaceReading
@@ -134,7 +137,9 @@ def test_frozen_driver_requires_released_pedals_and_new_history(monkeypatch, fau
     gap = decision(count=1)
     early, fresh = decision(), decision()
     early.sequence_id, early.frame_timestamps = 19, (100.0, 100.04, 100.08, 100.11)
+    early.frame_sequence_ids = (12, 14, 16, 19)
     fresh.sequence_id, fresh.frame_timestamps = 24, (100.08, 100.11, 100.15, 100.18)
+    fresh.frame_sequence_ids = (20, 21, 22, 24)
     early.captured_at, fresh.captured_at = 100.11, 100.18
     if fault == 'unknown':
         early.reading.state = 'unknown'
@@ -142,16 +147,25 @@ def test_frozen_driver_requires_released_pedals_and_new_history(monkeypatch, fau
         fresh.invalidations += 1
     elif fault == 'jump':
         fresh.reading.distance_m = 700
+    elif fault == 'repeat_sequence':
+        fresh.frame_sequence_ids = (20, 22, 22, 24)
+    elif fault == 'unordered_time':
+        fresh.frame_timestamps = (100.08, 100.15, 100.11, 100.18)
+    elif fault == 'wrong_head':
+        fresh.frame_sequence_ids = (20, 21, 22, 23)
     queue = iter([early, fresh])
-    release = dict(accepted=fault != 'rejected', applied_action=0, accepted_at=100.05,
-                   lease_expirations=int(fault == 'expired'))
+    release = dict(accepted=fault != 'rejected', applied_action=False if fault == 'bool_action' else 0,
+                   accepted_at={'future': 100.3, 'nonfinite': float('nan')}.get(fault, 100.05),
+                   lease_expirations=int(fault in ('expired', 'earlier_expiry')))
+    gap = GameplayGap(gap, {'accepted_at': 99.96}, release_receipt=release,
+                      interrupted_until=100.05 if fault == 'late' else None)
     reward = ProgressReward()
     reward.reset(RaceReading('gameplay', 44, 1), 99.9)
-    env = SimpleNamespace(transport=SimpleNamespace(release=lambda: release),
-                          capture=SimpleNamespace(latest=lambda **kwargs: next(queue)),
+    env = SimpleNamespace(capture=SimpleNamespace(latest=lambda **kwargs: next(queue)),
                           config=SimpleNamespace(frame_timeout_seconds=.25, max_episode_seconds=180),
                           timing=SimpleNamespace(max_frame_age_seconds=.04, control_hz=10),
-                          _episode_started=90., _lease_expirations=0, reward=reward, visual_reward=None,
+                          _episode_started=90., _lease_expirations=int(fault == 'earlier_expiry'),
+                          reward=reward, visual_reward=None,
                           _decision=None, _copy_images=lambda sample: {}, _info=lambda sample: {})
     if fault:
         with pytest.raises(ValueError):
@@ -193,7 +207,6 @@ def test_assist_controls_pitch_and_defers_to_policy_without_a_body():
 
 def test_countryside_opt_in_is_recorded_and_recreated_after_gap(monkeypatch):
     import scripts.drive_trophy_truck as driver
-    from dawn_rl.live_env import GameplayGap
 
     sample = decision()
     sample.frame_sequence_ids = (6, 8, 10, 12)

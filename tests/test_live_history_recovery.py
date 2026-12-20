@@ -7,7 +7,9 @@ import pytest
 from dawn_rl.hcr import HCRAction
 from dawn_rl.hud_observations import FreshHeadHudObservationBuilder
 from dawn_rl.live_env import LiveEnvironmentError, LiveTimingError, GameplayGap
+from dawn_rl.race_vision import ProgressReward
 from dawn_rl.realtime import TimingConfig
+from scripts.drive_trophy_truck import resume_after_gap
 from test_live_env import CALIBRATION, clocked_env  # Shared deterministic clock fixture.
 
 
@@ -101,6 +103,55 @@ def test_frozen_driver_releases_before_unready_history_exhausts_lease(clocked_en
     assert now[0] < previous.captured_at + .2
     assert env._decision is None and env.transport.releases == 1
     assert env.reward.previous == 1
+
+
+@pytest.mark.parametrize("receipt", ["accepted", "rejected", "expired", "late", "missing"])
+def test_gap_recovery_uses_only_the_step_release(clocked_env, monkeypatch, receipt):
+    import dawn_rl.live_env as live_env
+    import scripts.drive_trophy_truck as driver
+
+    env, now, snapshot = clocked_env
+    monkeypatch.setattr(driver, 'time', live_env.time)
+    env.timing = TimingConfig(capture_hz=60, history_hz=30, control_hz=10,
+                              max_frame_age_seconds=.04, max_action_age_seconds=.2)
+    env._next_tick = 100.1
+    env.visual_reward = None
+    previous = env._decision
+    env.reward = ProgressReward()
+    env.reward.reset(previous.reading, previous.captured_at)
+    gap_sample = replace(snapshot(7, 100.095), valid_frames=1)
+    fresh = replace(snapshot(14, 100.22), frame_timestamps=(100.12, 100.15, 100.18, 100.22),
+                    frame_sequence_ids=(8, 10, 12, 14))
+
+    def latest(*, after_sequence=-1, timeout=.25):
+        if after_sequence < 0:
+            return previous
+        if after_sequence == previous.sequence_id:
+            return gap_sample
+        assert after_sequence == gap_sample.sequence_id and receipt == 'accepted'
+        now[0] = 100.23
+        return fresh
+
+    def release():
+        env.transport.releases += 1
+        now[0] = 100.19 if receipt == 'late' else 100.102
+        if receipt != 'missing':
+            return dict(accepted=receipt != 'rejected', applied_action=0, accepted_at=now[0],
+                        lease_expirations=int(receipt == 'expired'))
+
+    env.capture.latest = latest
+    env.transport.release = release
+    with pytest.raises(GameplayGap) as failure:
+        env.step(HCRAction.ACCELERATE, release_on_history_loss=True)
+    if receipt == 'accepted':
+        _, info, released = resume_after_gap(env, failure.value)
+        assert info['source_sequence_id'] == fresh.sequence_id and released == 100.102
+        assert env._decision is fresh and env.reward.distance_m == fresh.reading.distance_m
+    else:
+        with pytest.raises(ValueError, match='release'):
+            resume_after_gap(env, failure.value)
+        assert env._decision is None and env.reward.distance_m == previous.reading.distance_m
+    assert env.transport.releases == 1
 
 
 def test_real_frame_hole_recovers_inside_original_lease(clocked_env):

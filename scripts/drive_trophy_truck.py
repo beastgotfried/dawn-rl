@@ -2,6 +2,7 @@
 import argparse
 import gc
 import json
+import math
 from pathlib import Path
 import time
 
@@ -55,16 +56,19 @@ class PitchAssist:
         return policy
 
 
-def choose_action(sample, images, runner, assist, now, max_age):
-    reading = sample.reading
-    if reading.state != 'gameplay' or not .9 <= reading.state_confidence <= 1:
-        raise ValueError('inference requires verified gameplay')
+def _require_history(sample):
     history = getattr(sample, 'frame_sequence_ids', ())
     if (sample.valid_frames != 4 or len(history) != 4 or history[-1] != sample.sequence_id
             or any(type(seq) is not int or seq < 0 for seq in history)
             or any(a >= b for a, b in zip(history, history[1:]))):
         raise ValueError('inference requires four chronological history frames ending at the head')
 
+
+def choose_action(sample, images, runner, assist, now, max_age):
+    reading = sample.reading
+    if reading.state != 'gameplay' or not .9 <= reading.state_confidence <= 1:
+        raise ValueError('inference requires verified gameplay')
+    _require_history(sample)
     if not 0 <= now - sample.captured_at < max_age:
         raise ValueError('stale input')
     logits, value = runner.forward_numpy(images)
@@ -75,30 +79,47 @@ def choose_action(sample, images, runner, assist, now, max_age):
     return policy, assist.correct(sample.diagnostic_pixels, sample.captured_at, distance, policy)
 
 
-def resume_after_gap(env, gap):
-    """Start a new frozen decision segment, without credit for uncontrolled travel."""
-    release = env.transport.release()
-    if (release['accepted'] is not True or type(release['applied_action']) is not int
-            or release['applied_action'] != HCRAction.COAST
-            or type(release['lease_expirations']) is not int
-            or release['lease_expirations'] != env._lease_expirations
-            or not gap.captured_at < release['accepted_at'] <= time.monotonic()):
+def _release_time(env, gap: GameplayGap):
+    release = gap.release_receipt
+    released = release.get('accepted_at') if isinstance(release, dict) else None
+    if (not isinstance(release, dict) or release.get('accepted') is not True
+            or type(release.get('applied_action')) is not int or release['applied_action'] != HCRAction.COAST
+            or type(release.get('lease_expirations')) is not int
+            or release['lease_expirations'] != 0 or env._lease_expirations != 0
+            or type(released) not in (float, int)
+            or not gap.sample.captured_at < released <= time.monotonic()
+            or (gap.interrupted_until is not None and not released < gap.interrupted_until)):
         raise ValueError('unconfirmed release after source gap')
-    deadline = min(release['accepted_at'] + env.config.frame_timeout_seconds,
+    return released
+
+
+def resume_after_gap(env, gap: GameplayGap):
+    """Start a new frozen decision segment, without credit for uncontrolled travel."""
+    released = _release_time(env, gap)
+    source = gap.sample
+    deadline = min(released + env.config.frame_timeout_seconds,
                    env._episode_started + env.config.max_episode_seconds)
-    sequence = gap.sequence_id
+    sequence = source.sequence_id
     while True:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise ValueError('no fresh history after release')
         sample = env.capture.latest(after_sequence=sequence, timeout=remaining)
-        sequence = sample.sequence_id
         reading = sample.reading
-        if (sample.invalidations != gap.invalidations or sample.generation != gap.generation
-                or reading.state != 'gameplay' or not .9 <= reading.state_confidence <= 1):
+        if (sample.sequence_id <= sequence or sample.invalidations != source.invalidations
+                or sample.generation != source.generation or reading.state != 'gameplay'
+                or not .9 <= reading.state_confidence <= 1):
             raise ValueError('screen changed after source gap')
-        if (sample.valid_frames == 4 and len(sample.frame_timestamps) == 4
-                and sample.frame_timestamps[0] > release['accepted_at']
+        sequence = sample.sequence_id
+        if sample.valid_frames != 4:
+            continue
+        stamps = sample.frame_timestamps
+        if (len(stamps) != 4 or stamps[-1] != sample.captured_at
+                or any(type(t) not in (float, int) or not math.isfinite(t) for t in stamps)
+                or any(a >= b for a, b in zip(stamps, stamps[1:]))):
+            raise ValueError('invalid timestamps after source gap')
+        _require_history(sample)
+        if (stamps[0] > released and sample.frame_sequence_ids[0] > source.sequence_id
                 and reading.distance_m is not None and reading.confidence >= env.reward.min_confidence):
             break
     now = time.monotonic()
@@ -112,7 +133,7 @@ def resume_after_gap(env, gap):
         env.visual_reward.reset()
     env._decision = sample
     env._next_tick = now + 1 / env.timing.control_hz
-    return env._copy_images(sample), env._info(sample), release['accepted_at']
+    return env._copy_images(sample), env._info(sample), released
 
 
 def drive(env, runner, report, *, countryside_assist=False):
@@ -159,7 +180,7 @@ def drive(env, runner, report, *, countryside_assist=False):
                      'accepted_at': exc.receipt['accepted_at'], 'gap_sequence': exc.sample.sequence_id,
                      'previous_distance_m': env.reward.distance_m}
             gaps.append(event)
-            images, info, released = resume_after_gap(env, exc.sample)
+            images, info, released = resume_after_gap(env, exc)
             event.update(released_at=released, resumed_sequence=info['source_sequence_id'],
                          resumed_distance_m=info['distance_m'],
                          uncredited_delta_m=info['distance_m'] - event['previous_distance_m'])

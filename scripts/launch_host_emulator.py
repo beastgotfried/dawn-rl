@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 from pathlib import Path
 import subprocess
@@ -44,6 +45,33 @@ def _find_grpc_info(console_port: int) -> dict | None:
     return None
 
 
+def set_landscape(avd: str, port: int) -> None:
+    """Set physical orientation on the selected emulator, not Android's app rotation."""
+    def console(*args):
+        try:
+            reply = subprocess.run(['adb', '-s', f'emulator-{port}', 'emu', *args],
+                                   capture_output=True, text=True, timeout=5, check=True)
+        except (OSError, subprocess.SubprocessError):
+            raise RuntimeError('landscape console command failed') from None
+        lines = reply.stdout.strip().splitlines()
+        if not lines or lines[-1] != 'OK':
+            raise RuntimeError('landscape console command not acknowledged')
+        return lines[:-1]
+
+    if console('avd', 'name') != [avd]:
+        raise RuntimeError('landscape device identity mismatch')
+    gravity = (9.77631, 0, 0.812349)
+    console('sensor', 'set', 'acceleration', ':'.join(map(str, gravity)))
+    lines = console('sensor', 'get', 'acceleration')
+    try:
+        measured = tuple(map(float, lines[0].split('=', 1)[1].split(':')))
+    except (ValueError, IndexError):
+        raise RuntimeError('landscape sensor readback unavailable') from None
+    if (len(measured) != 3 or not lines[0].startswith('acceleration =')
+            or not all(math.isclose(a, b, abs_tol=.01) for a, b in zip(measured, gravity))):
+        raise RuntimeError('landscape sensor readback mismatch')
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--avd", default="hcr1")
@@ -52,6 +80,8 @@ def main(argv=None) -> int:
     parser.add_argument("--auth-out", type=Path, required=True)
     parser.add_argument("--log-out", type=Path, required=True)
     parser.add_argument("--timeout", type=float, default=90.0)
+    parser.add_argument('--landscape', action='store_true',
+                        help='set and verify the landscape sensor orientation after boot')
     args = parser.parse_args(argv)
 
     if not EMULATOR_BIN.is_file():
@@ -110,6 +140,11 @@ def main(argv=None) -> int:
     fd = os.open(args.auth_out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w") as handle:
         handle.write(f"Bearer {grpc_info['grpc_token']}\n")
+    if args.landscape:
+        try:
+            set_landscape(args.avd, args.port)
+        except RuntimeError as error:
+            raise SystemExit(f'{error}; emulator {proc.pid} is running, verify orientation before use') from None
     print(json.dumps({
         "pid": proc.pid,
         "avd": args.avd,

@@ -5,6 +5,7 @@ from PIL import Image
 import pytest
 
 from dawn_rl.emulator_proto import Image as WireImage, ImageFormat, RGB888
+from dawn_rl.emulator_stream import EmulatorStreamConfig, expected_stream_geometry, native_touch_point
 from dawn_rl.live_cli import read_configuration
 from dawn_rl.stream_frames import ClockSample
 from scripts.prepare_trophy_session import session_profile
@@ -32,6 +33,41 @@ def profile(monkeypatch):
     clock = (ClockSample(1000 + t, 10 + t, 10 + t) for t in (0, .003, .019, .035))
     monkeypatch.setattr(ClockSample, 'now', staticmethod(lambda: next(clock)))
     return read_configuration(ROOT / 'configs/hcr-live-10hz-trophy-truck-1711.json')
+
+
+@pytest.mark.parametrize('variant', ['1711', 'gru', 'memory'])
+def test_landscape_profiles_keep_native_pedals_and_use_unrotated_frames(variant):
+    profile = read_configuration(ROOT / f'configs/hcr-live-10hz-trophy-truck-{variant}.json')
+    config = EmulatorStreamConfig(**profile['transport'])
+    assert expected_stream_geometry(config) == (1200, 540, 1)
+    assert config.rotate_quarter_turns == 0
+    assert (config.display_width, config.display_height) == (2400, 1080)
+    assert native_touch_point(config, *config.accelerate) == (199, 2140)
+    assert native_touch_point(config, *config.brake_reverse) == (199, 388)
+    assert profile['controls']['start'] == [1800, 880]
+
+
+@pytest.mark.parametrize('rotation', [0, 1])
+def test_session_cli_preserves_memory_model_and_input_mapping(profile, tmp_path, monkeypatch, rotation):
+    import json
+    import sys
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+    from scripts import prepare_trophy_session
+
+    grpc = pytest.importorskip('grpc')
+    selected = ROOT / 'configs/hcr-live-10hz-trophy-truck-memory.json'
+    expected = read_configuration(selected)
+    auth = tmp_path / 'auth'
+    auth.write_text('local-test-only')
+    output = tmp_path / 'session.json'
+    monkeypatch.setattr(sys, 'argv', ['probe', '--config', str(selected), '--authorization-file', str(auth),
+                                      '--output', str(output)])
+    channel = SimpleNamespace(unary_stream=lambda *a, **k: lambda *a, **k: frames(7, rotation))
+    monkeypatch.setattr(grpc, 'insecure_channel', lambda endpoint: nullcontext(channel))
+    prepare_trophy_session.main()
+    expected['transport'].update(expected_rotation=rotation, rotate_quarter_turns=1 - rotation)
+    assert json.loads(output.read_text()) == expected
 
 
 @pytest.mark.parametrize('rotation', [0, 1])

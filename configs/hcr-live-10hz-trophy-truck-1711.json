@@ -3,9 +3,9 @@
   "transport": {
     "endpoint": "127.0.0.1:8554",
     "row_order": "top_down",
-    "rotate_quarter_turns": 1,
+    "rotate_quarter_turns": 0,
     "touch_rotation_quarter_turns": 1,
-    "expected_rotation": 0,
+    "expected_rotation": 1,
     "source_uncertainty_seconds": 0.002,
     "max_offset_change_seconds": 0.008,
     "width": 1200,

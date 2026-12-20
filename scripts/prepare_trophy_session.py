@@ -48,10 +48,12 @@ def main():
     import grpc
 
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--config', type=Path, default=PROFILE,
+                        help='Trophy Truck profile to adapt, including the GRU or memory profile')
     parser.add_argument('--authorization-file', required=True, type=Path)
     parser.add_argument('--output', required=True, type=Path)
     args = parser.parse_args()
-    profile = read_configuration(PROFILE)
+    profile = read_configuration(args.config)
     if args.authorization_file.stat().st_size > 16384:
         parser.error('authorization file exceeds 16 KiB')
     cfg = EmulatorStreamConfig(**profile['transport'], authorization=args.authorization_file.read_text().strip())

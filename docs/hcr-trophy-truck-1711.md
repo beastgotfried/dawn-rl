@@ -4,6 +4,8 @@
 
 Use HCR1 1.71.1 on `hcr1` with a 2400 × 1080 display and normal fuel consumption. Verify the vehicle and stage before each session.
 
+For a cold start, add `--landscape` to `scripts/launch_host_emulator.py`. This sets the virtual gravity sensor after boot. An Android app can show a landscape game while the raw emulator stream remains portrait.
+
 Run the probe from the repository root on a stopped screen. Supply the authorization file for the local emulator on port 8554. Use a new output path.
 
 ```sh
@@ -12,7 +14,9 @@ PYTHONPATH=src .venv/bin/python scripts/prepare_trophy_session.py \
 PYTHONPATH=src .venv/bin/python -m dawn_rl.live_cli check --config artifacts/trophy-session.json
 ```
 
-The probe reads three consecutive frames without input. It selects a decoder rotation, not a touch rotation. The source can change between streams. Repeat the probe if the emulator changes orientation. Never change rotation during an active race.
+The landscape profiles expect 1200 × 540 source frames with rotation `1`. The decoder uses zero quarter turns. Native touches still use one quarter turn because the device has a portrait coordinate system. Menu commands use the 2400 × 1080 game coordinates.
+
+The probe reads three consecutive frames without input. It selects a decoder rotation, not a touch rotation. For PPO, pass `--config configs/hcr-live-10hz-trophy-truck-memory.json` to preserve the learner settings. Repeat the probe after an emulator restart or orientation change. Never change rotation during an active race.
 
 Use the session profile with `dawn_rl.live_cli` and the bound menu command. The source uses MMAP. The input stream uses 10 Hz control and a 200 ms lease. The profile disables the unverified promotion tap.
 

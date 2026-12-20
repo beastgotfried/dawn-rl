@@ -546,7 +546,12 @@ class ProgressReward:
     def __init__(self, *, distance_scale: float = 1.0, terminal_penalty: float = -5.0,
                  max_speed_mps: float = 100.0, quantization_slack_m: float = 1.0,
                  min_confidence: float = 0.9, max_gap_seconds: float = 0.25,
-                 missing_grace_seconds: float = 0.0):
+                 missing_grace_seconds: float = 0.0, version: int = 1):
+        if type(version) is not int or version not in (1, 2):
+            raise ValueError("unknown progress reward version")
+        self.version = version
+        self.max_distance_m = None
+        self.last_info = {}
         self.distance_scale = _finite(distance_scale, "distance_scale")
         if isinstance(terminal_penalty, bool) or not math.isfinite(terminal_penalty) or terminal_penalty > 0:
             raise ValueError("terminal_penalty must be finite and nonpositive")
@@ -572,8 +577,10 @@ class ProgressReward:
             raise RewardUnavailable("reset requires readable high-confidence gameplay distance")
         self.distance_m, self.timestamp, self.finished = reading.distance_m, timestamp, False
         self.measured_at, self.deferred, self.deferred_seconds = timestamp, False, 0.0
+        self.max_distance_m = reading.distance_m
+        self.last_info = {}
 
-    def advance(self, reading: RaceReading, timestamp: float) -> float:
+    def advance(self, reading: RaceReading, timestamp: float, *, contiguous=True) -> float:
         timestamp = _finite(timestamp, "timestamp")
         if self.distance_m is None or self.timestamp is None or self.finished:
             raise RewardUnavailable("reward episode must be reset before advancing")
@@ -582,6 +589,13 @@ class ProgressReward:
             raise RewardUnavailable("reward timestamp is repeated, reversed, or too far from previous frame")
         if reading.state not in {"gameplay", "terminal"} or reading.state_confidence < self.min_confidence:
             raise RewardUnavailable("reward requires high-confidence gameplay or terminal state")
+        if type(contiguous) is not bool:
+            raise ValueError("progress continuity must be explicit")
+        if self.version == 2:
+            self.last_info = dict(reward_progress_version=2, progress_max_before_m=self.max_distance_m,
+                progress_max_distance_m=self.max_distance_m, progress_new_max_m=0.0,
+                progress_scale=self.distance_scale, progress_contiguous=contiguous,
+                progress_distance_trusted=False)
         assert self.measured_at is not None
         measured_dt = timestamp - self.measured_at
         if reading.distance_m is None or reading.confidence < self.min_confidence:
@@ -606,6 +620,15 @@ class ProgressReward:
         delta = reading.distance_m - self.distance_m
         if abs(delta) > self.max_speed_mps * measured_dt + self.quantization_slack_m:
             raise RewardUnavailable("travelled-distance jump exceeds the configured physical bound")
+        if self.version == 2:
+            # Resumed OCR or source changes establish a new frontier without
+            # paying for an unobserved interval. The old frontier never resets.
+            progress = (max(0.0, reading.distance_m - self.max_distance_m)
+                        if contiguous and not self.deferred and reading.state == "gameplay" else 0.0)
+            self.max_distance_m = max(self.max_distance_m, reading.distance_m)
+            self.last_info.update(progress_max_distance_m=self.max_distance_m,
+                                  progress_new_max_m=progress, progress_distance_trusted=True)
+            delta = progress
         self.distance_m, self.timestamp, self.measured_at = reading.distance_m, timestamp, timestamp
         self.deferred, self.deferred_seconds = False, 0.0
         self.finished = reading.state == "terminal"

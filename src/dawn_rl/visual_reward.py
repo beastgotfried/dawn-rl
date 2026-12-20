@@ -53,6 +53,17 @@ class VisualRewardConfig:
     wheel_lift_clearance_deadband_radii: float = 1.15
     wheel_lift_clearance_scale_radii: float = 2.5
     pose_detector_version: int = 1
+    driving_reward_version: int = 1
+    motion_stall_cost_per_second: float = 0.08
+    motion_stall_grace_seconds: float = 2.0
+    inverted_cost_per_second: float = 0.12
+    inverted_grace_seconds: float = 1.0
+    inverted_degrees: float = 140.0
+    recovery_bonus: float = 0.1
+    recovery_episode_cap: float = 0.2
+    recovery_min_new_progress_m: float = 2.0
+    stable_landing_bonus: float = 0.0
+    stable_landing_episode_cap: float = 0.5
 
     def __post_init__(self):
         for name, value in vars(self).items():
@@ -60,6 +71,14 @@ class VisualRewardConfig:
                 raise ValueError(f"{name} must be a finite nonnegative number")
         if type(self.pose_detector_version) is not int or self.pose_detector_version not in (1, 2):
             raise ValueError('unknown pose detector version')
+        if type(self.driving_reward_version) is not int or self.driving_reward_version not in (1, 2):
+            raise ValueError("unknown driving reward version")
+        if not 90 < self.inverted_degrees <= 180 or self.recovery_min_new_progress_m <= 0:
+            raise ValueError("inverted angle must exceed 90 and recovery progress must be positive")
+        if self.motion_stall_grace_seconds <= 0 or self.inverted_grace_seconds <= 0:
+            raise ValueError("driving confirmation grace must be positive")
+        if self.stable_landing_bonus and (self.driving_reward_version != 2 or not self.landing_impact_cost_scale):
+            raise ValueError('stable landing credit requires driving v2 and landing impact measurement')
         if not 0 < self.near_vertical_degrees <= 180:
             raise ValueError("near_vertical_degrees must be in (0, 180]")
         if self.max_sample_gap_seconds <= 0 or self.pending_refuel_seconds <= 0:
@@ -679,6 +698,115 @@ class AirBalanceTracker:
         return info
 
 
+DRIVING_NUMERIC_FIELDS = (
+    "driving_dt_seconds", "driving_distance_delta_m", "driving_max_distance_m",
+    "driving_new_progress_m", "driving_no_motion_seconds", "driving_inverted_seconds",
+    "driving_stall_charged_seconds", "driving_recovery_anchor_m", "driving_recovery_total",
+    "driving_action", "landing_bonus_episode_total",
+)
+DRIVING_BOOL_FIELDS = (
+    "driving_evidence_eligible", "driving_contiguous", "driving_grounded",
+    "driving_recovery_confirmed", "driving_recovery_armed", "roof_contact",
+)
+DRIVING_FIELDS = ("driving_reward_version", "reward_recovery", "reward_landing", "driving_stall_reason",
+                  *DRIVING_NUMERIC_FIELDS, *DRIVING_BOOL_FIELDS)
+
+
+def verified_support(angle, ground, cfg):
+    if (not isinstance(ground, dict) or ground.get('ground_valid') is not True
+            or ground.get('airborne') is not False or ground.get('single_wheel_contact') is not False):
+        return False
+    if cfg.pose_detector_version == 2:
+        if ground.get('roof_contact') is True and angle is not None and abs(angle) >= 140:
+            return True
+        if any(type(x) not in (int, float) or not math.isfinite(x)
+               for x in (ground.get('front_clearance_radii'), ground.get('rear_clearance_radii'))):
+            return False
+    height = ground.get('min_wheel_clearance_radii')
+    return type(height) in (int, float) and -.5 <= height <= .55
+
+
+class DrivingRewardTracker:
+    """Measured no-motion/inversion and recovery beyond the old frontier.
+
+    Distance quantization is handled conservatively: any measured change breaks
+    no-motion. Unknown intervals cancel recovery eligibility and temporal chains,
+    but preserve the frontier, episode cost budget and bonus budget. Recovery is
+    an extra credit only after a charged incident and new, grounded progress.
+    """
+
+    def __init__(self, config):
+        self.config = config
+        self.max_distance = None
+        self.recovery_total = 0.0
+        self.break_streak()
+
+    def __eq__(self, other):
+        return type(self) is type(other) and vars(self) == vars(other)
+
+    def break_streak(self):
+        self.last = None
+        self.no_motion = self.inverted = 0.0
+        self.recovery_anchor = None
+
+    def observe(self, angle, ground, distance, timestamp, *, eligible, contiguous, action, paid):
+        cfg = self.config
+        grounded = verified_support(angle, ground, cfg)
+        qualified = bool(eligible and angle is not None and grounded)
+        if not contiguous or not qualified:
+            self.break_streak()
+        chain = bool(qualified and self.last is not None)
+        dt = timestamp - self.last[0] if chain else 0.0
+        delta = distance - self.last[1] if chain else None
+        new_progress = (max(0.0, distance - self.max_distance)
+                        if chain and self.max_distance is not None else 0.0)
+        # A fresh baseline may raise, but never lower or reward, the frontier.
+        if eligible:
+            self.max_distance = distance if self.max_distance is None else max(self.max_distance, distance)
+        previous_motion, previous_inverted = self.no_motion, self.inverted
+        held = action in (1, 2) and type(action) is not bool
+        self.no_motion = (previous_motion + dt if chain and delta == 0 and held
+                          and self.last[2] == action else 0.0)
+        self.inverted = (previous_inverted + dt if chain and abs(angle) >= cfg.inverted_degrees
+                         and abs(self.last[3]) >= cfg.inverted_degrees else 0.0)
+        reason = None
+        charged = rate = 0.0
+        if self.inverted > cfg.inverted_grace_seconds:
+            reason, rate = "inverted", cfg.inverted_cost_per_second
+            charged = max(0.0, self.inverted - cfg.inverted_grace_seconds) - max(
+                0.0, previous_inverted - cfg.inverted_grace_seconds)
+        elif self.no_motion > cfg.motion_stall_grace_seconds:
+            reason, rate = "held_pedal", cfg.motion_stall_cost_per_second
+            charged = max(0.0, self.no_motion - cfg.motion_stall_grace_seconds) - max(
+                0.0, previous_motion - cfg.motion_stall_grace_seconds)
+        cost = min(charged * rate, max(0.0, cfg.stall_episode_cap - paid))
+        if cost > 0 and self.recovery_anchor is None:
+            self.recovery_anchor = self.max_distance
+        anchor = self.recovery_anchor
+        slope = ground.get("terrain_slope_under_deg") if grounded else None
+        stable = (type(slope) in (int, float) and math.isfinite(slope)
+                  and abs((angle - slope + 180) % 360 - 180) <= 30
+                  and abs(angle) < 60) if qualified else False
+        recovered = bool(chain and stable and anchor is not None and new_progress > 0
+                         and distance >= anchor + cfg.recovery_min_new_progress_m)
+        bonus = (min(cfg.recovery_bonus, max(0.0, cfg.recovery_episode_cap - self.recovery_total))
+                 if recovered else 0.0)
+        self.recovery_total += bonus
+        if recovered:
+            self.recovery_anchor = None
+        self.last = (timestamp, distance, action, angle) if qualified else None
+        return dict(driving_reward_version=2, reward_stall=-cost, reward_recovery=bonus,
+                    driving_evidence_eligible=qualified, driving_contiguous=chain,
+                    driving_grounded=grounded, driving_dt_seconds=dt,
+                    driving_distance_delta_m=delta, driving_new_progress_m=new_progress,
+                    driving_max_distance_m=self.max_distance,
+                    driving_no_motion_seconds=self.no_motion, driving_inverted_seconds=self.inverted,
+                    driving_stall_charged_seconds=charged, driving_stall_reason=reason,
+                    driving_recovery_confirmed=recovered, driving_recovery_armed=self.recovery_anchor is not None,
+                    driving_recovery_anchor_m=anchor, driving_recovery_total=self.recovery_total,
+                    driving_action=int(action) if held or action == 0 and type(action) is not bool else None)
+
+
 class VisualRewardShaper:
     """Observe the same genuine outcome frame used by the base reward.
 
@@ -723,6 +851,8 @@ the separately validated, versioned estimators; the UI gate stays external.
         self._paid_events = 0
         self._topple = ToppleRiskTracker(self.config)
         self._air_balance = AirBalanceTracker(self.config)
+        self._driving = DrivingRewardTracker(self.config)
+        self._landing_paid = 0.0
         self.last_info = {}
 
     def _break_stall(self):
@@ -748,7 +878,7 @@ the separately validated, versioned estimators; the UI gate stays external.
     def observe(self, pixels, *, state, timestamp, sequence_id, episode_id,
                 stream_epoch, generation, invalidations, distance_m,
                 progress_deferred=False, state_confident=True, prepared_measurement=None,
-                action=None):
+                action=None, new_progress_m=0.0):
         started = time.perf_counter()
         if prepared_measurement is not None:
             identity = (timestamp, sequence_id, episode_id, stream_epoch, generation, invalidations)
@@ -855,7 +985,7 @@ the separately validated, versioned estimators; the UI gate stays external.
             else:
                 info["visual_reward_suppressed"] = "distance_deferred"
             near_vertical = angle is not None and abs(angle) >= self.config.near_vertical_degrees
-            if not trusted_distance or not near_vertical:
+            if self.config.driving_reward_version == 2 or not trusted_distance or not near_vertical:
                 self._break_stall()
             elif (self._stall_started is None or distance_m != self._stall_distance
                   or not contiguous):
@@ -876,14 +1006,56 @@ the separately validated, versioned estimators; the UI gate stays external.
                         and angle is not None and progress_deferred is True and distance_m is None)
         info["topple_posture_only"] = bool(posture_only)
         posture_eligible = bool(eligible and (trusted_distance or posture_only))
+        if self.config.driving_reward_version == 2:
+            driving = self._driving.observe(angle, ground, distance_m, timestamp,
+                eligible=bool(eligible and trusted_distance), contiguous=contiguous,
+                action=action, paid=self._stall_paid)
+            info.update(driving)
+            self._stall_paid -= driving["reward_stall"]
+            # Missing distance never supplies P2 posture evidence. A sustained
+            # incident has one cost per interval; grounded inversion/stall wins.
+            posture_eligible = bool(eligible and trusted_distance and driving["driving_stall_reason"] is None)
+        air_enabled = (self.config.air_balance_cost_per_second > 0
+                       or self.config.landing_impact_cost_scale > 0
+                       or self.config.wheel_lift_throttle_cost_per_second > 0)
+        topple_eligible = posture_eligible
+        if (self.config.driving_reward_version == 2 and air_enabled
+                and isinstance(ground, dict) and ground.get("ground_valid") is True):
+            topple_eligible = False
         info.update(self._topple.observe(angle, timestamp, contiguous=contiguous,
-                                        eligible=posture_eligible))
-        info.update(self._air_balance.observe(angle, ground, timestamp, contiguous=contiguous,
+                                        eligible=topple_eligible))
+        air_ground = ground
+        if self.config.driving_reward_version == 2:
+            # Never fill a missing terrain measurement with horizontal ground,
+            # or create a landing transition across deferred/ineligible frames.
+            slopes = (ground.get("terrain_slope_under_deg"), ground.get("terrain_slope_ahead_deg")) if isinstance(ground, dict) else ()
+            if (not posture_eligible or not slopes
+                    or not any(type(v) in (int, float) and math.isfinite(v) for v in slopes)):
+                air_ground = None
+        info.update(self._air_balance.observe(angle, air_ground, timestamp, contiguous=contiguous,
                                               eligible=posture_eligible, action=action))
+        if self.config.driving_reward_version == 2:
+            info['roof_contact'] = False
+            if isinstance(ground, dict) and ground.get('ground_valid') is True and angle is not None:
+                for name in ('ground_valid', 'airborne', 'single_wheel_contact', 'terrain_slope_under_deg',
+                             'terrain_slope_ahead_deg', 'min_wheel_clearance_radii', 'roof_contact',
+                             'rear_clearance_radii', 'front_clearance_radii'):
+                    if name in ground:
+                        info[name] = ground[name]
+            landing = 0.0
+            error = info['air_balance_touchdown_error_deg']
+            if (info['driving_evidence_eligible'] and info['air_balance_phase'] == 'touchdown'
+                    and error is not None and error <= self.config.landing_deadband_deg and new_progress_m > 0
+                    and not any(info[k] for k in ('reward_recovery', 'reward_stall', 'reward_topple_risk', 'reward_air_balance'))):
+                landing = min(self.config.stable_landing_bonus,
+                              max(0.0, self.config.stable_landing_episode_cap - self._landing_paid))
+                self._landing_paid += landing
+            info.update(reward_landing=landing, landing_bonus_episode_total=self._landing_paid)
         info.update(stall_penalty_episode_total=self._stall_paid,
                     refuel_events_paid=self._paid_events,
                     visual_measurement_ms=(time.perf_counter()-started)*1000
                     + (prepared_measurement.elapsed_ms if prepared_measurement is not None else 0.0))
         self.last_info = info
         return (info["reward_refuel"] + info["reward_stall"]
-                + info["reward_topple_risk"] + info["reward_air_balance"])
+                + info["reward_topple_risk"] + info["reward_air_balance"]
+                + info.get("reward_recovery", 0.0) + info.get('reward_landing', 0.0))

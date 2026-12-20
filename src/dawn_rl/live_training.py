@@ -36,6 +36,7 @@ from .telemetry import DrivingTelemetryTracker, SUPPORTED_TELEMETRY_DIMS, TELEME
 from .race_vision import RewardUnavailable
 from .thread_runtime import collection_thread_qos
 from .training_boundary import consume_reward_boundary
+from .visual_reward import DRIVING_FIELDS, DRIVING_NUMERIC_FIELDS, DRIVING_BOOL_FIELDS, verified_support
 
 
 class RaceEnvironment(Protocol):
@@ -441,9 +442,130 @@ def _collection_measurements(rows, inference_times, env, *, environment_metrics=
     return metrics
 
 
+_PROGRESS_FIELDS = ("reward_progress_version", "progress_max_before_m", "progress_max_distance_m",
+                    "progress_new_max_m", "progress_scale", "progress_contiguous", "progress_distance_trusted")
+
+
+def _audit_driving_reward(audit, info, components, expected_config=None):
+    version = info.get("driving_reward_version", 1)
+    expected = getattr(expected_config, "driving_reward_version", version)
+    if type(version) is not int or version not in (1, 2) or expected != version:
+        raise CollectionError("driving reward version disagrees with configuration")
+    if version == 1:
+        if "reward_recovery" in info or "reward_landing" in info or info.get("reward_progress_version", 1) != 1:
+            raise CollectionError("legacy reward cannot carry P2 reward")
+        return
+    from .visual_reward import VisualRewardConfig
+    cfg = expected_config or VisualRewardConfig(driving_reward_version=2)
+    if any(name not in info for name in (*DRIVING_FIELDS, *_PROGRESS_FIELDS)):
+        raise CollectionError("P2 reward lacks explicit evidence")
+    for name in (*DRIVING_NUMERIC_FIELDS, "reward_recovery", "reward_landing"):
+        audit[name] = None if info[name] is None else _finite(info[name], name)
+    for name in DRIVING_BOOL_FIELDS:
+        if type(info[name]) is not bool:
+            raise CollectionError("P2 evidence flags must be explicit booleans")
+        audit[name] = info[name]
+    for name in _PROGRESS_FIELDS:
+        if name in ("progress_contiguous", "progress_distance_trusted"):
+            if type(info[name]) is not bool:
+                raise CollectionError("P2 progress flags must be explicit booleans")
+            audit[name] = info[name]
+        else:
+            audit[name] = _finite(info[name], name)
+    if type(info["reward_progress_version"]) is not int or info["reward_progress_version"] != 2:
+        raise CollectionError("P2 progress and driving versions must agree")
+    audit.update(driving_reward_version=version, driving_stall_reason=info["driving_stall_reason"])
+    eligible = info["driving_evidence_eligible"]
+    chain = info["driving_contiguous"]
+    dt = audit["driving_dt_seconds"]
+    delta = audit["driving_distance_delta_m"]
+    distance = info.get("distance_m")
+    angle = info.get("body_angle_deg")
+    bonus = audit["reward_recovery"]
+    landing = audit['reward_landing']
+    total = audit['landing_bonus_episode_total']
+    if (landing is None or total is None or not 0 <= landing <= cfg.stable_landing_bonus
+            or not landing <= total <= cfg.stable_landing_episode_cap + 1e-9):
+        raise CollectionError('landing reward exceeds configured limits')
+    if landing:
+        error = _finite(info.get('air_balance_touchdown_error_deg'), 'landing error')
+        if (not eligible or info.get('air_balance_phase') != 'touchdown' or audit['progress_new_max_m'] <= 0
+                or not 0 <= error <= cfg.landing_deadband_deg or bonus or components['reward_stall']
+                or components['reward_topple_risk'] or info.get('reward_air_balance')
+                or not math.isclose(landing, min(cfg.stable_landing_bonus, cfg.stable_landing_episode_cap - total + landing), abs_tol=1e-8)):
+            raise CollectionError('landing reward lacks stable touchdown evidence')
+    if bonus is None or bonus < 0 or bonus > cfg.recovery_bonus + 1e-9:
+        raise CollectionError("P2 recovery bonus violates bounds")
+    for name in ("driving_dt_seconds", "driving_new_progress_m", "driving_no_motion_seconds",
+                 "driving_inverted_seconds", "driving_stall_charged_seconds", "driving_recovery_total"):
+        if audit[name] is None or audit[name] < 0:
+            raise CollectionError("P2 duration and counters must be nonnegative")
+    if (audit["driving_recovery_total"] > cfg.recovery_episode_cap + 1e-9
+            or audit["driving_recovery_total"] + 1e-9 < bonus
+            or (chain and (not eligible or not 0 < dt <= cfg.max_sample_gap_seconds or delta is None))
+            or (not chain and (dt != 0 or delta is not None))):
+        raise CollectionError("P2 temporal/cap evidence is inconsistent")
+    if (info.get("executed_action") is not None and audit["driving_action"] is not None
+            and audit["driving_action"] != info["executed_action"]):
+        raise CollectionError("P2 held pedal evidence disagrees with executed action")
+    if bonus and (components["reward_topple_risk"] or info.get("reward_air_balance", 0.0)):
+        raise CollectionError("P2 recovery cannot coincide with posture cost")
+    if eligible and (info.get("reward_deferred") is True or distance is None or angle is None
+                     or not verified_support(angle, info, cfg) or not info["driving_grounded"]
+                     or info.get("visual_reward_suppressed") is not None
+                     or info.get("airborne") is not False or info.get("single_wheel_contact") is not False):
+        raise CollectionError("P2 reward lacks confirmed ground/pose/distance")
+    reason = info["driving_stall_reason"]
+    penalty = -components["reward_stall"]
+    charged = audit["driving_stall_charged_seconds"]
+    if reason not in (None, "held_pedal", "inverted") or not 0 <= charged <= dt + 1e-9:
+        raise CollectionError("P2 stall interval is invalid")
+    if penalty:
+        rate = cfg.inverted_cost_per_second if reason == "inverted" else cfg.motion_stall_cost_per_second
+        if (not chain or reason is None or charged <= 0 or penalty > charged * rate + 1e-9
+                or _finite(info.get("stall_penalty_episode_total"), "P2 stall total") > cfg.stall_episode_cap + 1e-9
+                or info["stall_penalty_episode_total"] + 1e-9 < penalty
+                or components["reward_topple_risk"] or info.get("reward_air_balance", 0.0)):
+            raise CollectionError("P2 stall cost lacks duration/cap or duplicates posture cost")
+        previous_paid = info["stall_penalty_episode_total"] - penalty
+        expected_penalty = min(charged * rate, max(0.0, cfg.stall_episode_cap - previous_paid))
+        if not math.isclose(penalty, expected_penalty, abs_tol=1e-8):
+            raise CollectionError("P2 stall cost disagrees with configured rate/cap")
+        if reason == "held_pedal" and (delta != 0 or audit["driving_action"] not in (1, 2)
+                or audit["driving_no_motion_seconds"] <= cfg.motion_stall_grace_seconds):
+            raise CollectionError("P2 no-motion cost requires held pedal and measured stagnation")
+        if reason == "inverted" and (abs(angle) < cfg.inverted_degrees
+                or audit["driving_inverted_seconds"] <= cfg.inverted_grace_seconds):
+            raise CollectionError("P2 inverted cost lacks sustained inversion")
+    if bonus:
+        previous_bonus = audit["driving_recovery_total"] - bonus
+        if not math.isclose(bonus, min(cfg.recovery_bonus, max(0.0, cfg.recovery_episode_cap - previous_bonus)), abs_tol=1e-8):
+            raise CollectionError("P2 recovery bonus disagrees with configured rate/cap")
+        anchor = audit["driving_recovery_anchor_m"]
+        slope = info.get("terrain_slope_under_deg")
+        if (not chain or not info["driving_recovery_confirmed"] or anchor is None
+                or audit["driving_new_progress_m"] <= 0 or distance < anchor + cfg.recovery_min_new_progress_m
+                or slope is None or abs(angle) >= 60 or abs((angle-slope+180) % 360-180) > 30
+                or penalty):
+            raise CollectionError("P2 recovery lacks stable verified new progress")
+    before, frontier, new, scale = (audit[name] for name in (
+        "progress_max_before_m", "progress_max_distance_m", "progress_new_max_m", "progress_scale"))
+    trusted = audit["progress_distance_trusted"]
+    if (frontier < before or new < 0 or scale < 0
+            or not math.isclose(components["reward_progress"], new * scale, abs_tol=1e-8)
+            or (trusted and (distance is None or not math.isclose(frontier, max(before, distance), abs_tol=1e-8)))
+            or (not trusted and (new != 0 or frontier != before))
+            or (new > 0 and (not trusted or not info["progress_contiguous"]
+                           or info.get("game_state") == "terminal"
+                           or not math.isclose(new, max(0.0, distance-before), abs_tol=1e-8)))):
+        raise CollectionError("P2 max-progress accounting is inconsistent")
+    if info.get("reward_deferred") is True and (bonus or penalty or new):
+        raise CollectionError("deferred P2 evidence cannot pay rewards")
+
+
 _LEGACY_REWARD_COMPONENTS = ("reward_progress", "reward_terminal", "reward_refuel", "reward_stall")
 _REWARD_COMPONENTS = (*_LEGACY_REWARD_COMPONENTS, "reward_topple_risk")
-_OPTIONAL_REWARD_COMPONENTS = ("reward_air_balance",)
+_OPTIONAL_REWARD_COMPONENTS = ("reward_air_balance", "reward_recovery", "reward_landing")
 _AIR_BALANCE_NUMERIC_FIELDS = (
     "air_balance_penalty_episode_total", "air_balance_touchdown_penalty",
     "air_balance_touchdown_error_deg", "wheel_lift_throttle_penalty",
@@ -682,22 +804,29 @@ def _audit_topple_relative(audit: dict, info: dict, penalty: float, *, expected_
 def _audit_visual_reward(audit: dict, info: dict, reward: float, *, expected_config=None) -> None:
     """Require a complete additive accounting when optional shaping is enabled."""
     if not any(name in info for name in _REWARD_COMPONENTS):
+        if getattr(expected_config, "driving_reward_version", 1) == 2:
+            raise CollectionError("configured P2 reward requires complete component accounting")
         return
     try:
         components = {name: _finite(info[name], name) for name in _LEGACY_REWARD_COMPONENTS}
         components["reward_topple_risk"] = _finite(info.get("reward_topple_risk", 0.0), "reward_topple_risk")
         has_air_balance = "reward_air_balance" in info
         air_balance_reward = _finite(info.get("reward_air_balance", 0.0), "reward_air_balance")
+        recovery_reward = _finite(info.get("reward_recovery", 0.0), "reward_recovery")
+        landing_reward = _finite(info.get('reward_landing', 0.0), 'reward_landing')
     except (KeyError, TypeError, ValueError) as exc:
         raise CollectionError("visual reward component accounting is incomplete") from exc
     if (components["reward_terminal"] > 0 or components["reward_refuel"] < 0
             or components["reward_stall"] > 0 or components["reward_topple_risk"] > 0
             or air_balance_reward > 0
-            or not math.isclose(sum(components.values()) + air_balance_reward, reward, abs_tol=1e-8)):
+            or recovery_reward < 0
+            or not math.isclose(sum(components.values()) + air_balance_reward + recovery_reward + landing_reward,
+                                reward, abs_tol=1e-8)):
         raise CollectionError("visual reward components disagree with the transition reward")
+    _audit_driving_reward(audit, info, components, expected_config)
     posture_only = _audit_topple_eligibility(info, expected_config)
     if info.get("reward_deferred") is True and (
-            any(components[name] for name in _LEGACY_REWARD_COMPONENTS)
+            recovery_reward or landing_reward or any(components[name] for name in _LEGACY_REWARD_COMPONENTS)
             or (components["reward_topple_risk"] or air_balance_reward) and not posture_only):
         raise CollectionError("deferred reward permits only explicitly eligible posture cost")
     audit.update({name: info[name] for name in _TOPPLE_ELIGIBILITY_FIELDS if name in info})
@@ -805,7 +934,7 @@ def _audit_visual_reward(audit: dict, info: dict, reward: float, *, expected_con
                 or ab_total is None or ab_total + 1e-9 < -air_balance_reward
                 or (ab_cap is not None and ab_total > ab_cap + 1e-9)):
             raise CollectionError("air balance penalty lacks valid ground/pose/cap evidence")
-    if components["reward_stall"] < 0:
+    if components["reward_stall"] < 0 and info.get("driving_reward_version", 1) == 1:
         if (audit.get("body_angle_deg") is None or info.get("distance_m") is None
                 or audit.get("near_vertical_stall_seconds") is None
                 or audit["near_vertical_stall_seconds"] <= 0
@@ -887,6 +1016,13 @@ def _extend_terminal(row: dict, previous_info: dict, extension: TerminalBeforeDi
             raise CollectionError("late terminal changed reward accounting mode")
         if extension_audit["reward_topple_risk"]:
             raise CollectionError("late terminal extension cannot charge topple risk")
+        if extension_audit.get("driving_reward_version", 1) != row["audit"].get("driving_reward_version", 1):
+            raise CollectionError("late terminal changed driving reward version")
+        if (extension_audit.get("driving_reward_version") == 2 and
+                (extension_audit.get("reward_recovery", 0.0) or extension_audit.get('reward_landing', 0.0)
+                 or extension_audit["reward_stall"]
+                 or extension_audit["reward_progress"] or extension_audit["reward_refuel"])):
+            raise CollectionError("late terminal cannot invent P2 gameplay rewards")
         if extension_audit.get("reward_air_balance", 0.0):
             raise CollectionError("late terminal extension cannot charge air balance cost")
         audit["pre_terminal_visual_reward_evidence"] = {
@@ -906,6 +1042,19 @@ def _extend_terminal(row: dict, previous_info: dict, extension: TerminalBeforeDi
         if "reward_air_balance" in row["audit"] or "reward_air_balance" in extension_audit:
             audit["reward_air_balance"] = (row["audit"].get("reward_air_balance", 0.0)
                                            + extension_audit.get("reward_air_balance", 0.0))
+        if "driving_reward_version" in row["audit"]:
+            # Terminal overlay carries no new gameplay evidence; preserve the
+            # measured gameplay provenance behind combined component totals.
+            retained_driving = {name: row["audit"][name] for name in (*DRIVING_FIELDS, *_PROGRESS_FIELDS)}
+            audit.update(retained_driving)
+            audit["pre_terminal_visual_reward_evidence"].update(retained_driving)
+            audit["pre_terminal_visual_reward_evidence"].update({
+                name: row["audit"][name] for name in (
+                    "reward_air_balance", "air_balance_phase", *_AIR_BALANCE_NUMERIC_FIELDS,
+                    *_AIR_BALANCE_BOOL_FIELDS) if name in row["audit"]})
+            audit["terminal_extension_components"]["reward_air_balance"] = extension_audit.get("reward_air_balance", 0.0)
+            audit["terminal_extension_components"]["reward_recovery"] = extension_audit.get("reward_recovery", 0.0)
+            audit['terminal_extension_components']['reward_landing'] = extension_audit['reward_landing']
         if row["audit"].get("reward_topple_risk", 0.0) < 0:
             for name in (*_TOPPLE_MEASUREMENTS, *_TOPPLE_V2_MEASUREMENTS,
                          *_TOPPLE_V3_MEASUREMENTS, *_TOPPLE_V3_REASONS,
@@ -1251,6 +1400,24 @@ def _collect_rollout(
                                       or checked_reward != 0 and not posture_cost or terminated))):
                 raise CollectionError("deferred progress reward has inconsistent measurement provenance")
             audit.update(reward_deferred=deferred, reward_deferred_seconds=deferred_seconds)
+            if rows and audit.get("driving_reward_version", 1) != rows[0]["audit"].get("driving_reward_version", 1):
+                raise CollectionError("driving reward version changed within a rollout")
+            if rows and audit.get("driving_reward_version") == 2:
+                previous_audit = rows[-1]["audit"]
+                if audit["driving_contiguous"]:
+                    expected_delta = info["distance_m"] - previous_audit["distance_m"]
+                    expected_dt = audit["outcome_observation_captured_at"] - previous_audit["outcome_observation_captured_at"]
+                    if (not previous_audit["driving_evidence_eligible"]
+                            or not math.isclose(audit["driving_distance_delta_m"], expected_delta, abs_tol=1e-8)
+                            or not math.isclose(audit["driving_dt_seconds"], expected_dt, abs_tol=1e-8)):
+                        raise CollectionError("P2 motion evidence disagrees with consecutive source observations")
+                if (not math.isclose(audit['landing_bonus_episode_total'] - previous_audit['landing_bonus_episode_total'],
+                                     audit['reward_landing'], abs_tol=1e-8)
+                        or audit["progress_max_before_m"] != previous_audit["progress_max_distance_m"]
+                        or audit["driving_recovery_total"] + 1e-9 < previous_audit["driving_recovery_total"]
+                        or not math.isclose(audit["driving_recovery_total"] - previous_audit["driving_recovery_total"],
+                                            audit["reward_recovery"], abs_tol=1e-8)):
+                    raise CollectionError("P2 episode counters or frontier changed inconsistently")
             if rows and (("reward_progress" in rows[0]["audit"]) != ("reward_progress" in audit)):
                 raise CollectionError("reward accounting mode changed within a rollout")
             rows.append({"observations": current, "actions": int(action), "rewards": checked_reward,
@@ -1410,6 +1577,14 @@ def _collect_rollout(
                 1 for row in rows if row["audit"].get("air_balance_phase") == "touchdown")
             metrics["air_touchdown_penalties"] = sum(
                 1 for row in rows if (row["audit"].get("air_balance_touchdown_penalty") or 0.0) > 0.0)
+        if "reward_recovery" in rows[0]["audit"]:
+            metrics["reward_recovery"] = sum(row["audit"]["reward_recovery"] for row in rows)
+            metrics['reward_landing'] = sum(row['audit']['reward_landing'] for row in rows)
+            metrics["successful_recoveries"] = sum(row["audit"]["reward_recovery"] > 0 for row in rows)
+            metrics["held_pedal_stall_steps"] = sum(row["audit"].get("driving_stall_reason") == "held_pedal"
+                                                     and row["audit"]["reward_stall"] < 0 for row in rows)
+            metrics["inverted_cost_steps"] = sum(row["audit"].get("driving_stall_reason") == "inverted"
+                                                 and row["audit"]["reward_stall"] < 0 for row in rows)
         metrics["refuel_events_detected"] = sum(row["audit"]["refuel_detected"] for row in rows)
         visual_times = [row["audit"]["visual_measurement_ms"] for row in rows
                         if row["audit"].get("visual_measurement_ms") is not None]

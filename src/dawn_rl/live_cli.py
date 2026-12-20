@@ -65,6 +65,8 @@ def read_configuration(path: Path) -> dict:
     if "visual_reward" in payload:
         from .visual_reward import VisualRewardConfig
         VisualRewardConfig(**payload["visual_reward"])
+    if payload['reward'].get('version', 1) != payload.get('visual_reward', {}).get('driving_reward_version', 1):
+        raise ValueError('progress and visual driving reward versions must agree')
     if "trajectory_evidence" in payload:
         from .trajectory_evidence import TrajectoryEvidenceConfig
         TrajectoryEvidenceConfig(**payload["trajectory_evidence"])

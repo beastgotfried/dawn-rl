@@ -107,6 +107,12 @@ def configuration(tmp_path, **changes):
     return path, value
 
 
+def test_incompatible_driving_rewards_fail_before_startup(tmp_path):
+    path, _ = configuration(tmp_path, reward={'version': 2}, visual_reward={})
+    with pytest.raises(ValueError, match='versions must agree'):
+        read_configuration(path)
+
+
 def test_check_never_connects_or_initializes_training(tmp_path, monkeypatch, capsys):
     from dawn_rl import emulator_stream
     monkeypatch.setattr(emulator_stream, "EmulatorStreamTransport",

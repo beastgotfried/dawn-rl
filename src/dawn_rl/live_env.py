@@ -833,6 +833,9 @@ class LiveRaceEnv:
             raise TypeError("transport_factory must be callable")
         self.transport, self.reward = transport, reward
         self.visual_reward = visual_reward
+        if (getattr(reward, "version", 1) !=
+                getattr(getattr(visual_reward, "config", None), "driving_reward_version", 1)):
+            raise ValueError("progress and visual driving reward versions must agree")
         self._visual_worker = None
         self._trajectory_evidence = None
         if trajectory_evidence_config is not None:
@@ -907,8 +910,18 @@ class LiveRaceEnv:
             self.visual_reward.validate_prepared(prepared_measurement, sample.diagnostic_pixels,
                 (sample.captured_at, sample.sequence_id, self._episode,
                  self._stream_epoch, sample.generation, sample.invalidations))
-        base = float(self.reward.advance(sample.reading, sample.captured_at))
         shaper = getattr(self, "visual_reward", None)
+        version = getattr(self.reward, "version", 1)
+        if version != getattr(getattr(shaper, "config", None), "driving_reward_version", 1):
+            raise LiveEnvironmentError("progress and visual driving reward versions must agree")
+        if version == 2:
+            context = (self._episode, self._stream_epoch, sample.generation, sample.invalidations)
+            previous = shaper._context
+            contiguous = (previous is None or (context == previous
+                          and shaper._sequence is not None and sample.sequence_id > shaper._sequence))
+            base = float(self.reward.advance(sample.reading, sample.captured_at, contiguous=contiguous))
+        else:
+            base = float(self.reward.advance(sample.reading, sample.captured_at))
         self._visual_reward_info = {}
         if shaper is None:
             return base
@@ -923,9 +936,11 @@ class LiveRaceEnv:
             progress_deferred=bool(getattr(self.reward, "deferred", False)),
             state_confident=getattr(reading, "state_confidence", 0.0) >= minimum,
             action=action,
+            **({'new_progress_m': self.reward.last_info['progress_new_max_m']} if version == 2 else {}),
             **({'prepared_measurement': prepared_measurement} if prepared_measurement is not None else {}))
         terminal = self.reward.terminal_penalty if reading.state == "terminal" else 0.0
         self._visual_reward_info = {**shaper.last_info,
+                                    **(self.reward.last_info if version == 2 else {}),
                                     "reward_progress": base-terminal,
                                     "reward_terminal": terminal}
         return base+extra

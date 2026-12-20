@@ -2,13 +2,13 @@
 import argparse
 import gc
 import json
-import math
 from pathlib import Path
 import time
 
 import numpy as np
 from PIL import Image
 
+from dawn_rl.countryside_assist import CountrysideAssist, PROTOTYPE_SHA256, pitch
 from dawn_rl.emulator_stream import EmulatorStreamConfig, EmulatorStreamTransport
 from dawn_rl.hcr import HCRAction
 from dawn_rl.hud_observations import HudCalibration
@@ -19,27 +19,6 @@ from dawn_rl.race_vision import ProgressReward, RaceCalibration, RaceVision
 from dawn_rl.realtime import TimingConfig
 from dawn_rl.thread_runtime import collection_thread_qos
 from dawn_rl.visual_reward import VisualRewardConfig, VisualRewardShaper
-
-
-def pitch(rgb):
-    """Estimate nose-up degrees from the orange body, not the wheels or terrain."""
-    import cv2
-
-    body = rgb[120:405, 60:475]
-    mask = cv2.inRange(body, (250, 169, 14), (255, 175, 20))
-    for color in ((254, 174, 85), (253, 139, 11), (254, 197, 89), (210, 142, 13)):
-        mask |= cv2.inRange(body, tuple(n - 2 for n in color), tuple(n + 2 for n in color))
-    m = cv2.moments(mask, True)
-    x, y, z = m['mu20'], m['mu02'], m['mu11']
-    if m['m00'] < 450 or math.hypot(x - y, 2 * z) < .62 * (x + y):
-        return None
-    angle = .5 * math.atan2(-2 * z, x - y)
-    c, s = math.cos(angle), -math.sin(angle)
-    # The long nose resolves the 180-degree ambiguity of the principal axis.
-    skew = m['mu30'] * c**3 + 3 * m['mu21'] * c*c*s + 3 * m['mu12'] * c*s*s + m['mu03'] * s**3
-    if skew < 0:
-        angle += math.pi
-    return (math.degrees(angle) + 5.5 + 180) % 360 - 180
 
 
 class PitchAssist:
@@ -80,8 +59,11 @@ def choose_action(sample, images, runner, assist, now, max_age):
     reading = sample.reading
     if reading.state != 'gameplay' or not .9 <= reading.state_confidence <= 1:
         raise ValueError('inference requires verified gameplay')
-    if sample.valid_frames != 4 or len(getattr(sample, 'frame_sequence_ids', ())) != 4:
-        raise ValueError('inference requires four distinct history frames')
+    history = getattr(sample, 'frame_sequence_ids', ())
+    if (sample.valid_frames != 4 or len(history) != 4 or history[-1] != sample.sequence_id
+            or any(type(seq) is not int or seq < 0 for seq in history)
+            or any(a >= b for a, b in zip(history, history[1:]))):
+        raise ValueError('inference requires four chronological history frames ending at the head')
 
     if not 0 <= now - sample.captured_at < max_age:
         raise ValueError('stale input')
@@ -133,8 +115,12 @@ def resume_after_gap(env, gap):
     return env._copy_images(sample), env._info(sample), release['accepted_at']
 
 
-def drive(env, runner, report):
-    assist = PitchAssist()
+def drive(env, runner, report, *, countryside_assist=False):
+    assist_type = CountrysideAssist if countryside_assist else PitchAssist
+    assist = assist_type()
+    report['mode'] = 'countryside-assist' if countryside_assist else 'pitch-assist'
+    if countryside_assist:
+        report['assist_prototype_sha256'] = PROTOTYPE_SHA256
     env.capture.latest(after_sequence=6, timeout=1.0)
     images, info = env.reset()
     report['maximum_m'] = info['distance_m']
@@ -152,7 +138,8 @@ def drive(env, runner, report):
                 raise ValueError('terminal without a preceding action')
             report['result'] = 'terminal'
             return
-        if latest.reading.state != 'gameplay' or latest.generation != sample.generation:
+        if (latest.reading.state != 'gameplay' or latest.generation != sample.generation
+                or latest.valid_frames != 4 or not .9 <= latest.reading.state_confidence <= 1):
             raise ValueError('unverified screen before inference')
         policy, action = choose_action(sample, images, runner, assist, time.monotonic(),
                                        env.timing.max_frame_age_seconds)
@@ -160,6 +147,8 @@ def drive(env, runner, report):
         report['inferences'].append({'sequence': sample.sequence_id, 'state': sample.reading.state,
                                      'confidence': sample.reading.state_confidence,
                                      'history': sample.frame_sequence_ids})
+        if not 0 <= time.monotonic() - sample.captured_at < env.timing.max_frame_age_seconds:
+            raise ValueError('stale input after assist')
         try:
             images, _, terminal, truncated, info = env.step(action, release_on_history_loss=True)
         except GameplayGap as exc:
@@ -174,7 +163,7 @@ def drive(env, runner, report):
             event.update(released_at=released, resumed_sequence=info['source_sequence_id'],
                          resumed_distance_m=info['distance_m'],
                          uncredited_delta_m=info['distance_m'] - event['previous_distance_m'])
-            assist = PitchAssist()
+            assist = assist_type()
             continue
         except TerminalBeforeDispatch as exc:
             report['cancelled_before_dispatch'] = {'sequence': sample.sequence_id, 'action': int(action)}
@@ -183,6 +172,9 @@ def drive(env, runner, report):
             report['actions'].append({'sequence': sample.sequence_id, 'policy': int(policy),
                                       'action': int(action), 'age_ms': info['source_age_at_schedule_ms'],
                                       'expirations': info['lease_expirations']})
+            if (not 0 <= info['source_age_at_schedule_ms'] < env.timing.max_frame_age_seconds * 1000
+                    or type(info['lease_expirations']) is not int or info['lease_expirations'] != 0):
+                raise ValueError('stale or expired action receipt')
         if info['distance_m'] is not None:
             report['maximum_m'] = max(report['maximum_m'], info['distance_m'])
         if terminal or truncated:
@@ -220,6 +212,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('config', 'checkpoint', 'authorization-file', 'menu-command', 'output'):
         parser.add_argument('--' + name, type=Path, required=True)
+    parser.add_argument('--countryside-assist', action='store_true',
+                        help='opt into the experimental Countryside bridge assist for this frozen diagnostic')
     args = parser.parse_args()
     cfg = read_configuration(args.config)
     calibration = RaceCalibration.load(cfg['race_calibration'])
@@ -253,7 +247,7 @@ def main():
         restore_gc = gc.isenabled()
         gc.disable()
         try:
-            drive(env, runner, report)
+            drive(env, runner, report, countryside_assist=args.countryside_assist)
         finally:
             try:
                 env.halt()

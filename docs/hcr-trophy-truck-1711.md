@@ -64,6 +64,8 @@ PYTHONPATH=src .venv/bin/python scripts/drive_trophy_truck.py \
 
 The command requires the `fast` extra and Apple BNNS. The profile selects visual inputs younger than 25 ms. The clock mapper subtracts the full 8 ms drift budget from each source timestamp. The 40 ms frame limit and 200 ms action limit remain in force.
 
+The default driver uses pitch assistance. Add `--countryside-assist` to test the experimental bridge controller on this course. It uses wheel position and bridge height to detect a trapped rear wheel. It can reverse briefly before another approach. Missing pose or distance clears its recovery state. Both modes use a frozen visual policy. Do not use the assisted actions as PPO samples.
+
 The local audit is `artifacts/tt-best/audit.csv`. Seven of 15 attempts reach a game result. Two of those fail the stop check before calibration of the new result screens. Eight attempts stop on timing or transport errors. The last race has no expired actions or source sequence gaps. The longest action interval is 169.3 ms. No unknown frame reaches inference. The final trace retains 1,325 of the 1,391 decision frames. All 95 retained unknown frames follow the terminal. The script now logs each inference separately from the bounded capture trace.
 
 The final screenshot is `artifacts/tt-best/15-driver/stopped.png`. The local checkpoint SHA-256 is `427ecdfd8cb47cd3b31af7f3c032fd99364f824fb2fbf3efab0c8616a39ac923`.

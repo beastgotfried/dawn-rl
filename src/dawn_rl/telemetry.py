@@ -54,7 +54,14 @@ TELEMETRY_V9_EXTRA_NAMES: tuple[str, ...] = (
 )
 TELEMETRY_V9_FEATURE_NAMES: tuple[str, ...] = (*TELEMETRY_V8_FEATURE_NAMES, *TELEMETRY_V9_EXTRA_NAMES)
 TELEMETRY_V9_DIM: int = len(TELEMETRY_V9_FEATURE_NAMES)
-SUPPORTED_TELEMETRY_DIMS: tuple[int, ...] = (TELEMETRY_DIM, TELEMETRY_V8_DIM, TELEMETRY_V9_DIM)
+TELEMETRY_V10_FEATURE_NAMES = (
+    *TELEMETRY_V9_FEATURE_NAMES,
+    "front_wheel_valid", "rear_wheel_valid", "slope_under_valid", "slope_ahead_valid",
+    "approach_speed", "approach_speed_valid", "held_action_seconds", "angular_velocity_valid",
+    "landing_pitch_error", "landing_pitch_valid",
+)
+TELEMETRY_V10_DIM = len(TELEMETRY_V10_FEATURE_NAMES)
+SUPPORTED_TELEMETRY_DIMS = (TELEMETRY_DIM, TELEMETRY_V8_DIM, TELEMETRY_V9_DIM, TELEMETRY_V10_DIM)
 
 
 def _finite_number(value: object) -> float | None:
@@ -77,7 +84,7 @@ class DrivingTelemetryTracker:
 
     Call ``reset(reset_info)`` at episode start and ``update(action, info)``
     after each accepted environment transition. ``vector()`` returns a freshly
-    allocated float32 array of shape ``(TELEMETRY_DIM,)``.
+    allocated float32 array of shape ``(dim,)``.
     """
 
     def __init__(self, *, action_window: int = 10, max_sample_gap_seconds: float = 0.5,
@@ -133,6 +140,10 @@ class DrivingTelemetryTracker:
         self._front_clearance = 0.0
         self._rear_clearance = 0.0
         self._single_wheel_contact = 0.0
+        self._motion: deque[tuple[float, float]] = deque(maxlen=32)
+        self._last_frame_time: float | None = None
+        self._held_seconds = 0.0
+        self._trophy_features = (0.0,) * (TELEMETRY_V10_DIM - TELEMETRY_V9_DIM)
         if info is not None:
             self._ingest_measurements(info, initial=True)
         return self.vector()
@@ -147,6 +158,8 @@ class DrivingTelemetryTracker:
     def _ingest_measurements(self, info: Mapping[str, Any], *, initial: bool = False) -> None:
         timestamp = self._timestamp(info)
 
+        trophy = self.dim == TELEMETRY_V10_DIM
+        rate_valid = False
         angle = _finite_number(info.get("body_angle_deg"))
         if angle is not None and -180.0 <= angle <= 180.0:
             self._pose_dropout_ticks = 0
@@ -159,6 +172,7 @@ class DrivingTelemetryTracker:
                 dt = timestamp - self._last_angle_time
                 if 0.0 < dt <= self.max_sample_gap_seconds:
                     raw_rate = _wrapped_delta_deg(angle, self._last_angle) / dt
+                    rate_valid = abs(raw_rate) <= 360.0
                     self._ang_vel = _clamp(raw_rate / 180.0, -2.0, 2.0)
                     alpha = 1.0 - math.exp(-dt / 0.5)
                     self._ang_vel_ema = (1.0 - alpha) * self._ang_vel_ema + alpha * self._ang_vel
@@ -175,12 +189,19 @@ class DrivingTelemetryTracker:
                 or self._last_angle_time is None
                 or (0.0 <= timestamp - self._last_angle_time <= self.max_sample_gap_seconds)
             )
-            if self._last_angle is not None and self._pose_dropout_ticks <= 3 and pose_gap_ok:
+            if not trophy and self._last_angle is not None and self._pose_dropout_ticks <= 3 and pose_gap_ok:
                 self._ang_vel *= 0.5
                 self._pose_valid = 1.0
             else:
                 self._pose_valid = 0.0
                 self._ang_vel = 0.0
+
+        if trophy:
+            if not self._pose_valid:
+                self._pose_sin = self._pose_cos = 0.0
+                self._last_angle = self._last_angle_time = None
+            if not rate_valid:
+                self._ang_vel = self._ang_vel_ema = 0.0
 
         fuel = _finite_number(info.get("fuel_fraction"))
         if fuel is not None and 0.0 <= fuel <= 1.0:
@@ -191,6 +212,19 @@ class DrivingTelemetryTracker:
 
         distance = _finite_number(info.get("distance_m"))
         deferred = info.get("reward_deferred") is True
+        if trophy:
+            if self._motion and (timestamp is None or not 0 < timestamp - self._motion[-1][0] <= self.max_sample_gap_seconds):
+                self._motion.clear()
+            if distance is None or deferred or timestamp is None:
+                self._motion.clear()
+            if not self._motion:
+                self._last_distance = self._last_distance_time = None
+                self._speed_ema = self._no_progress_s = 0.0
+                self._max_distance_time = timestamp
+            if distance is not None and not deferred and timestamp is not None:
+                self._motion.append((timestamp, distance))
+                while timestamp - self._motion[0][0] > 0.5:
+                    self._motion.popleft()
         if distance is not None and not deferred:
             self._distance_valid = 1.0
             if (not initial and self._last_distance is not None
@@ -219,7 +253,7 @@ class DrivingTelemetryTracker:
             if self._max_distance_time is not None and timestamp is not None:
                 self._no_progress_s = max(0.0, timestamp - self._max_distance_time)
 
-        if info.get("ground_valid") is True:
+        if info.get("ground_valid") is True and (not trophy or self._pose_valid):
             self._ground_seen = True
             self._ground_dropout_ticks = 0
             self._last_ground_time = timestamp
@@ -252,7 +286,7 @@ class DrivingTelemetryTracker:
                 or self._last_ground_time is None
                 or (0.0 <= timestamp - self._last_ground_time <= self.max_sample_gap_seconds)
             )
-            if self._ground_seen and self._ground_dropout_ticks <= 3 and ground_gap_ok:
+            if not trophy and self._ground_seen and self._ground_dropout_ticks <= 3 and ground_gap_ok:
                 self._clearance_rate *= 0.5
                 self._ground_valid = 1.0
             else:
@@ -268,17 +302,59 @@ class DrivingTelemetryTracker:
                 self._rear_clearance = 0.0
                 self._single_wheel_contact = 0.0
 
+        if trophy:
+            self._last_frame_time = timestamp
+            self._trophy_features = self._trophy_measurements(info, rate_valid)
+
+    def _trophy_measurements(self, info, rate_valid):
+        front = _finite_number(info.get('front_clearance_radii'))
+        rear = _finite_number(info.get('rear_clearance_radii'))
+        front_valid = bool(self._ground_valid and front is not None and front >= -0.5)
+        rear_valid = bool(self._ground_valid and rear is not None and rear >= -0.5)
+        under_valid = bool(self._ground_valid and _finite_number(info.get('terrain_slope_under_deg')) is not None)
+        ahead = _finite_number(info.get('terrain_slope_ahead_deg'))
+        ahead_valid = bool(self._ground_valid and ahead is not None)
+        if not (front_valid and rear_valid):
+            self._airborne = self._single_wheel_contact = self._air_time = 0.0
+        if not (under_valid or ahead_valid):
+            self._pitch_vs_terrain = 0.0
+
+        speed = 0.0
+        if len(self._motion) >= 2:
+            start, end = self._motion[0], self._motion[-1]
+            speed = _clamp((end[1] - start[1]) / (end[0] - start[0]) / 20.0, -1.0, 2.0)
+
+        # First-order projection only during measured descent, not a simulator prediction.
+        error = None
+        rate = _finite_number(info.get('clearance_rate_radii_s'))
+        height = _finite_number(info.get('min_wheel_clearance_radii'))
+        if (self._airborne and rate_valid and ahead_valid and rate is not None and rate < -0.5
+                and height is not None and height > 0):
+            seconds = height / -rate
+            if seconds <= 0.5:
+                projected = self._last_angle + self._ang_vel * 180.0 * seconds
+                error = _clamp(_wrapped_delta_deg(projected, ahead) / 45.0, -2.0, 2.0)
+        return (front_valid, rear_valid, under_valid, ahead_valid, speed, len(self._motion) >= 2,
+                min(self._held_seconds / 2.0, 2.0), rate_valid, error or 0.0, error is not None)
+
     def update(self, action: int, info: Mapping[str, Any]) -> np.ndarray:
         """Record the executed action and its resulting observation metadata."""
         if isinstance(action, bool) or not isinstance(action, int) or action not in (0, 1, 2):
             raise ValueError("action must be 0, 1, or 2")
+        if self.dim == TELEMETRY_V10_DIM:
+            now = self._timestamp(info)
+            dt = now - self._last_frame_time if now is not None and self._last_frame_time is not None else 0.0
+            if 0 < dt <= self.max_sample_gap_seconds:
+                self._held_seconds = (self._held_seconds if self._prev_action == action else 0.0) + dt
+            else:
+                self._held_seconds = 0.0
         self._prev_action = action
         self._actions.append(action)
         self._ingest_measurements(info, initial=False)
         return self.vector()
 
     def vector(self) -> np.ndarray:
-        """Return a fresh finite float32 vector of shape ``(TELEMETRY_DIM,)``."""
+        """Return a fresh finite float32 vector of shape ``(dim,)``."""
         count = len(self._actions)
         accel_frac = sum(1 for a in self._actions if a == 1) / count if count else 0.0
         brake_frac = sum(1 for a in self._actions if a == 2) / count if count else 0.0
@@ -300,7 +376,7 @@ class DrivingTelemetryTracker:
             accel_frac,
             brake_frac,
         )
-        if self.dim == TELEMETRY_V9_DIM:
+        if self.dim in (TELEMETRY_V9_DIM, TELEMETRY_V10_DIM):
             values = np.array((*base_values,
                                self._airborne,
                                self._min_clearance,
@@ -312,7 +388,8 @@ class DrivingTelemetryTracker:
                                self._ground_valid,
                                self._front_clearance,
                                self._rear_clearance,
-                               self._single_wheel_contact), dtype=np.float32)
+                               self._single_wheel_contact, *self._trophy_features[:self.dim - TELEMETRY_V9_DIM]),
+                              dtype=np.float32)
         elif self.dim == TELEMETRY_V8_DIM:
             values = np.array((*base_values,
                                self._airborne,
@@ -340,5 +417,7 @@ __all__ = [
     "TELEMETRY_V9_DIM",
     "TELEMETRY_V9_EXTRA_NAMES",
     "TELEMETRY_V9_FEATURE_NAMES",
+    "TELEMETRY_V10_DIM",
+    "TELEMETRY_V10_FEATURE_NAMES",
     "DrivingTelemetryTracker",
 ]

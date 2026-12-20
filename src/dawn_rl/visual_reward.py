@@ -52,11 +52,14 @@ class VisualRewardConfig:
     wheel_lift_throttle_cost_per_second: float = 0.0
     wheel_lift_clearance_deadband_radii: float = 1.15
     wheel_lift_clearance_scale_radii: float = 2.5
+    pose_detector_version: int = 1
 
     def __post_init__(self):
         for name, value in vars(self).items():
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
                 raise ValueError(f"{name} must be a finite nonnegative number")
+        if type(self.pose_detector_version) is not int or self.pose_detector_version not in (1, 2):
+            raise ValueError('unknown pose detector version')
         if not 0 < self.near_vertical_degrees <= 180:
             raise ValueError("near_vertical_degrees must be in (0, 180]")
         if self.max_sample_gap_seconds <= 0 or self.pending_refuel_seconds <= 0:
@@ -501,6 +504,15 @@ class AirBalanceTracker:
             self.break_streak()
             return info
 
+        if cfg.pose_detector_version == 2:
+            # A lone tire, or an inverted truck on its roof, cannot establish flight.
+            if (rear_c is None or front_c is None or (s_under is None and s_ahead is None)
+                    or (min_c >= 0.65 and ground.get('airborne') is not True)):
+                self.break_streak()
+                info.update(ground_valid=True, rear_clearance_radii=rear_c, front_clearance_radii=front_c,
+                            min_wheel_clearance_radii=min_c, terrain_slope_under_deg=s_under,
+                            terrain_slope_ahead_deg=s_ahead)
+                return info
         airborne = bool(ground.get("airborne")) or min_c >= 0.65
         single_wheel = bool(ground.get("single_wheel_contact"))
         if not contiguous:
@@ -681,7 +693,12 @@ the separately validated, versioned estimators; the UI gate stays external.
             fuel_estimator = fuel_estimator or estimate
             refuel_tracker = refuel_tracker or RefuelTracker()
         if pose_estimator is None:
-            from .pose_vision import estimate
+            if config.pose_detector_version == 2:
+                from .trophy_vision import cv2, estimate
+                if cv2 is None:
+                    raise ValueError('Trophy Truck pose verification requires OpenCV')
+            else:
+                from .pose_vision import estimate
             # NumPy percentile/unique lazily imports masked-array support on
             # its first pose measurement. Load it during construction, before
             # live controls open, without observing a frame or reward state.
